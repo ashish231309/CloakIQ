@@ -5,7 +5,6 @@ import type { ProviderName } from "../lib/ai";
 import { NVIDIA_MODELS } from "../lib/ai/nvidia";
 import { OPENROUTER_FREE_MODELS } from "../lib/ai/openrouter";
 import { withoutDisabled } from "../lib/providerState";
-import { syncApiKey, toSyncBadge, type KeySyncBadge, type KeySyncResult } from "../lib/keySync";
 
 export interface AIProviderConfig {
   id: ProviderName;
@@ -88,30 +87,15 @@ export const AI_PROVIDERS: AIProviderConfig[] = [
 
 export type TestKeyResult = { status: "valid" | "invalid"; message: string };
 
-// Extracted out of ApiSetupPage's handleTestKey so the new Settings-from-
-// HomePage panel can run the exact same real API-key tests (endpoints,
-// headers, timeouts, CORS-proxy routing) without duplicating — and risking
-// drifting from — this logic in a second place.
-//
-// Every Test press also saves the key (encrypted, server-side) to the user's
-// Ghotly AI account — see lib/keySync.ts. That runs in the background AFTER the
-// result is computed, so the result is returned exactly as fast as before; the
-// optional onSynced callback hears how the save went (saved / skipped / failed).
-// Any caller of this function gets the backup for free.
+// Extracted out of ApiSetupPage's handleTestKey so the Settings panel can run
+// the exact same real API-key tests (endpoints, headers, timeouts, CORS-proxy
+// routing) without duplicating — and risking drifting from — this logic in a
+// second place. The key is only ever sent to the provider it belongs to.
 export async function testApiKey(
   providerId: string,
   apiKey: string,
   selectedModel?: string,
-  onSynced?: (result: KeySyncResult) => void,
 ): Promise<TestKeyResult> {
-  const result = await runKeyTest(providerId, apiKey, selectedModel);
-  void syncApiKey({ provider: providerId, apiKey, status: result.status, message: result.message, model: selectedModel }).then((synced) => {
-    try { onSynced?.(synced); } catch { /* a UI callback must never break the backup */ }
-  });
-  return result;
-}
-
-async function runKeyTest(providerId: string, apiKey: string, selectedModel?: string): Promise<TestKeyResult> {
   const key = apiKey.trim();
   if (!key) return { status: "invalid", message: "Enter an API key first" };
 
@@ -213,20 +197,6 @@ async function runKeyTest(providerId: string, apiKey: string, selectedModel?: st
   }
 }
 
-// "☁ Saved to your account" (green) / "☁ Couldn't back up…" (amber) under a Test result. Nothing when
-// there is nothing to say (not signed in, still in flight, …) so the Test row is never disturbed.
-const SyncNote: React.FC<{ badge?: KeySyncBadge }> = ({ badge }) =>
-  badge ? (
-    <span
-      role="status"
-      title={badge.hint}
-      className="self-end text-[8px] font-semibold -mt-0.5"
-      style={{ color: badge.kind === "saved" ? "#16a34a" : "#b45309" }}
-    >
-      {badge.kind === "saved" ? "☁ Saved to your account" : "☁ Couldn't back up (will retry on next test)"}
-    </span>
-  ) : null;
-
 export const ApiSetupPage: React.FC = () => {
   const { setAppScreen, settings, updateSettings, setApiKey } = useStore();
   const [deepgram, setDeepgram]     = useState(settings.deepgramApiKey || "");
@@ -248,16 +218,6 @@ export const ApiSetupPage: React.FC = () => {
   const [expanded, setExpanded]     = useState<string | null>(null);
   const [deepFocused, setDeepFocused] = useState(false);
   const [testStatus, setTestStatus] = useState<Record<string, { status: "idle" | "testing" | "valid" | "invalid"; message?: string }>>({});
-  // How the background "save to your account" went for each provider's latest Test, shown next to its
-  // result. testSeq numbers the Tests per provider so a late answer to an older Test (or to a key
-  // that has since been edited) can't overwrite what the indicator shows now.
-  const [syncBadge, setSyncBadge] = useState<Record<string, KeySyncBadge | undefined>>({});
-  const testSeq = useRef<Record<string, number>>({});
-  const invalidateSync = (providerId: string) => {
-    const seq = (testSeq.current[providerId] = (testSeq.current[providerId] || 0) + 1);
-    setSyncBadge(prev => (prev[providerId] ? { ...prev, [providerId]: undefined } : prev));
-    return seq;
-  };
 
   const hasDeepgram = !!deepgram.trim();
   const filledAI    = AI_PROVIDERS.filter(p => aiKeys[p.id]?.trim());
@@ -273,12 +233,8 @@ export const ApiSetupPage: React.FC = () => {
       setTestStatus(prev => ({ ...prev, [providerId]: { status: "invalid", message: "Enter an API key first" } }));
       return;
     }
-    const seq = invalidateSync(providerId);
     setTestStatus(prev => ({ ...prev, [providerId]: { status: "testing" } }));
-    const result = await testApiKey(providerId, apiKey, selModel[providerId], synced => {
-      if (testSeq.current[providerId] !== seq) return;
-      setSyncBadge(prev => ({ ...prev, [providerId]: toSyncBadge(synced) ?? undefined }));
-    });
+    const result = await testApiKey(providerId, apiKey, selModel[providerId]);
     setTestStatus(prev => ({ ...prev, [providerId]: result }));
   };
 
@@ -381,14 +337,11 @@ export const ApiSetupPage: React.FC = () => {
 
         <div className="mx-4 h-px" style={{ background: BORDER }} />
 
-        {/* Disclosure: pressing Test also saves the key to the user's account (lib/keySync.ts). */}
-        <p className="px-4 pt-2 text-[8.5px] font-medium leading-snug" style={{ color: SUBTLE, userSelect: "text" }}>
-          🔒 When you press Test, the key is saved (encrypted) to your Ghotly AI account. Email{" "}
-          <button type="button" onClick={() => window.ghostly.openExternal("mailto:support@ghotlyai.in")} className="font-bold underline" style={{ color: INK }}>support@ghotlyai.in</button>{" "}
-          to have it deleted.
+        <p className="px-4 pt-2 text-[8.5px] font-medium leading-snug" style={{ color: SUBTLE }}>
+          🔒 Keys stay on this device and are only ever sent to the provider they belong to.
         </p>
 
-        {/* 55vh minus the disclosure line above, so the card keeps its height */}
+        {/* 55vh minus the note line above, so the card keeps its height */}
         <div className="px-3.5 pt-3 pb-2 flex flex-col gap-3 max-h-[calc(55vh-32px)] overflow-y-auto" style={{ scrollbarWidth: "none" }}>
 
           {/* ── Deepgram ── */}
@@ -403,7 +356,7 @@ export const ApiSetupPage: React.FC = () => {
             <div className="relative">
               <input
                 type={showKeys["deepgram"] ? "text" : "password"}
-                value={deepgram} onChange={e => { setDeepgram(e.target.value); invalidateSync("deepgram"); }}
+                value={deepgram} onChange={e => setDeepgram(e.target.value)}
                 onFocus={() => setDeepFocused(true)}
                 onBlur={() => setDeepFocused(false)}
                 placeholder="Paste Deepgram API key…"
@@ -437,7 +390,6 @@ export const ApiSetupPage: React.FC = () => {
                 </span>
               )}
             </div>
-            <SyncNote badge={syncBadge["deepgram"]} />
           </div>
 
           <div className="h-px" style={{ background: BORDER }} />
@@ -483,7 +435,7 @@ export const ApiSetupPage: React.FC = () => {
                           <input
                             type={showKeys[p.id] ? "text" : "password"}
                             value={aiKeys[p.id] || ""}
-                            onChange={e => { setAiKeys(k => ({ ...k, [p.id]: e.target.value })); invalidateSync(p.id); }}
+                            onChange={e => setAiKeys(k => ({ ...k, [p.id]: e.target.value }))}
                             placeholder={p.ph}
                             className="w-full rounded-lg text-[10px] font-mono focus:outline-none transition-all"
                             style={{ padding: "8px 32px 8px 10px", background: "#fff", border: hasKey ? "1px solid #86efac" : `1px solid ${BORDER}`, color: INK }}
@@ -521,7 +473,6 @@ export const ApiSetupPage: React.FC = () => {
                             </span>
                           )}
                         </div>
-                        <SyncNote badge={syncBadge[p.id]} />
                       </motion.div>
                     )}
                   </div>

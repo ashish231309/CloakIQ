@@ -6,9 +6,9 @@ interface Props {
   onExpand: () => void;
   // Listening to the interviewer.
   live?: boolean;
-  // Something is in progress (an AI answer streaming in, a browser login in flight).
+  // Something is in progress (an AI answer streaming in).
   busy?: boolean;
-  // Needs the user's attention (e.g. the login is taking longer than expected).
+  // Needs the user's attention (e.g. an answer took longer than expected).
   warn?: boolean;
   // Where the logo sits. Defaults to the spot the interview top bar's brand occupies.
   left?: number;

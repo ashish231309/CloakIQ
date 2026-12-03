@@ -4,8 +4,6 @@ import { updateHotkeys, DEFAULT_SHORTCUTS, type ShortcutBindings } from "./hotke
 import Store from "electron-store";
 import https from "https";
 import http from "http";
-import os from "os";
-import crypto from "crypto";
 
 const store = new Store({
   name: "ghostly-data",
@@ -27,9 +25,6 @@ const store = new Store({
     },
     history: [],
     savedProfile: null,
-    user: null,
-    subscription: { plan: "free", status: "active", expires_at: null },
-    ads: [],
     shortcuts: DEFAULT_SHORTCUTS,
   },
 });
@@ -40,37 +35,7 @@ export function getStoredShortcuts(): ShortcutBindings {
   return { ...DEFAULT_SHORTCUTS, ...(store.get("shortcuts") as Partial<ShortcutBindings> | undefined) };
 }
 
-// A stable id for this PC, for the account backend's device rules (a paid plan works on 2 PCs; a PC's free minutes
-// can't be reused by a second account). Derived from the machine - not stored - so reinstalling the app or
-// clearing its data gives the same id. Only the hash leaves the PC, never the hostname/MACs themselves.
-function deviceInfo(): { id: string; label: string } {
-  const macs = Object.values(os.networkInterfaces())
-    .flat()
-    .filter((n): n is os.NetworkInterfaceInfo => !!n && !n.internal && !!n.mac && n.mac !== "00:00:00:00:00:00")
-    .map((n) => n.mac.toLowerCase());
-  const basis = [os.platform(), os.arch(), os.hostname(), os.userInfo().username, os.cpus()[0]?.model || "",
-                 ...Array.from(new Set(macs)).sort()].join("|");
-  const id = crypto.createHash("sha256").update(`ghostly-device:${basis}`).digest("hex").slice(0, 32);
-  return { id, label: `${os.hostname()} (${os.platform() === "win32" ? "Windows" : os.platform()})`.slice(0, 120) };
-}
-
-export type DataKind = "profile" | "settings" | "history";
-
-/** `onDataChanged` tells the window that settings / history / the profile were saved (the account sync listens). */
-export function registerIpcHandlers(onDataChanged: (kind: DataKind) => void = () => {}): void {
-  ipcMain.on("ghostly:get-device", (event) => { event.returnValue = deviceInfo(); });
-  // User / Auth
-  ipcMain.handle("get-user", () => store.get("user") || null);
-  ipcMain.handle("save-user", (_event, user: any) => { store.set("user", user); });
-  ipcMain.handle("logout-user", () => {
-    store.set("user", null);
-    store.set("ads", []);
-  });
-
-  // Ads
-  ipcMain.handle("get-ads", () => store.get("ads") || []);
-  ipcMain.handle("save-ads", (_event, ads: any[]) => { store.set("ads", ads); });
-
+export function registerIpcHandlers(): void {
   // Desktop sources for system audio capture
   ipcMain.handle("ghostly:get-desktop-sources", async () => {
     try {
@@ -150,7 +115,6 @@ export function registerIpcHandlers(onDataChanged: (kind: DataKind) => void = ()
     // Fix #7: validate settings is a plain object before saving
     if (settings && typeof settings === "object" && !Array.isArray(settings)) {
       store.set("settings", settings);
-      onDataChanged("settings");
     }
   });
 
@@ -163,7 +127,6 @@ export function registerIpcHandlers(onDataChanged: (kind: DataKind) => void = ()
     // Fix: validate history is an array and cap at 30 items to keep store JSON lightweight
     if (Array.isArray(history)) {
       store.set("history", history.slice(0, 30));
-      onDataChanged("history");
     }
   });
 
@@ -176,7 +139,6 @@ export function registerIpcHandlers(onDataChanged: (kind: DataKind) => void = ()
     // Fix: validate profile is object or null
     if (profile === null || (profile && typeof profile === "object" && !Array.isArray(profile))) {
       store.set("savedProfile", profile);
-      onDataChanged("profile");
     }
   });
 

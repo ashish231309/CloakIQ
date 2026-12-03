@@ -2,20 +2,17 @@ import React, { useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useStore } from "./store/useStore";
 import { HomePage } from "./pages/HomePage";
-import { LoginPage } from "./pages/LoginPage";
 import { InterviewSetupPage } from "./pages/InterviewSetupPage";
 import { ApiSetupPage, AI_PROVIDERS } from "./pages/ApiSetupPage";
 import { AudioSetupPage } from "./pages/AudioSetupPage";
 import { Home } from "./pages/Home";
 import { UpdateAnimation } from "./components/UpdateAnimation";
 import { SplashScreen } from "./components/SplashScreen";
-import { startCloudSync } from "./lib/cloudSync";
-import { API_BASE, adoptSession, markSignedIn, markSignedOut } from "./lib/api";
 import "./styles/global.css";
 
 type UpdateState = "idle" | "checking" | "available" | "downloading" | "installing" | "ready" | "error";
 
-// Mirrors REMAPPABLE_SHORTCUTS' labels in SettingsPanel.tsx — kept as a small
+// Mirrors REMAPPABLE_SHORTCUTS' labels in the settings panel — kept as a small
 // local map here since that file isn't shared with App.tsx.
 const SHORTCUT_LABELS: Record<string, string> = {
   captureAndSolve: "Screenshot (Ctrl+E)",
@@ -29,7 +26,7 @@ const SHORTCUT_LABELS: Record<string, string> = {
 };
 
 const App: React.FC = () => {
-  const { appScreen, setAppScreen, setSettings, setHistory, setUser, setAds, user, loginError, setLoginError } = useStore();
+  const { appScreen, setSettings, setHistory } = useStore();
   const [updateState, setUpdateState] = React.useState<UpdateState>("idle");
   const [updateVersion, setUpdateVersion] = React.useState("");
   const [updatePercent, setUpdatePercent] = React.useState(0);
@@ -38,44 +35,6 @@ const App: React.FC = () => {
   const [showSplash, setShowSplash] = React.useState(true);
   const [appReady, setAppReady] = React.useState(false);
   const [hotkeyConflict, setHotkeyConflict] = React.useState<string[] | null>(null);
-  // loginError/setLoginError now live in the Zustand store (see useStore.ts)
-  // instead of local state — surfaced to LoginPage to distinguish a real
-  // failure (server error, auth server down, timeout, blocked account) from
-  // "still waiting for the browser." Shared via the store so HomePage.tsx's
-  // own forced-logout path can set it too, instead of falling back to a
-  // blocking native alert().
-
-  const applyAccountPayload = async (data: any) => {
-    if (data?.access) useStore.getState().setAccess(data.access);
-    await adoptSession(data);
-    const savedAds = await window.ghostly.getAds().catch(() => []);
-    const currentAds = useStore.getState().ads;
-    const latestAds = Array.isArray(data.ads)
-      ? data.ads
-      : currentAds.length > 0
-        ? currentAds
-        : Array.isArray(savedAds)
-          ? savedAds
-          : [];
-    useStore.getState().setAds(latestAds);
-    await window.ghostly.saveAds(latestAds);
-  };
-
-  const handleBlockedAuth = async () => {
-    markSignedOut();
-    await window.ghostly.logoutUser();
-    useStore.getState().setUser(null);
-    useStore.getState().setAds([]);
-    useStore.getState().setAppScreen("login");
-  };
-
-  // The server no longer accepts the saved sign-in (the 30-day session is over, or it is an old 1-hour Google token
-  // from before v4): back to the sign-in screen with the reason, instead of a "Welcome back" screen that only fails
-  // later, at Start Interview.
-  const handleExpiredSession = async () => {
-    await handleBlockedAuth();
-    useStore.getState().setLoginError("Your session has expired. Please sign in again.");
-  };
 
   useEffect(() => {
     const offAvailable  = window.ghostly.onUpdateAvailable((v) => { setUpdateVersion(v); setUpdateState("available"); });
@@ -99,11 +58,9 @@ const App: React.FC = () => {
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [savedSettings, savedHistory, savedUser, savedAds] = await Promise.all([
+        const [savedSettings, savedHistory] = await Promise.all([
           window.ghostly.getSettings(),
           window.ghostly.getHistory(),
-          window.ghostly.getUser(),
-          window.ghostly.getAds(),
         ]);
         if (savedSettings) {
           // Build-time VITE_*_API_KEY vars are meant only to seed a *first*
@@ -129,7 +86,7 @@ const App: React.FC = () => {
           // every call then fails with that provider's own "model not found / end of life" error,
           // with no in-app way to notice short of reopening Settings and reselecting one by hand.
           // Falls back to that provider's current first-listed model, same safe default already
-          // used when ApiSetupPage/HomeSettingsPanel can't find the saved model in the live list.
+          // used when the settings panel can't find the saved model in the live list.
           const activeProviderCfg = AI_PROVIDERS.find((p) => p.id === merged.activeProvider);
           if (activeProviderCfg && !activeProviderCfg.models.includes(merged.activeModel)) {
             merged.activeModel = activeProviderCfg.models[0];
@@ -139,17 +96,15 @@ const App: React.FC = () => {
           window.ghostly.setOpacity(typeof merged.opacity === "number" ? Math.min(Math.max(merged.opacity, 0.2), 1) : 1);
         }
         if (savedHistory) setHistory(savedHistory);
-        if (savedUser) setUser(savedUser);
-        if (savedAds) setAds(savedAds);
       } catch (err) {
         // Used to assume any failure here meant "first run" — a genuinely
         // corrupted/unreadable electron-store file (e.g. an interrupted write
         // during a crash) hits this exact path too, silently dropping a
-        // returning user's settings/history/login with zero indication their
+        // returning user's settings/history with zero indication their
         // data failed to load rather than never having existed. Still
         // proceeds with defaults either way (that's the only reasonable
         // recovery), but now at least it's not silent.
-        console.error("[Ghostly] Failed to load saved app data:", err);
+        console.error("[CloakIQ] Failed to load saved app data:", err);
       }
       setAppReady(true);
     };
@@ -163,87 +118,6 @@ const App: React.FC = () => {
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, [appScreen]);
 
-  // Extracted out of the auth-token effect below (instead of being defined
-  // inline inside it) so the deep-link effect can also call it — a deep link
-  // arriving needs the exact same completion logic as the normal POST flow.
-  const handleAuthToken = async ({ token, user }: { token: string; user: any }) => {
-    setLoginError(null);
-    try {
-      const res = await fetch(`${API_BASE}/subscription`, {
-        headers: { Authorization: `Bearer ${token}` },
-        // OAuth had already succeeded by the time this runs — an unbounded
-        // fetch here used to mean a slow/unreachable backend left the user
-        // stuck on "Waiting for browser login..." forever with no real
-        // diagnostic, even though login itself was fine.
-        signal: AbortSignal.timeout(10000),
-      });
-      if (res.status === 403) {
-        await handleBlockedAuth();
-        // Electron's alert() opens a native OS dialog — unlike the app's own
-        // window, that dialog is NOT covered by stealth (WDA_EXCLUDEFROMCAPTURE
-        // only applies to the BrowserWindow it's set on), so this could
-        // genuinely show up in a live screen-share, and it blocks the whole
-        // renderer thread until dismissed. handleBlockedAuth() already routes
-        // back to LoginPage, so reuse its own error banner instead.
-        setLoginError("Your Ghotly AI account has been blocked. Please contact support if this is a mistake.");
-        return;
-      }
-      if (!res.ok) {
-        console.error(`[Ghostly] /subscription returned ${res.status} after login`);
-        setLoginError(`Server error (${res.status}) finishing login. Please try again in a moment.`);
-        return;
-      }
-      const data = await res.json();
-      // The backend's 30-day session replaces Google's 1-hour token (see src/lib/api.ts).
-      const session = typeof data?.session?.token === "string" ? data.session.token : null;
-      const fullUser = { ...user, idToken: session || token };
-      markSignedIn();
-      setUser(fullUser);
-      await window.ghostly.saveUser(fullUser);
-      await applyAccountPayload(data);
-      setAppScreen("home");
-    } catch (err) {
-      console.error("[Ghostly] Failed to complete login:", err);
-      const isTimeout = err instanceof Error && err.name === "TimeoutError";
-      setLoginError(isTimeout
-        ? "Server took too long to respond. Check your connection and try again."
-        : "Something went wrong finishing login. Please try again.");
-    }
-  };
-
-  useEffect(() => {
-    // Covers the case where Google OAuth (completed in the system browser, via
-    // the website's AuthCallback page) posts the token to this app's local
-    // auth server before this listener has even mounted — that message would
-    // otherwise be lost and login would look permanently stuck.
-    window.ghostly.getPendingAuthToken().then((pending) => {
-      if (pending) handleAuthToken(pending);
-    });
-
-    const offAuth = window.ghostly.onAuthToken(handleAuthToken);
-    return () => offAuth();
-  }, []);
-
-  useEffect(() => {
-    // The ghostly:// custom-protocol handoff (second-instance / macOS
-    // open-url) was fully wired in the main process but had no renderer
-    // listener at all — if that path were ever exercised instead of the
-    // localhost:7842 POST the app actually relies on, the event vanished
-    // silently and login would sit on "Waiting..." until its own timeout.
-    // No producer currently encodes an auth payload into this URL, so the
-    // safe thing to do here (without inventing an unverified format) is
-    // re-check the same pending-auth-token buffer the POST flow already
-    // uses — if a token did land around the same time, this picks it up
-    // instead of leaving the deep link a complete dead end.
-    const offDeepLink = window.ghostly.onDeepLink((url) => {
-      console.warn("[Ghostly] Received deep link (unexpected — no producer sends this today):", url);
-      window.ghostly.getPendingAuthToken().then((pending) => {
-        if (pending) handleAuthToken(pending);
-      });
-    });
-    return () => offDeepLink();
-  }, []);
-
   useEffect(() => {
     window.ghostly.getPendingHotkeyConflict().then((pending) => {
       if (pending && pending.length) setHotkeyConflict(pending);
@@ -255,87 +129,15 @@ const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    window.ghostly.getPendingAuthServerError().then((pending) => {
-      if (pending) setLoginError(pending);
-    });
-    const offAuthServerError = window.ghostly.onAuthServerError((message) => setLoginError(message));
-    return () => offAuthServerError();
-  }, []);
-
-  useEffect(() => {
     const offShow = window.ghostly.onShow(() => {
       setTimeout(() => {
         if (useStore.getState().appScreen !== "interview") window.ghostly.enableMouse();
       }, 60);
-      const { user: currentUser } = useStore.getState();
-      if (currentUser?.idToken) {
-        fetch(`${API_BASE}/subscription`, {
-          headers: { Authorization: `Bearer ${currentUser.idToken}` },
-          signal: AbortSignal.timeout(10000),
-        })
-          .then(async (r) => {
-            if (r.status === 403) { await handleBlockedAuth(); return null; }
-            // (a running interview has its own check: the heartbeat stops it with "Please sign in again")
-            if (r.status === 401 && useStore.getState().appScreen !== "interview") { await handleExpiredSession(); return null; }
-            if (!r.ok) return null;
-            return r.json();
-          })
-          .then(async (data) => { if (data) await applyAccountPayload(data); })
-          .catch(() => {});
-      }
     });
     return () => offShow();
   }, []);
 
-  useEffect(() => {
-    if (!appReady || !user?.idToken) return;
-    fetch(`${API_BASE}/subscription`, {
-      headers: { Authorization: `Bearer ${user.idToken}` },
-      signal: AbortSignal.timeout(10000),
-    })
-      .then(async (r) => {
-        if (r.status === 403) { await handleBlockedAuth(); return null; }
-        if (r.status === 401) { await handleExpiredSession(); return null; }
-        if (!r.ok) return null;
-        return r.json();
-      })
-      .then(async (data) => { if (data) await applyAccountPayload(data); })
-      .catch(() => {});
-    // keyed on WHO is signed in, not on the token: the token is swapped for a newer one now and then, and that must not read /subscription again
-  }, [appReady, user?.userId]);
-
-  // The profile / preferences / history live on the account too: read once per sign-in, then follow every change.
-  useEffect(() => {
-    if (!appReady || !user?.userId) return;
-    let stop: (() => void) | undefined;
-    let cancelled = false;
-    startCloudSync(user.userId).then((s) => { if (cancelled) s(); else stop = s; }).catch(() => {});
-    return () => { cancelled = true; stop?.(); };
-  }, [appReady, user?.userId]);
-
-  // Periodic heartbeat every 60s to track user screen time and active status
-  useEffect(() => {
-    if (!user?.idToken) return;
-    const appVersion = window.ghostly?.getVersion ? window.ghostly.getVersion() : "v3.4.0";
-    
-    const sendHeartbeat = () => {
-      fetch(`${API_BASE}/heartbeat`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${user.idToken}`,
-        },
-        body: JSON.stringify({ duration_seconds: 60, app_version: appVersion, platform: "windows" }),
-      }).catch(() => {});
-    };
-
-    sendHeartbeat();
-    const interval = setInterval(sendHeartbeat, 60000);
-    return () => clearInterval(interval);
-  }, [user?.idToken]);
-
   if (showSplash || !appReady) return <SplashScreen onComplete={() => setShowSplash(false)} />;
-  if (!user && appScreen !== "login") return <LoginPage externalError={loginError} onClearExternalError={() => setLoginError(null)} />;
 
   const SETUP_STEPS = [
     { key: "interview-setup", label: "Session",  icon: "🎯" },
@@ -581,7 +383,6 @@ const App: React.FC = () => {
   );
 
   if (appScreen === "interview") return <>{showFullScreenAnimation && <UpdateAnimation status={updateState} progress={updatePercent} version={updateVersion} error={updateError} />}{<Home />}{updateBanner}{hotkeyConflictBanner}</>;
-  if (appScreen === "login") return <LoginPage externalError={loginError} onClearExternalError={() => setLoginError(null)} />;
   return <>{showFullScreenAnimation && <UpdateAnimation status={updateState} progress={updatePercent} version={updateVersion} error={updateError} />}{<HomePage />}{updateBanner}{hotkeyConflictBanner}</>;
 };
 

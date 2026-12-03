@@ -9,7 +9,7 @@ import { EMPTY_PROFILE, PROFILE_KEYS } from "../lib/resume/types";
 import type { ProfileKey } from "../lib/resume/types";
 import { useResumeImport } from "../lib/resume/useResumeImport";
 
-// Same light palette as LoginPage.tsx/HomePage.tsx — this wizard step was
+// Same light palette as HomePage.tsx — this wizard step was
 // restyled to match, keeping every existing field/behavior (company,
 // position, Auto AI toggle, custom instructions, candidate profile tab).
 // Interview language is English only (the transcription and answer prompts are

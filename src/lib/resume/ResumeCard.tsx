@@ -22,7 +22,6 @@ const TINT_BORDER = "#c7c9f0";
 
 export const PRIVACY_LINE =
   "Your resume is read on your device and sent only to the AI provider you chose, using your own key. It is not uploaded to Ghotly servers.";
-export const KEY_SYNC_LINE = "Tested keys are saved (encrypted) to your Ghotly AI account.";
 
 export function fmtSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -164,7 +163,6 @@ const QuickAddKey: React.FC<{ onSaved: (providerLabel: string) => void }> = ({ o
       {status === "invalid" && message && (
         <p className="text-[8.5px] font-bold leading-snug" role="alert" data-testid="resume-quickadd-error" style={{ color: "#dc2626", overflowWrap: "anywhere" }}>⚠ {message}</p>
       )}
-      <p className="text-[8px] font-medium leading-snug" data-testid="resume-quickadd-sync" style={{ color: SUBTLE }}>{KEY_SYNC_LINE}</p>
     </div>
   );
 };

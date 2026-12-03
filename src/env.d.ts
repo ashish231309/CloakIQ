@@ -3,11 +3,6 @@
 interface ImportMetaEnv {
   readonly VITE_GROQ_API_KEY: string;
   readonly VITE_GEMINI_API_KEY: string;
-  readonly VITE_WEBSITE_URL: string;
-  /** Old builds' Lambda URL - no longer read (see src/lib/api.ts). */
-  readonly VITE_API_URL: string;
-  /** Optional override of https://api.ghotlyai.in (local / staging backend). */
-  readonly VITE_GHOSTLY_API_URL?: string;
 }
 
 interface ImportMeta {
@@ -24,9 +19,6 @@ interface Window {
     show: () => void;
     quit: () => void;
     getVersion: () => string;
-    getDevice: () => { id: string; label: string };
-    onMainError?: (cb: (e: { kind: string; message: string; stack: string }) => void) => () => void;
-    getPendingMainErrors?: () => Promise<{ kind: string; message: string; stack: string }[]>;
     onShow: (cb: () => void) => () => void;
     captureFullscreen: () => Promise<string>;
     getSettings: () => Promise<any>;
@@ -36,19 +28,8 @@ interface Window {
     saveHistory: (history: any[]) => Promise<void>;
     getSavedProfile: () => Promise<any>;
     saveProfile: (profile: any) => Promise<void>;
-    getUser: () => Promise<any>;
-    saveUser: (user: any) => Promise<void>;
-    logoutUser: () => Promise<void>;
-    getAds: () => Promise<any[]>;
-    saveAds: (ads: any[]) => Promise<void>;
-    onAuthToken: (cb: (data: { token: string; user: any }) => void) => () => void;
-    onDataChanged: (cb: (kind: "profile" | "settings" | "history") => void) => () => void;
-    getPendingAuthToken: () => Promise<{ token: string; user: any } | null>;
     getPendingHotkeyConflict: () => Promise<string[] | null>;
     onHotkeyConflict: (cb: (failed: string[]) => void) => () => void;
-    getPendingAuthServerError: () => Promise<string | null>;
-    onAuthServerError: (cb: (message: string) => void) => () => void;
-    onDeepLink: (cb: (url: string) => void) => () => void;
     onScreenshot: (cb: (b64: string) => void) => () => void;
     onSolve: (cb: () => void) => () => void;
     onCaptureError: (cb: (message: string) => void) => () => void;

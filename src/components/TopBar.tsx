@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { motion } from "framer-motion";
 import GhostMascot from "./ghost/GhostMascot";
 
-export type InterviewTab = "ai" | "screen" | "chat" | "support";
+export type InterviewTab = "ai" | "screen" | "chat";
 
 interface TopBarProps {
   onOpenSettings: () => void;
@@ -55,7 +55,6 @@ const TABS = [
   { id: "ai" as const,      label: "AI Answer", Icon: MicIcon,    color: "#a78bfa", glow: "rgba(139,92,246,0.45)" },
   { id: "screen" as const,  label: "Screen",    Icon: ScreenIcon, color: "#60a5fa", glow: "rgba(59,130,246,0.4)" },
   { id: "chat" as const,    label: "Chat",      Icon: ChatIcon,   color: "#a78bfa", glow: "rgba(167,139,250,0.4)" },
-  { id: "support" as const, label: "Report",   Icon: null,       color: "#fb923c", glow: "rgba(251,146,60,0.4)" },
 ];
 
 export const TopBar: React.FC<TopBarProps> = ({

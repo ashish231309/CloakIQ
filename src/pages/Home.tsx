@@ -13,10 +13,6 @@ import { SolutionCard } from "../components/SolutionCard";
 import { useInterviewAudio } from "../hooks/useInterviewAudio";
 import { compressScreenshot } from "../lib/utils/imageCompressor";
 import GhostMascot from "../components/ghost/GhostMascot";
-import { API_BASE } from "../lib/api";
-import { SessionMeter } from "../components/SessionMeter";
-import { UpgradeSheet } from "../components/UpgradeSheet";
-import type { StopReason } from "../lib/metering";
 
 const BASE = "#1b1b26";
 const nm = (raised = true) =>
@@ -63,145 +59,14 @@ const CopyButton: React.FC<{ text: string }> = ({ text }) => {
   );
 };
 
-const COMMUNITY_URL = "https://chat.whatsapp.com/E5FwqHfExlOBrKhZffspZv?s=cl&p=i&mlu=4&ilr=4";
-
-const CommunityButton: React.FC = () => (
-  <button
-    type="button"
-    onClick={() => window.ghostly.openExternal(COMMUNITY_URL)}
-    className="lg:col-span-2 group w-full flex items-center gap-3 rounded-2xl px-4 py-3 text-left transition-all active:scale-[0.99]"
-    style={{ background: "linear-gradient(135deg, rgba(37,211,102,0.16), rgba(37,211,102,0.05))", border: "1px solid rgba(37,211,102,0.32)" }}
-    onMouseEnter={(e) => { e.currentTarget.style.borderColor = "rgba(37,211,102,0.6)"; e.currentTarget.style.boxShadow = "0 0 20px rgba(37,211,102,0.18)"; }}
-    onMouseLeave={(e) => { e.currentTarget.style.borderColor = "rgba(37,211,102,0.32)"; e.currentTarget.style.boxShadow = "none"; }}
-  >
-    <span className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0" style={{ background: "#25D366" }}>
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="#fff">
-        <path d="M17.47 14.38c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.49-1.77-1.66-2.07-.17-.3-.02-.46.13-.61.14-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.8.37-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.21 3.08c.15.2 2.1 3.2 5.08 4.49.71.31 1.26.49 1.69.63.71.23 1.36.2 1.87.12.57-.08 1.76-.72 2.01-1.41.25-.7.25-1.29.17-1.41-.07-.13-.27-.2-.57-.35zM12.04 21.5h-.01a9.45 9.45 0 0 1-4.82-1.32l-.35-.2-3.58.94.96-3.49-.23-.36a9.43 9.43 0 0 1-1.45-5.03c0-5.21 4.24-9.45 9.46-9.45 2.52 0 4.9.99 6.68 2.77a9.4 9.4 0 0 1 2.76 6.69c0 5.21-4.24 9.45-9.42 9.45zM20.52 3.45A11.4 11.4 0 0 0 12.04 0C5.73 0 .6 5.13.6 11.44c0 2.02.53 3.99 1.53 5.73L.5 24l6.98-1.83a11.43 11.43 0 0 0 5.46 1.39h.01c6.31 0 11.44-5.13 11.44-11.44 0-3.06-1.19-5.93-3.35-8.09z" />
-      </svg>
-    </span>
-    <span className="min-w-0 flex-1">
-      <span className="block text-[13px] font-black text-white leading-tight">Join our WhatsApp Community</span>
-      <span className="block text-[10.5px] text-white/45 mt-0.5">Get help, tips and updates from other Ghotly AI users</span>
-    </span>
-    <span className="text-[#25D366]/70 group-hover:text-[#25D366] shrink-0">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M7 17 17 7M8 7h9v9" /></svg>
-    </span>
-  </button>
-);
-
-interface SupportPanelProps {
-  email: string;
-  /** Support is part of Pro: a free account sees the lock and the plans instead of the form. */
-  paid: boolean;
-  onUpgrade: () => void;
-  supportCategory: string;
-  setSupportCategory: (value: string) => void;
-  supportSubject: string;
-  setSupportSubject: (value: string) => void;
-  supportMessage: string;
-  setSupportMessage: (value: string) => void;
-  supportStatus: "idle" | "sending" | "sent" | "limited" | "error";
-  supportError: string;
-  onSubmit: (e: React.FormEvent) => void;
-}
-
-const SupportPanel: React.FC<SupportPanelProps> = ({
-  email,
-  paid,
-  onUpgrade,
-  supportCategory,
-  setSupportCategory,
-  supportSubject,
-  setSupportSubject,
-  supportMessage,
-  setSupportMessage,
-  supportStatus,
-  supportError,
-  onSubmit,
-}) => (
-  <div className="grid grid-cols-1 gap-4 py-1">
-    <CommunityButton />
-    {!paid ? (
-      <div className="rounded-2xl border border-white/[0.08] p-5 text-center"
-        style={{ background: "linear-gradient(160deg, rgba(255,255,255,0.08), rgba(255,255,255,0.03))" }}>
-        <div className="text-3xl mb-2">🔒</div>
-        <p className="text-[15px] font-black text-white leading-tight">Support is part of Pro</p>
-        <p className="text-[11px] text-white/45 mt-1.5 leading-relaxed">
-          Pro members get 24-hour support from the Ghotly AI team. Free accounts can ask other users in the community above.
-        </p>
-        <button type="button" onClick={onUpgrade}
-          className="mt-4 px-5 py-2.5 rounded-full text-[12px] font-extrabold" style={{ background: "#fff", color: "#15162b" }}>
-          See plans
-        </button>
-      </div>
-    ) : (
-    <form onSubmit={onSubmit} className="rounded-2xl border border-white/[0.08] p-4"
-      style={{ background: "linear-gradient(160deg, rgba(255,255,255,0.08), rgba(255,255,255,0.03))" }}>
-      <div className="mb-4">
-        <p className="text-[15px] font-black text-white leading-tight">Report a problem</p>
-        <p className="text-[11px] text-white/35 mt-1 leading-relaxed">
-          Send bugs, feature issues, payment problems, or anything not working. Pro support replies within 24 hours. One report per day is allowed.
-        </p>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label className="text-[9px] font-bold uppercase tracking-widest text-white/30">Your email</label>
-          <input value={email} readOnly className="mt-1 w-full rounded-xl px-3 py-2 text-[12px] font-semibold bg-white/[0.06] border border-white/[0.08] text-white/60 outline-none" />
-        </div>
-        <div>
-          <label className="text-[9px] font-bold uppercase tracking-widest text-white/30">Category</label>
-          <select value={supportCategory} onChange={(e) => setSupportCategory(e.target.value)}
-            className="mt-1 w-full rounded-xl px-3 py-2 text-[12px] font-semibold bg-white/[0.06] border border-white/[0.08] text-white/80 outline-none">
-            <option>Bug report</option>
-            <option>Feature not working</option>
-            <option>Ad gate or access issue</option>
-            <option>Login issue</option>
-            <option>Feature request</option>
-            <option>Other</option>
-          </select>
-        </div>
-      </div>
-
-      <div className="mt-3">
-        <label className="text-[9px] font-bold uppercase tracking-widest text-white/30">Subject</label>
-        <input value={supportSubject} onChange={(e) => setSupportSubject(e.target.value)}
-          required maxLength={120} placeholder="Example: Screenshot capture is not working"
-          className="mt-1 w-full rounded-xl px-3 py-2 text-[12px] font-semibold bg-white/[0.06] border border-white/[0.08] text-white/85 placeholder:text-white/20 outline-none focus:border-violet-400/40" />
-      </div>
-
-      <div className="mt-3">
-        <label className="text-[9px] font-bold uppercase tracking-widest text-white/30">Message</label>
-        <textarea value={supportMessage} onChange={(e) => setSupportMessage(e.target.value)}
-          required minLength={10} maxLength={1200} placeholder="Tell what happened, what you clicked, and what you expected."
-          className="mt-1 w-full h-28 rounded-xl px-3 py-2 text-[12px] font-semibold bg-white/[0.06] border border-white/[0.08] text-white/85 placeholder:text-white/20 outline-none resize-none focus:border-violet-400/40" />
-      </div>
-
-      {supportError && <p className="mt-3 text-[11px] font-bold text-red-300">{supportError}</p>}
-      {supportStatus === "sent" && <p className="mt-3 text-[11px] font-bold text-green-300">Report sent. Our team will reply by email within 24 hours.</p>}
-
-      <button type="submit" disabled={supportStatus === "sending" || !supportSubject.trim() || supportMessage.trim().length < 10}
-        className="mt-4 w-full py-2.5 rounded-xl text-[12px] font-black transition-all disabled:opacity-40"
-        style={{ background: "linear-gradient(135deg, #8b5cf6, #7c3aed)", color: "#fff" }}>
-        {supportStatus === "sending" ? "Sending..." : "Send Report"}
-      </button>
-    </form>
-    )}
-  </div>
-);
-
 export const Home: React.FC = () => {
   const {
     currentSolution, isStreaming, screenshots, error, settings,
     sessionMessages, addScreenshot, setCurrentSolution, appendToSolution,
     setIsStreaming, setError, clearSolution, clearScreenshots, addToHistory, addSessionMessage, updateSettings, interviewSession,
-    user, ads,
   } = useStore();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // v4 metering: the server said stop (free time used, PC limit...) -> the interview pauses and the plans show.
-  const [meterStop, setMeterStop] = useState<StopReason | null>(null);
-  const [meterKey, setMeterKey] = useState(0);
   // Minimized = the whole overlay collapsed to just the logo. Everything stays mounted
   // (live audio, streaming answers and the session keep running); it is only hidden.
   const [collapsed, setCollapsed] = useState(false);
@@ -568,87 +433,6 @@ export const Home: React.FC = () => {
   }, [runAIStream, setError, addScreenshot, liveActive, audio, setCurrentSolution, clearScreenshots, setIsStreaming, interviewSession]);
 
   // ── Tab change ──────────────────────────────────────────────────────────────
-  const supportPaid = useStore((s) => (s.access ? s.access.paid : true)); // unknown (offline start): the server decides
-  const [supportUpgrade, setSupportUpgrade] = useState(false);
-  const [supportCategory, setSupportCategory] = useState("Bug report");
-  const [supportSubject, setSupportSubject] = useState("");
-  const [supportMessage, setSupportMessage] = useState("");
-  const [supportStatus, setSupportStatus] = useState<"idle" | "sending" | "sent" | "limited" | "error">("idle");
-  const [supportError, setSupportError] = useState("");
-  const [copied, setCopied] = useState(false);
-  const imgBase = window.location.protocol === "file:" ? "app://" : "/";
-
-  const handleSupportSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (supportStatus === "sending") return;
-    if (!user?.idToken) {
-      setSupportStatus("error");
-      setSupportError("You are not logged in. Please log in again and resend.");
-      return;
-    }
-
-    setSupportStatus("sending");
-    setSupportError("");
-
-    try {
-      const res = await fetch(`${API_BASE}/support`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${user.idToken}`,
-        },
-        body: JSON.stringify({
-          category: supportCategory,
-          subject: supportSubject.trim(),
-          message: supportMessage.trim(),
-          app_version: window.ghostly.getVersion(),
-          page: activeTab,
-        }),
-        signal: AbortSignal.timeout(15000),
-      });
-
-      const data = await res.json().catch(() => ({}));
-      if (res.status === 429) {
-        setSupportStatus("limited");
-        setSupportError(data.error || "You can send only one support message per day.");
-        return;
-      }
-      // Sign-in tokens last about an hour, so a long session can outlive its token —
-      // say so instead of showing the raw "Invalid token: ..." from the server.
-      // The typed text is kept so nothing is lost.
-      if (res.status === 401) {
-        setSupportStatus("error");
-        setSupportError("Your login has expired. Please log in again, then send the report (your text is kept).");
-        return;
-      }
-      if (res.status === 402) {
-        setSupportStatus("error");
-        setSupportError("Support is part of Pro. Pro members get 24-hour support.");
-        setSupportUpgrade(true);
-        return;
-      }
-      if (res.status === 403) {
-        setSupportStatus("error");
-        setSupportError(data.error ? `Your account is blocked: ${data.error}` : "Your account is blocked. Contact support.");
-        return;
-      }
-      if (!res.ok) throw new Error(data.error || "Could not send your report.");
-
-      setSupportStatus("sent");
-      setSupportSubject("");
-      setSupportMessage("");
-    } catch (err: any) {
-      setSupportStatus("error");
-      setSupportError(
-        err?.name === "TimeoutError" || err?.name === "AbortError"
-          ? "The server took too long to respond. Check your connection and try again."
-          : err instanceof TypeError
-          ? "Could not reach the server. Check your internet connection and try again."
-          : err.message || "Could not send your report."
-      );
-    }
-  };
-
   const handleTabChange = useCallback((tab: InterviewTab) => {
     // Abort any active AI stream when switching tabs to avoid feature collisions
     if (abortControllerRef.current) {
@@ -809,25 +593,6 @@ export const Home: React.FC = () => {
     setTimeout(() => window.ghostly.enableMouse(), 300);
   }, []);
 
-  const handleMeterStop = useCallback((reason: StopReason) => {
-    // keep what was answered so far, stop listening, then explain why
-    saveSessionToHistory();
-    handleRestart();
-    if (reason === "signed_out") { goHome(); return; }
-    setCollapsed(false);
-    setFullyHidden(false);
-    setMeterStop(reason);
-    window.ghostly.enableMouse();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [handleRestart, goHome]);
-
-  const handleUpgradeClose = useCallback((unlocked: boolean) => {
-    setMeterStop(null);
-    if (unlocked) { setMeterKey((k) => k + 1); return; } // a new, paid session - the interview carries on
-    goHome();
-  }, [goHome]);
-
-  // ── Chat Send ────────────────────────────────────────────────────────────
   const handleChatSend = useCallback(async (text: string) => {
     if (!text.trim() || chatStreaming) return;
     featuresUsedRef.current.add("chat");
@@ -1000,10 +765,6 @@ export const Home: React.FC = () => {
 
   return (
     <div className="h-screen w-full bg-transparent text-white font-mono pointer-events-none flex flex-col" style={{ userSelect: "none", WebkitUserSelect: "none" } as React.CSSProperties}>
-      {meterStop === null && <SessionMeter key={meterKey} onStop={handleMeterStop} hidden={collapsed} />}
-      <AnimatePresence>{meterStop !== null && <UpgradeSheet reason={meterStop} blocking onClose={handleUpgradeClose} />}</AnimatePresence>
-      <AnimatePresence>{supportUpgrade && meterStop === null && <UpgradeSheet reason="support" onClose={() => setSupportUpgrade(false)} />}</AnimatePresence>
-
       {/* Everything except the logo collapses toward the top-left corner. `visibility`
           (not just opacity) is switched off once the fade finishes so nothing invisible
           can still catch the mouse. */}
@@ -1059,14 +820,7 @@ export const Home: React.FC = () => {
               <div className="flex items-center justify-between px-4 h-11 flex-shrink-0"
                 style={{ WebkitAppRegion: "drag", borderBottom: "1px solid rgba(255,255,255,0.06)" } as React.CSSProperties}>
 
-                {activeTab === "support" ? (
-                  <>
-                    <div style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
-                      <span className="text-[11px] font-semibold text-violet-300/80 font-sans">Support & Report</span>
-                    </div>
-                    <div /><div />
-                  </>
-                ) : activeTab === "chat" ? (
+                {activeTab === "chat" ? (
                   /* Chat header */
                   <>
                     <div className="flex items-center gap-2" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
@@ -1142,80 +896,8 @@ export const Home: React.FC = () => {
 
               {/* ── Card Body ── */}
               <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
-                {activeTab === "support" ? (
-                  <SupportPanel
-                    email={user?.email || ""}
-                    paid={supportPaid}
-                    onUpgrade={() => setSupportUpgrade(true)}
-                    supportCategory={supportCategory}
-                    setSupportCategory={setSupportCategory}
-                    supportSubject={supportSubject}
-                    setSupportSubject={setSupportSubject}
-                    supportMessage={supportMessage}
-                    setSupportMessage={setSupportMessage}
-                    supportStatus={supportStatus}
-                    supportError={supportError}
-                    onSubmit={handleSupportSubmit}
-                  />
-                ) : (activeTab as string) === "support-old" ? (
-                  /* ── SUPPORT PANEL ── */
-                  <div className="flex flex-col items-center gap-5 py-2">
-                    <div className="text-center">
-                      <div className="text-3xl mb-1.5">💛</div>
-                      <p className="text-[15px] font-bold text-white/80 font-sans">Support Ghotly AI</p>
-                      <p className="text-[12px] text-white/35 font-sans mt-1 leading-relaxed">
-                        If this tool helped you crack an interview,<br />consider buying the developer a coffee! ☕
-                      </p>
-                    </div>
+                {activeTab === "chat" ? (
 
-                    <div className="flex items-center gap-3 px-4 py-3 rounded-2xl border border-[#eb9245]/20 w-full max-w-[320px]"
-                      style={{ background: "linear-gradient(135deg, rgba(235,146,69,0.08), rgba(235,146,69,0.03))" }}>
-                      <img src={`${imgBase}mahesh.png`} alt="Mahesh Shelke"
-                        className="w-10 h-10 rounded-full object-cover shrink-0"
-                        style={{ border: "2px solid rgba(235,146,69,0.5)" }} />
-                      <div>
-                        <p className="text-[13px] font-bold text-white">Mahesh Shelke</p>
-                        <p className="text-[11px] text-white/40 font-sans">Developer · Ghotly AI</p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col items-center gap-3 w-full max-w-[320px]">
-                      <div className="w-full rounded-2xl overflow-hidden border border-white/[0.08] p-3"
-                        style={{ background: "rgba(255,255,255,0.97)" }}>
-                        <img src={`${imgBase}payment.png`} alt="UPI QR Code"
-                          className="w-full object-contain rounded-xl"
-                          style={{ maxHeight: "220px" }} />
-                      </div>
-
-                      <div className="flex items-center justify-between w-full px-4 py-2.5 rounded-xl border border-white/[0.08]"
-                        style={{ background: "rgba(255,255,255,0.04)" }}>
-                        <div>
-                          <p className="text-[9px] text-white/30 uppercase tracking-widest font-bold">UPI ID</p>
-                          <p className="text-[13px] font-mono font-bold text-white/85">mahishelke0505@ybl</p>
-                        </div>
-                        <button
-                          onClick={() => {
-                            navigator.clipboard.writeText("mahishelke0505@ybl");
-                            setCopied(true);
-                            setTimeout(() => setCopied(false), 2000);
-                          }}
-                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all border"
-                          style={copied ? { background: "rgba(34,197,94,0.15)", borderColor: "rgba(34,197,94,0.3)", color: "#4ade80" } : { background: "rgba(255,255,255,0.06)", borderColor: "rgba(255,255,255,0.1)", color: "rgba(255,255,255,0.5)" }}
-                        >
-                          {copied ? (
-                            <><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>Copied!</>
-                          ) : (
-                            <><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Copy</>
-                          )}
-                        </button>
-                      </div>
-
-                      <p className="text-[10px] text-white/25 font-sans text-center">
-                        Scan with any UPI app · PhonePe · GPay · Paytm
-                      </p>
-                    </div>
-                  </div>
-                ) : activeTab === "chat" ? (
                   /* ── CHAT PANEL ── */
                   <div className="flex flex-col h-full">
                     {chatMessages.length === 0 ? (
@@ -1372,8 +1054,6 @@ export const Home: React.FC = () => {
               </div>
 
               {/* ── Input Footer ── */}
-              {activeTab !== "support" && (
-              <>
               <div className="flex-shrink-0 px-4 py-3 border-t border-white/[0.05]"
                 style={{ background: "rgba(10,10,12,0.6)" }}>
                 {activeTab === "chat" ? (
@@ -1410,8 +1090,6 @@ export const Home: React.FC = () => {
                   </form>
                 )}
               </div>
-              </>
-              )}
             </div>
           </div>
         </div>

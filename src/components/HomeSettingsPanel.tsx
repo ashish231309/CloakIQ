@@ -2,8 +2,6 @@ import React, { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useStore, type Settings } from "../store/useStore";
 import { AI_PROVIDERS, testApiKey, type AIProviderConfig } from "../pages/ApiSetupPage";
-import { toSyncBadge, type KeySyncBadge } from "../lib/keySync";
-import { deleteServerCopy, startCloudSync, stopCloudSync } from "../lib/cloudSync";
 import { REMAPPABLE_SHORTCUTS, formatAccelerator, keyEventToAccelerator } from "../lib/shortcuts";
 import { isProviderDisabled, withoutDisabled } from "../lib/providerState";
 import { AudioDiagnostics } from "./AudioDiagnostics";
@@ -189,23 +187,6 @@ function ResultLine({ test, okHint }: { test: TestState; okHint?: string }) {
   );
 }
 
-// "☁ Saved to your account" (green) / "☁ Couldn't back up…" (amber) under a Test result — pressing Test
-// also saves the key to the user's account (lib/keySync.ts). Renders nothing when there is nothing to
-// say (not signed in, still in flight…), so the Test row layout is never disturbed.
-function SyncNote({ badge }: { badge?: KeySyncBadge }) {
-  if (!badge) return null;
-  return (
-    <p
-      role="status"
-      title={badge.hint}
-      className="text-[9.5px] font-semibold leading-snug px-0.5 -mt-1.5"
-      style={{ color: badge.kind === "saved" ? GREEN : AMBER }}
-    >
-      {badge.kind === "saved" ? "☁ Saved to your account" : "☁ Couldn't back up (will retry on next test)"}
-    </p>
-  );
-}
-
 // Inline (not a native <select>): a native popup is a separate OS widget, which
 // fights with this window's click-through toggling when the pointer moves onto it.
 function ModelPicker({ provider, value, onChange }: { provider: AIProviderConfig; value: string; onChange: (m: string) => void }) {
@@ -266,14 +247,13 @@ interface ProviderCardProps {
   model: string;
   onModelChange: (m: string) => void;
   test: TestState;
-  sync?: KeySyncBadge;
   onTest: () => void;
   onActivate: () => void;
   onDeactivate: () => void;
 }
 
 const ProviderCard: React.FC<ProviderCardProps> = ({
-  p, state, isOpen, onToggle, apiKey, showKey, onToggleShow, onKeyChange, model, onModelChange, test, sync, onTest, onActivate, onDeactivate,
+  p, state, isOpen, onToggle, apiKey, showKey, onToggleShow, onKeyChange, model, onModelChange, test, onTest, onActivate, onDeactivate,
 }) => {
   const hasKey = state !== "empty";
   const [nudge, setNudge] = useState(false);
@@ -405,7 +385,6 @@ const ProviderCard: React.FC<ProviderCardProps> = ({
               </div>
 
               <ResultLine test={test} okHint={state === "active" ? undefined : "press Activate to use it"} />
-              <SyncNote badge={sync} />
 
               <p className="text-[9.5px] font-semibold leading-snug px-0.5 transition-colors" style={{ color: hint.color }}>{hint.text}</p>
 
@@ -455,23 +434,6 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
   // Debounced save (the old panel saved on every keystroke); a pending save is
   // flushed when the panel closes so nothing typed is ever lost.
   const saveTimer = useRef<number | undefined>(undefined);
-  // "Save my data to my account" (profile, preferences, history - never keys) and "Delete my saved data"
-  const syncOn = settings.cloudSync !== false;
-  const [deleteStep, setDeleteStep] = useState<"idle" | "confirm" | "working" | "done" | "failed">("idle");
-  const toggleSync = () => {
-    const next = !syncOn;
-    updateSettings({ cloudSync: next });
-    persist();
-    const uid = useStore.getState().user?.userId;
-    if (next && uid) void startCloudSync(uid); else stopCloudSync();
-  };
-  const deleteSaved = async () => {
-    setDeleteStep("working");
-    const ok = await deleteServerCopy();
-    if (ok) { stopCloudSync(); updateSettings({ cloudSync: false }); persist(); }
-    setDeleteStep(ok ? "done" : "failed");
-  };
-
   const persist = () => {
     window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
@@ -503,34 +465,18 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
   const [showKeys, setShowKeys] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
   const [testStatus, setTestStatus] = useState<Record<string, TestState>>({});
-  // How the background "save to your account" went for each provider's latest Test. testSeq numbers the
-  // Tests per provider so a late answer to an older Test (or to a key that has since been edited) can't
-  // overwrite what the indicator shows now.
-  const [syncBadge, setSyncBadge] = useState<Record<string, KeySyncBadge | undefined>>({});
-  const testSeq = useRef<Record<string, number>>({});
-  const invalidateSync = (providerId: string) => {
-    const seq = (testSeq.current[providerId] = (testSeq.current[providerId] || 0) + 1);
-    setSyncBadge((prev) => (prev[providerId] ? { ...prev, [providerId]: undefined } : prev));
-    return seq;
-  };
-
   const runTest = async (providerId: string, apiKey: string) => {
     if (!apiKey.trim()) {
       setTestStatus((prev) => ({ ...prev, [providerId]: { status: "invalid", message: "Enter an API key first" } }));
       return;
     }
-    const seq = invalidateSync(providerId);
     setTestStatus((prev) => ({ ...prev, [providerId]: { status: "testing" } }));
-    const result = await testApiKey(providerId, apiKey, selModel[providerId], (synced) => {
-      if (testSeq.current[providerId] !== seq) return;
-      setSyncBadge((prev) => ({ ...prev, [providerId]: toSyncBadge(synced) ?? undefined }));
-    });
+    const result = await testApiKey(providerId, apiKey, selModel[providerId]);
     setTestStatus((prev) => ({ ...prev, [providerId]: result }));
   };
 
   const onDeepgramChange = (v: string) => {
     setDeepgram(v);
-    invalidateSync("deepgram");
     setTestStatus((prev) => ({ ...prev, deepgram: { status: "idle" } }));
     updateSettings({ deepgramApiKey: v.trim() });
     persist();
@@ -554,7 +500,6 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
 
   const onKeyChange = (id: string, v: string) => {
     setAiKeys((prev) => ({ ...prev, [id]: v }));
-    invalidateSync(id);
     setTestStatus((prev) => ({ ...prev, [id]: { status: "idle" } }));
     const st = useStore.getState().settings;
     const trimmed = v.trim();
@@ -760,11 +705,8 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                   </div>
                 )}
 
-                {/* Pressing Test also saves the key to the user's account (lib/keySync.ts) — say so up front. */}
-                <p className="text-[10px] font-medium leading-snug px-0.5 -my-1" style={{ color: SUBTLE, userSelect: "text" }}>
-                  🔒 When you press Test, the key is saved (encrypted) to your Ghotly AI account. Email{" "}
-                  <button onClick={() => window.ghostly.openExternal("mailto:support@ghotlyai.in")} className="font-bold hover:underline" style={{ color: ACCENT }}>support@ghotlyai.in</button>{" "}
-                  to have it deleted.
+                <p className="text-[10px] font-medium leading-snug px-0.5 -my-1" style={{ color: SUBTLE }}>
+                  🔒 Keys stay on this device and are only ever sent to the provider they belong to.
                 </p>
 
                 {/* Deepgram */}
@@ -807,7 +749,6 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                     </motion.button>
                   </div>
                   <ResultLine test={testStatus.deepgram || { status: "idle" }} />
-                  <SyncNote badge={syncBadge.deepgram} />
                   {!deepgram.trim() && <p className="text-[9.5px] font-semibold px-0.5" style={{ color: AMBER }}>Required — live transcription can't start without it.</p>}
                   {/* Interviewer mixing Hindi/another language with English? Deepgram's
                       default only transcribes English well; this opts into another
@@ -845,7 +786,6 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                       model={selModel[p.id] || p.models[0]}
                       onModelChange={(m) => onModelChange(p.id, m)}
                       test={testStatus[p.id] || { status: "idle" }}
-                      sync={syncBadge[p.id]}
                       onTest={() => runTest(p.id, aiKeys[p.id] || "")}
                       onActivate={() => activate(p.id)}
                       onDeactivate={() => deactivate(p.id)}
@@ -983,41 +923,6 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                   </span>
                   <span className="text-[12px] opacity-40 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" style={{ color: ACCENT }}>›</span>
                 </button>
-
-                <div className="rounded-2xl px-3.5 py-3" style={{ background: PANEL_BG, border: `1px solid ${BORDER}` }} data-testid="cloud-sync-card">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-bold" style={{ color: INK }}>☁️ Save my data to my account</p>
-                      <p className="text-[10px] font-medium mt-0.5 leading-snug" style={{ color: FAINT }}>
-                        Your profile (resume details), preferences and interview history follow you to a new PC. API keys are never part of it.
-                      </p>
-                    </div>
-                    <button
-                      role="switch" aria-checked={syncOn} aria-label="Save my data to my account" onClick={toggleSync}
-                      className="relative shrink-0 w-10 h-6 rounded-full transition-colors outline-none"
-                      style={{ background: syncOn ? GREEN : "#d1d5db" }}
-                    >
-                      <span className="absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all" style={{ left: syncOn ? "18px" : "2px" }} />
-                    </button>
-                  </div>
-                  <div className="mt-2.5 flex items-center gap-2">
-                    {deleteStep === "confirm" ? (
-                      <>
-                        <button onClick={deleteSaved} className="h-7 px-3 rounded-lg text-[10px] font-extrabold text-white" style={{ background: RED }}>Yes, delete it</button>
-                        <button onClick={() => setDeleteStep("idle")} className="h-7 px-3 rounded-lg text-[10px] font-bold" style={{ background: "#fff", border: `1px solid ${BORDER}`, color: INK }}>Cancel</button>
-                      </>
-                    ) : (
-                      <button
-                        onClick={() => setDeleteStep("confirm")} disabled={deleteStep === "working"}
-                        className="h-7 px-3 rounded-lg text-[10px] font-bold disabled:opacity-50" style={{ background: "#fff", border: `1px solid ${BORDER}`, color: INK }}
-                      >
-                        {deleteStep === "working" ? "Deleting…" : "Delete my saved data"}
-                      </button>
-                    )}
-                    {deleteStep === "done" && <span className="text-[10px] font-semibold" style={{ color: GREEN }}>Deleted from your account. Saving is now off.</span>}
-                    {deleteStep === "failed" && <span className="text-[10px] font-semibold" style={{ color: RED }}>Couldn't reach the server. Try again.</span>}
-                  </div>
-                </div>
               </motion.div>
             )}
           </AnimatePresence>

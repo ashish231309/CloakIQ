@@ -1,68 +1,33 @@
 import { app, BrowserWindow, Tray, Menu, nativeImage, screen, ipcMain, desktopCapturer, shell, protocol } from "electron";
 import { TRAY_ICON_16, TRAY_ICON_32 } from "./trayIcon";
 import path from "path";
-import http from "http";
 import { autoUpdater } from "electron-updater";
 import { registerHotkeys, unregisterHotkeys, type ShortcutAction } from "./hotkeys";
 import { registerIpcHandlers, getStoredShortcuts } from "./ipc";
 import { applyStealthMode, removeStealthMode, safeguardVisibility } from "./stealth";
 import { captureFullScreen } from "./capture";
 
-// No such safety net existed anywhere in the main process before — any
-// unhandled error (a stray EADDRINUSE, a destroyed-window call, a rejected
-// promise) was fatal to the whole app by default with zero log/diagnostic.
-// This doesn't fix the underlying bugs (each specific one is handled at its
-// source elsewhere), it's a last-resort backstop so a future unforeseen one
-// logs and survives instead of silently killing the app.
-// v4: also handed to the renderer, which reports it to the account backend (src/lib/errorReport.ts); kept in a
-// small buffer until the window exists.
-const pendingMainErrors: { kind: string; message: string; stack: string }[] = [];
-function forwardMainError(kind: string, err: unknown): void {
-  const e = err instanceof Error ? err : new Error(String(err));
-  const item = { kind, message: e.message || String(err), stack: e.stack || "" };
-  try {
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("ghostly:main-error", item);
-    else if (pendingMainErrors.length < 10) pendingMainErrors.push(item);
-  } catch {
-    /* never throw from the crash handler */
-  }
-}
+// Last-resort backstop: an unhandled error (a stray EADDRINUSE, a destroyed-window
+// call, a rejected promise) is fatal to the whole app by default with zero
+// log/diagnostic. This doesn't fix the underlying bugs (each specific one is
+// handled at its source elsewhere), it just makes sure an unforeseen one logs
+// and survives instead of silently killing the app.
 process.on("uncaughtException", (err) => {
-  console.error("[Ghostly] Uncaught exception (recovered):", err);
-  forwardMainError("UncaughtException", err);
+  console.error("[CloakIQ] Uncaught exception (recovered):", err);
 });
 process.on("unhandledRejection", (reason) => {
-  console.error("[Ghostly] Unhandled rejection (recovered):", reason);
-  forwardMainError("UnhandledRejection", reason);
+  console.error("[CloakIQ] Unhandled rejection (recovered):", reason);
 });
-ipcMain.handle("ghostly:get-main-errors", () => pendingMainErrors.splice(0, pendingMainErrors.length));
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
-let authServer: http.Server | null = null;
 
-// The website's AuthCallback page posts here after Google OAuth completes, in a
-// system-browser tab entirely separate from this window. webContents.send() is
-// fire-and-forget — if this fires before the renderer has mounted and called
-// onAuthToken() (a real possibility: this HTTP server is listening as soon as
-// app.whenReady() resolves, well before the React bundle finishes loading), the
-// message is just lost and login looks "stuck" even though the website says it
-// succeeded. Buffering it here lets the renderer pick it up on mount too.
-let pendingAuthToken: { token: string; user: any } | null = null;
 
 // Same race as pendingAuthToken above, for a different event: registerHotkeys()
 // runs right after createMainWindow(), well before the renderer's React app has
 // mounted a listener — so a live webContents.send() here can be lost too.
 let pendingHotkeyConflict: ShortcutAction[] | null = null;
 
-// startAuthServer() previously had zero error handling — an EADDRINUSE/EACCES
-// on port 7842 (a second app instance, a leftover process) was an unhandled
-// Node 'error' event with no top-level uncaughtException handler anywhere in
-// this file, which is fatal to the whole process by default. If it somehow
-// didn't crash the app, login was silently, undiagnosably dead forever (the
-// website's POST to 127.0.0.1:7842/auth just gets ECONNREFUSED). Buffered the
-// same way as pendingAuthToken/pendingHotkeyConflict for the same mount race.
-let pendingAuthServerError: string | null = null;
 
 // Populated by warmScreenSource() well before the user ever enables audio, so the
 // live setDisplayMediaRequestHandler below almost always hits the cache instead of
@@ -122,48 +87,6 @@ function warmScreenSource(): Promise<void> {
       screenSourceWarmupPromise = null;
     });
   return screenSourceWarmupPromise;
-}
-
-function startAuthServer() {
-  authServer = http.createServer((req, res) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-    if (req.method === "OPTIONS") { res.writeHead(200); res.end(); return; }
-    if (req.method === "POST" && req.url === "/auth") {
-      let body = "";
-      req.on("data", (chunk) => (body += chunk));
-      req.on("end", () => {
-        try {
-          const { token, user } = JSON.parse(body);
-          pendingAuthToken = { token, user };
-          mainWindow?.webContents.send("ghostly:auth-token", { token, user });
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ ok: true }));
-        } catch {
-          res.writeHead(400); res.end("Bad Request");
-        }
-      });
-    } else {
-      res.writeHead(404); res.end();
-    }
-  });
-  authServer.on("error", (err: NodeJS.ErrnoException) => {
-    const message = err.code === "EADDRINUSE"
-      ? "Login server couldn't start — port 7842 is already in use by another program (maybe another copy of Ghotly AI?). Close it and restart the app."
-      : `Login server failed to start: ${err.message}`;
-    console.error("[Ghostly] Auth server error:", err);
-    pendingAuthServerError = message;
-    mainWindow?.webContents.send("ghostly:auth-server-error", message);
-  });
-  authServer.listen(7842, "127.0.0.1");
-}
-
-function handleDeepLink(url: string) {
-  if (!mainWindow) return;
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.focus();
-  mainWindow.webContents.send("ghostly:deep-link", url);
 }
 
 function enforceStealthOnWindow(win: BrowserWindow): void {
@@ -317,25 +240,9 @@ const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
 } else {
-  app.on("second-instance", (_event, commandLine) => {
-    const url = commandLine.find((arg) => arg.startsWith("ghostly://"));
-    if (url) handleDeepLink(url);
-    else if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
-  });
-
   // ── App ready ───────────────────────────────────────────────────────────────
   app.whenReady().then(() => {
-    // Register deep link protocol
-    if (process.defaultApp && process.argv.length >= 2) {
-      app.setAsDefaultProtocolClient("ghostly", process.execPath, [path.resolve(process.argv[1])]);
-    } else {
-      app.setAsDefaultProtocolClient("ghostly");
-    }
 
-    // Serve static files (images) from renderer folder in production
     protocol.registerFileProtocol("app", (request, callback) => {
       const url = request.url.replace("app://", "");
       const filePath = app.isPackaged
@@ -344,8 +251,7 @@ if (!gotTheLock) {
       callback({ path: filePath });
     });
 
-    startAuthServer();
-    registerIpcHandlers((kind) => mainWindow?.webContents.send("ghostly:data-changed", kind));
+    registerIpcHandlers();
     mainWindow = createMainWindow();
     tray = createTray();
     const hotkeyResult = registerHotkeys(mainWindow, getStoredShortcuts());
@@ -376,7 +282,7 @@ if (!gotTheLock) {
         // This is the key flag that makes cross-app audio capture work on Windows
         cb(cachedScreenSource ? { video: cachedScreenSource, audio: "loopback" } : {});
       });
-    }, { useSystemPicker: false });
+    });
 
     // Pre-warm the screen source now, while the user is very unlikely to already be
     // mid screen-share (app just launched) — by the time they actually join a call and
@@ -386,19 +292,9 @@ if (!gotTheLock) {
     setTimeout(() => warmScreenSource(), 2000);
 
     // IPC handlers
-    ipcMain.handle("ghostly:get-pending-auth-token", () => {
-      const pending = pendingAuthToken;
-      pendingAuthToken = null;
-      return pending;
-    });
     ipcMain.handle("ghostly:get-pending-hotkey-conflict", () => {
       const pending = pendingHotkeyConflict;
       pendingHotkeyConflict = null;
-      return pending;
-    });
-    ipcMain.handle("ghostly:get-pending-auth-server-error", () => {
-      const pending = pendingAuthServerError;
-      pendingAuthServerError = null;
       return pending;
     });
     ipcMain.on("ghostly:open-external", (_event, url: string) => {
@@ -485,10 +381,9 @@ if (!gotTheLock) {
     // docs say isForceRunAfter is IGNORED in that mode, so whether the app relaunches
     // after installing was left entirely to the NSIS installer's own default UI flow
     // (not guaranteed, and a second native installer window popping up after the app's
-    // own "Installing Update" animation above was confusing either way). A user who
-    // updates then immediately tries the browser login hits "desktop app not detected"
-    // with no way to recover short of noticing the app never reopened and launching it
-    // by hand. isSilent=true actually honors isForceRunAfter, guaranteeing a relaunch.
+    // own "Installing Update" animation above was confusing either way). isSilent=true
+    // actually honors isForceRunAfter, guaranteeing the app relaunches after installing
+    // instead of leaving the user to notice it never came back and start it by hand.
     ipcMain.on("ghostly:install-update", () => autoUpdater.quitAndInstall(true, true));
     ipcMain.on("ghostly:check-update", () => {
       if (app.isPackaged) {
@@ -505,12 +400,7 @@ if (!gotTheLock) {
   });
 
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
-  app.on("before-quit", () => { unregisterHotkeys(); authServer?.close(); });
+  app.on("before-quit", () => { unregisterHotkeys(); });
   app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) mainWindow = createMainWindow(); });
 
-  // macOS deep link
-  app.on("open-url", (event, url) => {
-    event.preventDefault();
-    if (url.startsWith("ghostly://")) handleDeepLink(url);
-  });
 }

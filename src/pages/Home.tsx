@@ -14,33 +14,6 @@ import { useInterviewAudio } from "../hooks/useInterviewAudio";
 import { compressScreenshot } from "../lib/utils/imageCompressor";
 import { CloakLogo } from "../components/CloakLogo";
 
-const BASE = "#1b1b26";
-const nm = (raised = true) =>
-  raised
-    ? "6px 6px 14px rgba(0,0,0,0.55), -3px -3px 8px rgba(255,255,255,0.04)"
-    : "inset 4px 4px 10px rgba(0,0,0,0.5), inset -2px -2px 6px rgba(255,255,255,0.04)";
-
-const NavButton: React.FC<{ onClick: () => void; disabled?: boolean; children: React.ReactNode; title?: string }> = ({ onClick, disabled = false, children, title }) => {
-  const [hovered, setHovered] = useState(false);
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      title={title}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      className="w-7 h-7 flex items-center justify-center rounded-lg transition-all text-sm font-bold select-none outline-none"
-      style={{
-        background: BASE,
-        boxShadow: disabled ? "none" : hovered ? nm(false) : nm(true),
-        color: disabled ? "rgba(255,255,255,0.15)" : "rgba(255,255,255,0.5)",
-      }}
-    >
-      {children}
-    </button>
-  );
-};
-
 const CopyButton: React.FC<{ text: string }> = ({ text }) => {
   const [copied, setCopied] = useState(false);
   return (
@@ -110,6 +83,10 @@ const ResizeHandle: React.FC<{
     try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* already released */ }
     onDrag(false);
     onSize(null);
+    // A drag usually ends with the pointer past the window edge, and no further
+    // mouseout will fire — so hand the mouse back to whatever is underneath.
+    const outside = e.clientX < 0 || e.clientY < 0 || e.clientX > window.innerWidth || e.clientY > window.innerHeight;
+    if (outside) window.cloakiq.disableMouse();
   };
 
   return (
@@ -174,8 +151,6 @@ export const Home: React.FC = () => {
     window.cloakiq.enableMouse();
   }, []);
   const [followUpText, setFollowUpText] = useState("");
-  const [followUpFocused, setFollowUpFocused] = useState(false);
-  const [chatFocused, setChatFocused] = useState(false);
   const [activeTab, setActiveTab] = useState<InterviewTab>("ai");
   const [liveActive, setLiveActive] = useState(false);
   // Fix: load autoAI from saved settings instead of hardcoded true
@@ -860,7 +835,7 @@ export const Home: React.FC = () => {
                     <div style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties} />
                     <div className="flex items-center gap-2" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[9px] text-white/25 uppercase tracking-wider">Opacity</span>
+                        <span className="hidden min-[480px]:inline text-[9px] text-white/25 uppercase tracking-wider">Opacity</span>
                         <input type="range" min="20" max="100"
                           value={Math.round((settings.opacity ?? 1) * 100)}
                           onChange={(e) => { const v = parseInt(e.target.value)/100; updateSettings({opacity:v}); window.cloakiq.setOpacity(v); }}
@@ -894,14 +869,14 @@ export const Home: React.FC = () => {
                       style={{ WebkitAppRegion: "no-drag", background: "rgba(139,92,246,0.16)", border: "1px solid rgba(139,92,246,0.38)", color: "#c4b5fd" } as React.CSSProperties}
                     >
                       <span className="w-1.5 h-1.5 rounded-full bg-violet-400 animate-pulse" />
-                      {newerCount} new · Ctrl+N
+                      {newerCount} new<span className="hidden min-[520px]:inline"> · Ctrl+N</span>
                     </button>
                   )}
 
                   {/* Dots — the last ten pages; unread ones are violet, a page still
                       being written pulses green. */}
                   {totalPages > 1 && (
-                    <div className="flex gap-1.5 items-center" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
+                    <div className="hidden min-[600px]:flex gap-1.5 items-center" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
                       {pages.slice(-10).map((p, i) => {
                         const idx = Math.max(0, totalPages - 10) + i;
                         const on = idx === safePageIndex;
@@ -922,7 +897,7 @@ export const Home: React.FC = () => {
                   {/* Right controls */}
                   <div className="flex items-center gap-2" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[9px] text-white/25 uppercase tracking-wider">Opacity</span>
+                      <span className="hidden min-[480px]:inline text-[9px] text-white/25 uppercase tracking-wider">Opacity</span>
                       <input type="range" min="20" max="100"
                         value={Math.round((settings.opacity ?? 1) * 100)}
                         onChange={(e) => {

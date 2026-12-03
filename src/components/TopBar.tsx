@@ -136,7 +136,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               <CloakLogo size={24} variant="calm" alt="" />
             </motion.span>
             <span
-              className="text-[12px] font-bold tracking-tight whitespace-nowrap text-white/90 transition-colors duration-200 group-hover:text-white"
+              className="hidden min-[520px]:inline text-[12px] font-bold tracking-tight whitespace-nowrap text-white/90 transition-colors duration-200 group-hover:text-white"
               style={{ letterSpacing: "-0.3px" }}
             >
               CloakIQ
@@ -234,7 +234,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           {/* ── Timer ── */}
           <div
-            className="flex items-center gap-1.5 px-2 h-7 rounded-[9px] shrink-0 transition-colors duration-300"
+            className="hidden min-[470px]:flex items-center gap-1.5 px-2 h-7 rounded-[9px] shrink-0 transition-colors duration-300"
             style={{
               background: isLiveActive ? "rgba(34,197,94,0.08)" : "rgba(255,255,255,0.04)",
               border: isLiveActive ? "1px solid rgba(34,197,94,0.22)" : "1px solid rgba(255,255,255,0.07)",

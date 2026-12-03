@@ -121,14 +121,14 @@ export const HomePage: React.FC = () => {
 
   return (
     <div
-      className="h-screen w-full flex items-center justify-center overflow-hidden"
+      className="h-screen w-full flex overflow-y-auto"
       style={{ background: "transparent", pointerEvents: "none", fontFamily: "'Inter', -apple-system, sans-serif", userSelect: "none" }}
     >
       <motion.div
         initial={{ opacity: 0, y: 12, scale: 0.97 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-        className="w-full max-w-[400px] flex flex-col"
+        className="w-full max-w-[400px] flex flex-col m-auto shrink-0"
         style={{
           pointerEvents: "auto",
           background: "#ffffff",

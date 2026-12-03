@@ -102,8 +102,13 @@ function createMainWindow(): BrowserWindow {
 
   Menu.setApplicationMenu(null);
 
-  // Start at the size the user last left the overlay at.
-  const startSize = getStoredWindowSize() ?? DEFAULT_WINDOW_SIZE;
+  // Start at the size the user last left the overlay at — unless that was on a
+  // bigger monitor than this one, in which case fit the screen we are on.
+  const saved = getStoredWindowSize() ?? DEFAULT_WINDOW_SIZE;
+  const startSize = {
+    width: Math.min(saved.width, Math.max(MIN_WINDOW_SIZE.width, primary.width - 40)),
+    height: Math.min(saved.height, Math.max(MIN_WINDOW_SIZE.height, primary.height - 40)),
+  };
 
   const win = new BrowserWindow({
     width: startSize.width,

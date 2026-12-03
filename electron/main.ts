@@ -141,17 +141,17 @@ function createMainWindow(): BrowserWindow {
   // one that's simply "not visible", with no way to tell the difference otherwise.
   win.webContents.on("did-fail-load", (_e, errorCode, errorDescription, validatedURL) => {
     console.error(
-      `[Ghostly] ❌ Renderer failed to load (${errorCode} ${errorDescription}): ${validatedURL}`,
+      `[CloakIQ] ❌ Renderer failed to load (${errorCode} ${errorDescription}): ${validatedURL}`,
     );
   });
   win.webContents.on("render-process-gone", (_e, details) => {
-    console.error("[Ghostly] ❌ Renderer process gone:", JSON.stringify(details));
+    console.error("[CloakIQ] ❌ Renderer process gone:", JSON.stringify(details));
   });
   win.webContents.on("unresponsive", () => {
-    console.error("[Ghostly] ❌ Renderer became unresponsive");
+    console.error("[CloakIQ] ❌ Renderer became unresponsive");
   });
   win.webContents.on("preload-error", (_e, preloadPath, error) => {
-    console.error(`[Ghostly] ❌ Preload script error in ${preloadPath}:`, error);
+    console.error(`[CloakIQ] ❌ Preload script error in ${preloadPath}:`, error);
   });
   if (!app.isPackaged) {
     win.webContents.on("console-message", (_e, level, message, line, sourceId) => {
@@ -192,7 +192,7 @@ function toggleWindowVisibility() {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.setAlwaysOnTop(true, "screen-saver");
     mainWindow.setIgnoreMouseEvents(false);
-    mainWindow.webContents.send("ghostly:show");
+    mainWindow.webContents.send("cloakiq:show");
     // The 0 -> 1 opacity jump can leave Windows' DWM holding a stale (blank)
     // composited frame for this window — same class of bug as the stealth-mode
     // repaint glitch, just triggered by the ordinary hide/show toggle instead of
@@ -210,9 +210,9 @@ function createTray(): Tray {
   const t = new Tray(icon);
   // Same reasoning as index.html's <title> — not something capture-exclusion hides, and a
   // tooltip someone sees on hover shouldn't announce what the app is for.
-  t.setToolTip("Ghotly AI");
+  t.setToolTip("CloakIQ");
   t.setContextMenu(Menu.buildFromTemplate([
-    { label: "Show/Hide Ghotly AI", click: toggleWindowVisibility },
+    { label: "Show/Hide CloakIQ", click: toggleWindowVisibility },
     {
       label: "Capture Screen",
       click: async () => {
@@ -221,15 +221,15 @@ function createTray(): Tray {
         // the AI silently answered with no visual context and no error shown.
         try {
           const base64 = await captureFullScreen();
-          mainWindow?.webContents.send("ghostly:screenshot", base64);
+          mainWindow?.webContents.send("cloakiq:screenshot", base64);
         } catch (err) {
           const message = err instanceof Error ? err.message : "Screenshot capture failed";
-          mainWindow?.webContents.send("ghostly:capture-error", message);
+          mainWindow?.webContents.send("cloakiq:capture-error", message);
         }
       },
     },
     { type: "separator" },
-    { label: "Quit Ghotly AI", click: () => app.quit() },
+    { label: "Quit CloakIQ", click: () => app.quit() },
   ]));
   t.on("click", toggleWindowVisibility);
   return t;
@@ -257,7 +257,7 @@ if (!gotTheLock) {
     const hotkeyResult = registerHotkeys(mainWindow, getStoredShortcuts());
     if (!hotkeyResult.ok) {
       pendingHotkeyConflict = hotkeyResult.failed;
-      mainWindow.webContents.send("ghostly:hotkey-conflict", hotkeyResult.failed);
+      mainWindow.webContents.send("cloakiq:hotkey-conflict", hotkeyResult.failed);
     }
 
     // Permissions
@@ -292,12 +292,12 @@ if (!gotTheLock) {
     setTimeout(() => warmScreenSource(), 2000);
 
     // IPC handlers
-    ipcMain.handle("ghostly:get-pending-hotkey-conflict", () => {
+    ipcMain.handle("cloakiq:get-pending-hotkey-conflict", () => {
       const pending = pendingHotkeyConflict;
       pendingHotkeyConflict = null;
       return pending;
     });
-    ipcMain.on("ghostly:open-external", (_event, url: string) => {
+    ipcMain.on("cloakiq:open-external", (_event, url: string) => {
       try {
         const parsed = new URL(url);
         if (["https:", "http:", "mailto:"].includes(parsed.protocol)) {
@@ -305,7 +305,7 @@ if (!gotTheLock) {
         }
       } catch { /* invalid URL — ignore */ }
     });
-    ipcMain.on("ghostly:enable-mouse", () => mainWindow?.setIgnoreMouseEvents(false));
+    ipcMain.on("cloakiq:enable-mouse", () => mainWindow?.setIgnoreMouseEvents(false));
     // Used to be byte-identical to enable-mouse above (also just (false)) instead
     // of restoring click-through — after any hotkey capture puts the window into
     // click-through mode (setIgnoreMouseEvents(true, {forward:true})) so the
@@ -313,14 +313,14 @@ if (!gotTheLock) {
     // button (every onMouseEnter across the renderer calls enableMouse()) this
     // never correctly went back, permanently breaking click-through for the rest
     // of that visible session.
-    ipcMain.on("ghostly:disable-mouse", () => mainWindow?.setIgnoreMouseEvents(true, { forward: true }));
-    ipcMain.on("ghostly:set-opacity", (_event, value: number) => {
+    ipcMain.on("cloakiq:disable-mouse", () => mainWindow?.setIgnoreMouseEvents(true, { forward: true }));
+    ipcMain.on("cloakiq:set-opacity", (_event, value: number) => {
       if (mainWindow) mainWindow.setOpacity(Math.min(1, Math.max(0.1, value)));
     });
-    ipcMain.on("ghostly:hide", () => {
+    ipcMain.on("cloakiq:hide", () => {
       if (mainWindow) { mainWindow.setOpacity(0); mainWindow.blur(); mainWindow.setIgnoreMouseEvents(true, { forward: false }); }
     });
-    ipcMain.on("ghostly:show", () => {
+    ipcMain.on("cloakiq:show", () => {
       if (mainWindow) {
         mainWindow.setOpacity(1);
         // showInactive(), not show() + focus() — see hotkeys.ts's toggleVisibility.
@@ -336,9 +336,9 @@ if (!gotTheLock) {
         }, 150);
       }
     });
-    ipcMain.on("ghostly:quit", () => app.quit());
-    ipcMain.on("ghostly:get-version", (event) => { event.returnValue = app.getVersion(); });
-    // Removed dead "ghostly:move" handler — preload.ts never exposed a sender
+    ipcMain.on("cloakiq:quit", () => app.quit());
+    ipcMain.on("cloakiq:get-version", (event) => { event.returnValue = app.getVersion(); });
+    // Removed dead "cloakiq:move" handler — preload.ts never exposed a sender
     // for it (unreachable from the renderer), and window repositioning is
     // already fully covered by hotkeys.ts's registerMoveKeys()
     // (Ctrl+Up/Down/Left/Right global shortcuts).
@@ -351,32 +351,31 @@ if (!gotTheLock) {
 
     autoUpdater.on("checking-for-update", () => {
       console.log("[Updater] Checking for update...");
-      mainWindow?.webContents.send("ghostly:update-checking");
     });
     autoUpdater.on("update-available", (info) => {
       const safeVersion = String(info.version).replace(/[^\w.-]/g, "");
       console.log("[Updater] Update available:", safeVersion);
-      mainWindow?.webContents.send("ghostly:update-available", safeVersion);
+      mainWindow?.webContents.send("cloakiq:update-available", safeVersion);
     });
     autoUpdater.on("update-not-available", (info) => {
       const safeVersion = String(info.version).replace(/[^\w.-]/g, "");
       console.log("[Updater] No update available. Current:", safeVersion);
-      mainWindow?.webContents.send("ghostly:update-not-available");
+      mainWindow?.webContents.send("cloakiq:update-not-available");
     });
     autoUpdater.on("download-progress", (progress) => {
-      mainWindow?.webContents.send("ghostly:update-progress", Math.round(progress.percent));
+      mainWindow?.webContents.send("cloakiq:update-progress", Math.round(progress.percent));
     });
     autoUpdater.on("update-downloaded", () => {
       console.log("[Updater] Update downloaded!");
-      mainWindow?.webContents.send("ghostly:update-downloaded");
+      mainWindow?.webContents.send("cloakiq:update-downloaded");
     });
     autoUpdater.on("error", (err) => {
       const safeMsg = String(err.message).replace(/[\r\n]/g, " ").slice(0, 200);
       console.error("[Updater] Error:", safeMsg);
-      mainWindow?.webContents.send("ghostly:update-error", safeMsg);
+      mainWindow?.webContents.send("cloakiq:update-error", safeMsg);
     });
 
-    ipcMain.on("ghostly:download-update", () => autoUpdater.downloadUpdate());
+    ipcMain.on("cloakiq:download-update", () => autoUpdater.downloadUpdate());
     // quitAndInstall() with no args runs with isSilent=false — electron-updater's own
     // docs say isForceRunAfter is IGNORED in that mode, so whether the app relaunches
     // after installing was left entirely to the NSIS installer's own default UI flow
@@ -384,12 +383,12 @@ if (!gotTheLock) {
     // own "Installing Update" animation above was confusing either way). isSilent=true
     // actually honors isForceRunAfter, guaranteeing the app relaunches after installing
     // instead of leaving the user to notice it never came back and start it by hand.
-    ipcMain.on("ghostly:install-update", () => autoUpdater.quitAndInstall(true, true));
-    ipcMain.on("ghostly:check-update", () => {
+    ipcMain.on("cloakiq:install-update", () => autoUpdater.quitAndInstall(true, true));
+    ipcMain.on("cloakiq:check-update", () => {
       if (app.isPackaged) {
         autoUpdater.checkForUpdates();
       } else {
-        mainWindow?.webContents.send("ghostly:update-error", "Auto-update only works in packaged app.");
+        mainWindow?.webContents.send("cloakiq:update-error", "Auto-update only works in packaged app.");
       }
     });
 

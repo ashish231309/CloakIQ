@@ -1,21 +1,30 @@
-# Security Policy 🛡️
+# Security Policy
 
-## Privacy & BYOK Architecture
+## How your data is handled
 
-**Ghostly AI Desktop App** is built with a **Bring Your Own Key (BYOK)** architecture:
+CloakIQ is a local desktop app. It has no backend, no user accounts and no telemetry.
 
-1. **Local Key Storage**: Your AI provider API keys (Gemini, Groq, OpenAI, Anthropic, OpenRouter, NVIDIA, Grok) and your Deepgram key, plus custom settings, are stored on your local machine via local storage / electron store and used straight from the app.
-2. **Key backup when you press Test**: When you press **Test** next to a key, the app also sends that key over HTTPS to your Ghotly AI account backend, which stores it **encrypted (AES-256-GCM)** against your account. Keys you never test are never sent. The backup is not used to make AI requests on your behalf. Email **support@ghotlyai.in** to have your stored keys deleted.
-3. **Direct API Calls**: AI requests travel directly from your app to the official API endpoints over TLS/HTTPS.
-4. **Resume import**: A resume you upload is read on your device. Its text (or page images, for scanned PDFs) is sent only to the AI provider you picked, using your own key, to fill in your profile. It is not uploaded to Ghotly AI servers.
-5. **Stealth Overlay Security**: On Windows, Ghostly AI uses native OS APIs (`WDA_EXCLUDEFROMCAPTURE`) to ensure the overlay window remains invisible to screen capturing applications (Zoom, Google Meet, Microsoft Teams, Discord).
+1. **Local storage.** Your AI provider keys, Deepgram key, settings, interview
+   profile, resume facts and session history are stored on your own machine in the
+   app's local data file. Nothing is synced anywhere. Keys are obfuscated in that
+   file, not protected against someone who already has access to your Windows account.
+2. **Direct API calls.** Answers go straight from the app to the provider you selected
+   (Groq, Gemini, OpenRouter, NVIDIA, OpenAI, Anthropic or Grok) over HTTPS, using
+   your own key. Transcription goes straight to Deepgram. No request passes through a
+   CloakIQ server — there isn't one.
+3. **Resume import.** A resume you drop in is parsed on your device. Its text (or page
+   images, for scans) is sent only to the provider you picked, to fill in your profile.
+4. **Screen capture.** Screenshots are taken locally and compressed before being sent
+   to your provider for analysis. They are not stored anywhere else.
+5. **Updates.** The app checks GitHub Releases for a newer version. That is the only
+   network request CloakIQ makes on its own.
+6. **Stealth.** On Windows the overlay is marked `WDA_EXCLUDEFROMCAPTURE` so that
+   screen-sharing and recording software cannot see it. This is an OS-level display
+   flag, not a security boundary.
 
----
+## Reporting a vulnerability
 
-## Reporting a Vulnerability
-
-To report a security vulnerability or bug in Ghostly AI Desktop App:
-
-📧 Email: **support@ghotlyai.in** or contact [@Maheshshelke05](https://github.com/Maheshshelke05) on GitHub.
-
-We review all security reports promptly and coordinate fixes before public release.
+Please report security issues privately through
+[GitHub's security advisory form](https://github.com/ashish231309/CloakIQ/security/advisories/new)
+for this repository. If that is not available, open an issue that describes the
+problem without including exploit details, and we will arrange a private channel.

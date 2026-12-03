@@ -5,7 +5,7 @@ import { AI_PROVIDERS, testApiKey, type AIProviderConfig } from "../pages/ApiSet
 import { REMAPPABLE_SHORTCUTS, formatAccelerator, keyEventToAccelerator } from "../lib/shortcuts";
 import { isProviderDisabled, withoutDisabled } from "../lib/providerState";
 import { AudioDiagnostics } from "./AudioDiagnostics";
-import GhostMascot from "./ghost/GhostMascot";
+import { CloakLogo } from "./CloakLogo";
 
 // Light-theme Settings reachable straight from HomePage — API Keys (with a
 // per-provider Active switch), Keyboard Shortcuts, and app info in one place a
@@ -326,7 +326,7 @@ const ProviderCard: React.FC<ProviderCardProps> = ({
             <div className="px-3 pb-3 pt-2.5 flex flex-col gap-2.5" style={{ borderTop: `1px solid ${state === "active" ? GREEN_BORDER : BORDER}` }}>
               <div className="flex items-center justify-between px-0.5">
                 <span className="text-[9px] font-black uppercase tracking-[0.14em]" style={{ color: FAINT }}>API key</span>
-                <button onClick={() => window.ghostly.openExternal(p.url)} className="text-[9.5px] font-bold hover:underline" style={{ color: ACCENT }}>Get key ↗</button>
+                <button onClick={() => window.cloakiq.openExternal(p.url)} className="text-[9.5px] font-bold hover:underline" style={{ color: ACCENT }}>Get key ↗</button>
               </div>
 
               <div className="relative">
@@ -423,11 +423,11 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
   }, [closing, onClose]);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [checkStatus, setCheckStatus] = useState<"idle" | "checking" | "latest">("idle");
-  const version = window.ghostly.getVersion();
+  const version = window.cloakiq.getVersion();
 
   const handleCheckUpdate = () => {
     setCheckStatus("checking");
-    window.ghostly.checkForUpdates();
+    window.cloakiq.checkForUpdates();
     setTimeout(() => setCheckStatus((s) => (s === "checking" ? "latest" : s)), 8000);
   };
 
@@ -438,13 +438,13 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
     window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
       saveTimer.current = undefined;
-      window.ghostly.saveSettings(useStore.getState().settings);
+      window.cloakiq.saveSettings(useStore.getState().settings);
     }, 250);
   };
   useEffect(() => () => {
     if (saveTimer.current !== undefined) {
       window.clearTimeout(saveTimer.current);
-      window.ghostly.saveSettings(useStore.getState().settings);
+      window.cloakiq.saveSettings(useStore.getState().settings);
     }
   }, []);
 
@@ -541,7 +541,7 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
   const [shortcutError, setShortcutError] = useState<string | null>(null);
   const [resetDone, setResetDone] = useState(false);
 
-  useEffect(() => { window.ghostly.getShortcuts().then(setShortcuts); }, []);
+  useEffect(() => { window.cloakiq.getShortcuts().then(setShortcuts); }, []);
 
   useEffect(() => {
     if (!recordingAction) return;
@@ -561,7 +561,7 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
       }
       setShortcutError(null);
       const next = { ...shortcuts, [action]: accelerator };
-      window.ghostly.updateShortcuts(next).then((result) => {
+      window.cloakiq.updateShortcuts(next).then((result) => {
         if (result.ok) setShortcuts(next);
         else setShortcutError(`"${formatAccelerator(accelerator)}" couldn't be registered (already in use by another app?)`);
       });
@@ -571,7 +571,7 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
   }, [recordingAction, shortcuts]);
 
   const handleResetShortcuts = () => {
-    window.ghostly.resetShortcuts().then(() => window.ghostly.getShortcuts().then((s) => {
+    window.cloakiq.resetShortcuts().then(() => window.cloakiq.getShortcuts().then((s) => {
       setShortcuts(s);
       setShortcutError(null);
       setResetDone(true);
@@ -592,8 +592,8 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
   // Mouse capture only while the pointer is over the card; everywhere else the
   // (transparent) window lets clicks fall through to whatever is underneath.
   useEffect(() => {
-    window.ghostly.enableMouse();
-    return () => { window.ghostly.enableMouse(); };
+    window.cloakiq.enableMouse();
+    return () => { window.cloakiq.enableMouse(); };
   }, []);
 
   const tabs: { id: Tab; label: string; icon: string }[] = [
@@ -614,8 +614,8 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
         onAnimationComplete={() => { if (closing) onClose(); }}
         role="dialog"
         aria-label="Settings"
-        onMouseEnter={() => window.ghostly.enableMouse()}
-        onMouseLeave={() => window.ghostly.disableMouse()}
+        onMouseEnter={() => window.cloakiq.enableMouse()}
+        onMouseLeave={() => window.cloakiq.disableMouse()}
         className="w-full max-w-[400px] flex flex-col"
         style={{
           pointerEvents: closing ? "none" : "auto",
@@ -711,7 +711,7 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
 
                 {/* Deepgram */}
                 <div className="flex flex-col gap-2">
-                  <SectionLabel right={<button onClick={() => window.ghostly.openExternal("https://console.deepgram.com/signup")} className="text-[9.5px] font-bold hover:underline" style={{ color: ACCENT }}>Get key ↗</button>}>
+                  <SectionLabel right={<button onClick={() => window.cloakiq.openExternal("https://console.deepgram.com/signup")} className="text-[9.5px] font-bold hover:underline" style={{ color: ACCENT }}>Get key ↗</button>}>
                     🎙️ Deepgram · speech-to-text
                   </SectionLabel>
                   <div className="flex items-center gap-2">
@@ -872,9 +872,9 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
             ) : (
               <motion.div key="more" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.14 }} className="flex flex-col gap-3">
                 <div className="rounded-2xl p-4 flex items-center gap-3.5" style={{ background: "linear-gradient(135deg, #f0f0fb 0%, #ffffff 100%)", border: `1px solid ${ACCENT_BORDER}` }}>
-                  <span className="w-14 h-14 rounded-2xl flex items-center justify-center shrink-0" style={{ background: "#fff", border: `1px solid ${ACCENT_BORDER}` }}><GhostMascot size={46} variant="idle" alt="" /></span>
+                  <span className="w-14 h-14 rounded-2xl flex items-center justify-center shrink-0" style={{ background: "#fff", border: `1px solid ${ACCENT_BORDER}` }}><CloakLogo size={46} variant="idle" alt="" /></span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-[14px] font-extrabold" style={{ color: INK }}>Ghotly AI</p>
+                    <p className="text-[14px] font-extrabold" style={{ color: INK }}>CloakIQ</p>
                     <p className="text-[10.5px] font-semibold mt-0.5" style={{ color: SUBTLE }}>Version {version}</p>
                   </div>
                   <motion.button
@@ -903,7 +903,7 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                     onChange={(e) => {
                       const v = parseInt(e.target.value) / 100;
                       updateSettings({ opacity: v });
-                      window.ghostly.setOpacity(v);
+                      window.cloakiq.setOpacity(v);
                       persist();
                     }}
                     className="w-full h-1.5 rounded-full cursor-pointer"

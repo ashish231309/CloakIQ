@@ -153,7 +153,7 @@ export async function testApiKey(
     if (providerId === "nvidia") {
       // NVIDIA's API blocks direct browser-origin requests (CORS) — goes
       // through the same Electron main-process proxy the real provider uses.
-      const result = await window.ghostly.nvidiaTestKey(key);
+      const result = await window.cloakiq.nvidiaTestKey(key);
       return result.ok
         ? { status: "valid", message: "NVIDIA Key Valid! 🟢" }
         : { status: "invalid", message: `Invalid Key (HTTP ${result.status})` };
@@ -171,7 +171,7 @@ export async function testApiKey(
     }
     if (providerId === "anthropic") {
       // Anthropic blocks direct browser calls (no CORS) — same main-process proxy.
-      const result = await window.ghostly.anthropicApiCall(key, {
+      const result = await window.cloakiq.anthropicApiCall(key, {
         model: selectedModel || "claude-haiku-4-5-20251001",
         max_tokens: 1,
         messages: [{ role: "user", content: "hi" }],
@@ -259,7 +259,7 @@ export const ApiSetupPage: React.FC = () => {
       disabledProviders: withoutDisabled(settings, activeProv),
     });
 
-    window.ghostly.saveSettings(useStore.getState().settings);
+    window.cloakiq.saveSettings(useStore.getState().settings);
     setAppScreen("audio-setup");
   };
 
@@ -286,7 +286,7 @@ export const ApiSetupPage: React.FC = () => {
           boxShadow: "0 20px 50px rgba(20,20,40,0.28), 0 2px 8px rgba(20,20,40,0.08)",
           overflow: "hidden",
         }}
-        onMouseEnter={() => window.ghostly.enableMouse()}
+        onMouseEnter={() => window.cloakiq.enableMouse()}
       >
         {/* ── Header ── */}
         <div className="flex items-center justify-between px-3.5 py-2.5" style={{ WebkitAppRegion: "drag", borderBottom: `1px solid ${BORDER}` } as React.CSSProperties}>
@@ -351,7 +351,7 @@ export const ApiSetupPage: React.FC = () => {
                 🎙️ Deepgram
                 <span className="px-1.5 py-0.5 rounded-full text-[7px] font-black" style={{ background: "#fef2f2", color: "#dc2626" }}>REQUIRED</span>
               </label>
-              <button onClick={() => window.ghostly.openExternal("https://console.deepgram.com/signup")} className="text-[8.5px] font-bold" style={{ color: INK }}>Get Free Key ↗</button>
+              <button onClick={() => window.cloakiq.openExternal("https://console.deepgram.com/signup")} className="text-[8.5px] font-bold" style={{ color: INK }}>Get Free Key ↗</button>
             </div>
             <div className="relative">
               <input
@@ -421,7 +421,7 @@ export const ApiSetupPage: React.FC = () => {
                           style={{ background: isActive ? INK : "#fff", border: `1px solid ${isActive ? INK : BORDER}`, color: isActive ? "#fff" : SUBTLE }}
                         >{isActive ? "Active" : "Use"}</button>
                       )}
-                      <button onClick={() => window.ghostly.openExternal(p.url)} className="text-[10px] shrink-0 opacity-50" style={{ color: INK }}>↗</button>
+                      <button onClick={() => window.cloakiq.openExternal(p.url)} className="text-[10px] shrink-0 opacity-50" style={{ color: INK }}>↗</button>
                       <button onClick={() => setExpanded(isOpen ? null : p.id)} className="text-[9px] shrink-0" style={{ color: SUBTLE, transform: isOpen ? "rotate(180deg)" : "none" }}>▼</button>
                     </div>
 

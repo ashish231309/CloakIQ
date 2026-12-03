@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import GhostMascot from "./ghost/GhostMascot";
+import { CloakLogo } from "./CloakLogo";
 
 export const SplashScreen: React.FC<{ onComplete: () => void }> = ({ onComplete }) => {
   const [progress, setProgress] = useState(0);
   const [phase, setPhase] = useState<"loading" | "ready">("loading");
-  const version = typeof window !== "undefined" && (window as any).ghostly?.getVersion?.()
-    ? (window as any).ghostly.getVersion()
+  const version = typeof window !== "undefined" && (window as any).cloakiq?.getVersion?.()
+    ? (window as any).cloakiq.getVersion()
     : "3.3.5";
 
   useEffect(() => {
@@ -120,7 +120,7 @@ export const SplashScreen: React.FC<{ onComplete: () => void }> = ({ onComplete 
                 boxShadow: "0 24px 64px rgba(20,20,40,0.18), inset 0 1px 0 rgba(255,255,255,0.6)",
               }}
             >
-              <GhostMascot size={92} variant="hello" alt="" />
+              <CloakLogo size={92} variant="hello" alt="" />
 
               {/* Live status dot */}
               <motion.div
@@ -148,7 +148,7 @@ export const SplashScreen: React.FC<{ onComplete: () => void }> = ({ onComplete 
                 className="text-5xl font-bold mb-2 tracking-tight"
                 style={{ color: "#15162b" }}
               >
-                Ghotly AI
+                CloakIQ
               </h1>
               <p className="text-base font-medium" style={{ color: "#9ca3af" }}>
                 Stealth AI Copilot for Interviews

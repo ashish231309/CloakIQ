@@ -1,9 +1,9 @@
 {
-  "name": "ghostly",
+  "name": "cloakiq",
   "version": "3.5.2",
-  "description": "Stealth AI coding assistant for technical interviews",
+  "description": "CloakIQ - a private, account-free AI interview assistant for Windows",
   "main": "./out/main/index.js",
-  "author": "Ghostly",
+  "author": "Ashish Kumar",
   "license": "MIT",
   "scripts": {
     "dev": "electron-vite dev",

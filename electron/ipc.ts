@@ -6,8 +6,8 @@ import https from "https";
 import http from "http";
 
 const store = new Store({
-  name: "ghostly-data",
-  encryptionKey: "ghostly-secure-key-v1",
+  name: "cloakiq-data",
+  encryptionKey: "cloakiq-secure-key-v1",
   defaults: {
     settings: {
       activeProvider: "gemini",
@@ -37,7 +37,7 @@ export function getStoredShortcuts(): ShortcutBindings {
 
 export function registerIpcHandlers(): void {
   // Desktop sources for system audio capture
-  ipcMain.handle("ghostly:get-desktop-sources", async () => {
+  ipcMain.handle("cloakiq:get-desktop-sources", async () => {
     try {
       const sources = await desktopCapturer.getSources({
         types: ["screen"],
@@ -52,7 +52,7 @@ export function registerIpcHandlers(): void {
   });
 
   // Full-screen capture
-  ipcMain.handle("ghostly:capture-fullscreen", async () => {
+  ipcMain.handle("cloakiq:capture-fullscreen", async () => {
     try {
       return await captureFullScreen();
     } catch (error) {
@@ -62,19 +62,10 @@ export function registerIpcHandlers(): void {
   });
 
   // Legacy capture handlers (kept for compatibility)
-  ipcMain.handle("capture-screen", async () => {
-    try {
-      return await captureFullScreen();
-    } catch (error) {
-      console.error("Failed to capture screen:", error);
-      throw error;
-    }
-  });
-
   // Keyboard shortcuts
-  ipcMain.handle("ghostly:get-shortcuts", () => getStoredShortcuts());
+  ipcMain.handle("cloakiq:get-shortcuts", () => getStoredShortcuts());
 
-  ipcMain.handle("ghostly:update-shortcuts", (_event, bindings: ShortcutBindings) => {
+  ipcMain.handle("cloakiq:update-shortcuts", (_event, bindings: ShortcutBindings) => {
     if (!bindings || typeof bindings !== "object") return { ok: false, failed: [] };
     const merged = { ...DEFAULT_SHORTCUTS, ...bindings };
     const result = updateHotkeys(merged);
@@ -82,7 +73,7 @@ export function registerIpcHandlers(): void {
     return result;
   });
 
-  ipcMain.handle("ghostly:reset-shortcuts", () => {
+  ipcMain.handle("cloakiq:reset-shortcuts", () => {
     const result = updateHotkeys(DEFAULT_SHORTCUTS);
     store.set("shortcuts", DEFAULT_SHORTCUTS);
     return result;
@@ -98,7 +89,7 @@ export function registerIpcHandlers(): void {
   const DEAD_GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite"];
   // Groq shuts these two down 08/16/26 (console.groq.com/docs/deprecations).
   const DEAD_GROQ_MODELS = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"];
-  ipcMain.handle("get-settings", () => {
+  ipcMain.handle("cloakiq:get-settings", () => {
     const settings = store.get("settings") as any;
     if (settings?.activeProvider === "gemini" && DEAD_GEMINI_MODELS.includes(settings.activeModel)) {
       settings.activeModel = "gemini-3.5-flash";
@@ -111,7 +102,7 @@ export function registerIpcHandlers(): void {
     return settings;
   });
 
-  ipcMain.handle("save-settings", (_event, settings: any) => {
+  ipcMain.handle("cloakiq:save-settings", (_event, settings: any) => {
     // Fix #7: validate settings is a plain object before saving
     if (settings && typeof settings === "object" && !Array.isArray(settings)) {
       store.set("settings", settings);
@@ -119,11 +110,11 @@ export function registerIpcHandlers(): void {
   });
 
   // History
-  ipcMain.handle("get-history", () => {
+  ipcMain.handle("cloakiq:get-history", () => {
     return store.get("history") || [];
   });
 
-  ipcMain.handle("save-history", (_event, history: any[]) => {
+  ipcMain.handle("cloakiq:save-history", (_event, history: any[]) => {
     // Fix: validate history is an array and cap at 30 items to keep store JSON lightweight
     if (Array.isArray(history)) {
       store.set("history", history.slice(0, 30));
@@ -131,11 +122,11 @@ export function registerIpcHandlers(): void {
   });
 
   // Saved Profile
-  ipcMain.handle("get-saved-profile", () => {
+  ipcMain.handle("cloakiq:get-saved-profile", () => {
     return store.get("savedProfile") || null;
   });
 
-  ipcMain.handle("save-profile", (_event, profile: any) => {
+  ipcMain.handle("cloakiq:save-profile", (_event, profile: any) => {
     // Fix: validate profile is object or null
     if (profile === null || (profile && typeof profile === "object" && !Array.isArray(profile))) {
       store.set("savedProfile", profile);
@@ -143,7 +134,7 @@ export function registerIpcHandlers(): void {
   });
 
   // NVIDIA API proxy - bypass CORS
-  ipcMain.handle("nvidia-api-call", async (_event, { apiKey, body }: { apiKey: string; body: any }) => {
+  ipcMain.handle("cloakiq:nvidia-api-call", async (_event, { apiKey, body }: { apiKey: string; body: any }) => {
     return new Promise((resolve, reject) => {
       const postData = JSON.stringify(body);
       const options = {
@@ -185,7 +176,7 @@ export function registerIpcHandlers(): void {
   });
 
   // NVIDIA key test — cheap GET, no completion tokens spent, same CORS bypass as above
-  ipcMain.handle("nvidia-test-key", async (_event, { apiKey }: { apiKey: string }) => {
+  ipcMain.handle("cloakiq:nvidia-test-key", async (_event, { apiKey }: { apiKey: string }) => {
     return new Promise((resolve, reject) => {
       const options = {
         hostname: "integrate.api.nvidia.com",
@@ -214,7 +205,7 @@ export function registerIpcHandlers(): void {
   });
 
   // Anthropic API proxy - bypass CORS
-  ipcMain.handle("anthropic-api-call", async (_event, { apiKey, body }: { apiKey: string; body: any }) => {
+  ipcMain.handle("cloakiq:anthropic-api-call", async (_event, { apiKey, body }: { apiKey: string; body: any }) => {
     return new Promise((resolve, reject) => {
       const postData = JSON.stringify(body);
       const options = {

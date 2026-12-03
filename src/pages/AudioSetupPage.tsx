@@ -75,7 +75,7 @@ export const AudioSetupPage: React.FC = () => {
       const name = err instanceof DOMException ? err.name : "";
       const message =
         name === "NotAllowedError" || name === "PermissionDeniedError"
-          ? "Microphone access is blocked. Open Windows Settings → Privacy & security → Microphone, turn on \"Let apps access your microphone\", then restart Ghostly AI."
+          ? "Microphone access is blocked. Open Windows Settings → Privacy & security → Microphone, turn on \"Let apps access your microphone\", then restart CloakIQ."
           : name === "NotFoundError" || name === "DevicesNotFoundError"
             ? "No microphone was found. Plug in a mic/headset and check it's enabled in Windows Sound settings."
             : name === "NotReadableError" || name === "TrackStartError"
@@ -94,10 +94,10 @@ export const AudioSetupPage: React.FC = () => {
   const handleActivate = () => {
     stopStream();
     updateSettings({ micDeviceId: selectedMic });
-    window.ghostly.setOpacity(1);
-    window.ghostly.show();
-    window.ghostly.enableMouse();
-    sessionStorage.setItem("ghostly_autostart", "true");
+    window.cloakiq.setOpacity(1);
+    window.cloakiq.show();
+    window.cloakiq.enableMouse();
+    sessionStorage.setItem("cloakiq_autostart", "true");
     setAppScreen("interview");
   };
 
@@ -133,7 +133,7 @@ export const AudioSetupPage: React.FC = () => {
           boxShadow: "0 20px 50px rgba(20,20,40,0.28), 0 2px 8px rgba(20,20,40,0.08)",
           overflow: "visible",
         }}
-        onMouseEnter={() => window.ghostly.enableMouse()}
+        onMouseEnter={() => window.cloakiq.enableMouse()}
       >
         {/* ── Header ── */}
         <div className="flex items-center justify-between px-3.5 py-2.5" style={{ WebkitAppRegion: "drag", borderBottom: `1px solid ${BORDER}` } as React.CSSProperties}>

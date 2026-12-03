@@ -207,8 +207,8 @@ export const AudioDiagnostics: React.FC<AudioDiagnosticsProps> = ({ onClose }) =
         role="dialog"
         aria-label="Audio diagnostics"
         className="rounded-[22px] w-[340px] max-h-[86vh] overflow-y-auto flex flex-col"
-        onMouseEnter={() => window.ghostly.enableMouse()}
-        onMouseLeave={() => window.ghostly.disableMouse()}
+        onMouseEnter={() => window.cloakiq.enableMouse()}
+        onMouseLeave={() => window.cloakiq.disableMouse()}
         style={{
           background: "#ffffff",
           border: `1px solid ${BORDER}`,

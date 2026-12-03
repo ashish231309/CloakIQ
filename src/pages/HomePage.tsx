@@ -6,7 +6,7 @@ import { HomeSettingsPanel } from "../components/HomeSettingsPanel";
 import { AudioDiagnostics } from "../components/AudioDiagnostics";
 import { AI_PROVIDERS } from "./ApiSetupPage";
 import { activeProviderKey, isProviderDisabled } from "../lib/providerState";
-import GhostMascot from "../components/ghost/GhostMascot";
+import { CloakLogo } from "../components/CloakLogo";
 
 // Light palette shared by every setup screen. Layout: greeting + readiness chips,
 // the one primary action (Start Interview), History, then a small tools grid
@@ -99,23 +99,23 @@ export const HomePage: React.FC = () => {
   const hasDeepgram = !!(settings.deepgramApiKey?.trim() || (import.meta as any).env?.VITE_DEEPGRAM_API_KEY);
 
   useEffect(() => {
-    window.ghostly.getHistory().then((h: any[]) => setHistoryCount(Array.isArray(h) ? h.length : 0)).catch(() => {});
+    window.cloakiq.getHistory().then((h: any[]) => setHistoryCount(Array.isArray(h) ? h.length : 0)).catch(() => {});
   }, []);
   useEffect(() => {
-    if (!historyOpen) window.ghostly.getHistory().then((h: any[]) => setHistoryCount(Array.isArray(h) ? h.length : 0)).catch(() => {});
+    if (!historyOpen) window.cloakiq.getHistory().then((h: any[]) => setHistoryCount(Array.isArray(h) ? h.length : 0)).catch(() => {});
   }, [historyOpen]);
 
   // The resume details are already on this PC — greet by name and keep the
   // store in sync so the session setup screen starts with them filled in.
   useEffect(() => {
-    window.ghostly.getSavedProfile().then((saved: any) => {
+    window.cloakiq.getSavedProfile().then((saved: any) => {
       if (!saved) return;
       setSavedProfile(saved);
       setFirstName(String(saved.fullName || "").trim().split(/\s+/)[0] || "");
     }).catch(() => {});
   }, [setSavedProfile]);
 
-  useEffect(() => { window.ghostly.enableMouse(); }, [historyOpen, settingsOpen, audioOpen]);
+  useEffect(() => { window.cloakiq.enableMouse(); }, [historyOpen, settingsOpen, audioOpen]);
 
   const handleStartInterview = () => setAppScreen("interview-setup");
 
@@ -137,7 +137,7 @@ export const HomePage: React.FC = () => {
           boxShadow: "0 24px 60px rgba(20,20,40,0.28), 0 2px 8px rgba(20,20,40,0.08)",
           overflow: "hidden",
         }}
-        onMouseEnter={() => window.ghostly.enableMouse()}
+        onMouseEnter={() => window.cloakiq.enableMouse()}
       >
         {/* ── Header: icon + name + version (left), move/settings/close (right) ── */}
         <div
@@ -145,10 +145,10 @@ export const HomePage: React.FC = () => {
           style={{ WebkitAppRegion: "drag", borderBottom: `1px solid ${BORDER}` } as React.CSSProperties}
         >
           <div className="flex items-center gap-1.5">
-            <span style={{ lineHeight: 0 }}><GhostMascot size={22} variant="calm" alt="" /></span>
+            <span style={{ lineHeight: 0 }}><CloakLogo size={22} variant="calm" alt="" /></span>
             <span className="text-[12px] font-bold" style={{ color: INK }}>CloakIQ</span>
             <span className="px-1.5 py-0.5 rounded-full text-[8px] font-black" style={{ background: "#f2f3f6", color: SUBTLE }}>
-              v{window.ghostly.getVersion()}
+              v{window.cloakiq.getVersion()}
             </span>
           </div>
           <div className="flex items-center gap-1.5" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
@@ -158,7 +158,7 @@ export const HomePage: React.FC = () => {
             <button onClick={() => setSettingsOpen(true)} className="w-6 h-6 rounded-[7px] flex items-center justify-center transition-colors hover:bg-[#e8e8ee]" style={{ background: "#f2f3f6" }} title="Settings">
               <GearIcon />
             </button>
-            <button onClick={() => window.ghostly.quit()} className="w-6 h-6 rounded-[7px] flex items-center justify-center transition-colors hover:brightness-95" style={{ background: "#ef4444" }} title="Quit">
+            <button onClick={() => window.cloakiq.quit()} className="w-6 h-6 rounded-[7px] flex items-center justify-center transition-colors hover:brightness-95" style={{ background: "#ef4444" }} title="Quit">
               <CloseIcon />
             </button>
           </div>
@@ -172,7 +172,7 @@ export const HomePage: React.FC = () => {
               className="relative w-[52px] h-[52px] rounded-full flex items-center justify-center shrink-0"
               style={{ background: "#f2f3f6" }}
             >
-              <GhostMascot size={46} variant="hello" alt="" />
+              <CloakLogo size={46} variant="hello" alt="" />
               <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full" style={{ background: "#22c55e", border: "2px solid #ffffff" }} />
             </motion.div>
             <div className="min-w-0">

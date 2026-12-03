@@ -37,14 +37,14 @@ const App: React.FC = () => {
   const [hotkeyConflict, setHotkeyConflict] = React.useState<string[] | null>(null);
 
   useEffect(() => {
-    const offAvailable  = window.ghostly.onUpdateAvailable((v) => { setUpdateVersion(v); setUpdateState("available"); });
-    const offProgress   = window.ghostly.onUpdateProgress((p) => { setUpdatePercent(p); setUpdateState("downloading"); setShowFullScreenAnimation(true); });
-    const offDownloaded = window.ghostly.onUpdateDownloaded(() => {
+    const offAvailable  = window.cloakiq.onUpdateAvailable((v) => { setUpdateVersion(v); setUpdateState("available"); });
+    const offProgress   = window.cloakiq.onUpdateProgress((p) => { setUpdatePercent(p); setUpdateState("downloading"); setShowFullScreenAnimation(true); });
+    const offDownloaded = window.cloakiq.onUpdateDownloaded(() => {
       setUpdateState("installing");
       setTimeout(() => { setUpdateState("ready"); setTimeout(() => setShowFullScreenAnimation(false), 3000); }, 2000);
     });
-    const offNotAvail = window.ghostly.onUpdateNotAvailable(() => setUpdateState("idle"));
-    const offError    = window.ghostly.onUpdateError((msg) => {
+    const offNotAvail = window.cloakiq.onUpdateNotAvailable(() => setUpdateState("idle"));
+    const offError    = window.cloakiq.onUpdateError((msg) => {
       const safeMsg = String(msg).replace(/[\r\n]/g, " ").slice(0, 200);
       console.error("[Update]", safeMsg);
       setUpdateError(safeMsg);
@@ -59,8 +59,8 @@ const App: React.FC = () => {
     const loadData = async () => {
       try {
         const [savedSettings, savedHistory] = await Promise.all([
-          window.ghostly.getSettings(),
-          window.ghostly.getHistory(),
+          window.cloakiq.getSettings(),
+          window.cloakiq.getHistory(),
         ]);
         if (savedSettings) {
           // Build-time VITE_*_API_KEY vars are meant only to seed a *first*
@@ -93,7 +93,7 @@ const App: React.FC = () => {
           }
           setSettings(merged);
           // the window opacity chosen in Settings (20-100%) comes back after a restart; 0 (hidden) never does
-          window.ghostly.setOpacity(typeof merged.opacity === "number" ? Math.min(Math.max(merged.opacity, 0.2), 1) : 1);
+          window.cloakiq.setOpacity(typeof merged.opacity === "number" ? Math.min(Math.max(merged.opacity, 0.2), 1) : 1);
         }
         if (savedHistory) setHistory(savedHistory);
       } catch (err) {
@@ -112,26 +112,26 @@ const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    window.ghostly.enableMouse();
-    const t1 = setTimeout(() => window.ghostly.enableMouse(), 100);
-    const t2 = setTimeout(() => window.ghostly.enableMouse(), 400);
+    window.cloakiq.enableMouse();
+    const t1 = setTimeout(() => window.cloakiq.enableMouse(), 100);
+    const t2 = setTimeout(() => window.cloakiq.enableMouse(), 400);
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, [appScreen]);
 
   useEffect(() => {
-    window.ghostly.getPendingHotkeyConflict().then((pending) => {
+    window.cloakiq.getPendingHotkeyConflict().then((pending) => {
       if (pending && pending.length) setHotkeyConflict(pending);
     });
-    const offHotkeyConflict = window.ghostly.onHotkeyConflict((failed) => {
+    const offHotkeyConflict = window.cloakiq.onHotkeyConflict((failed) => {
       if (failed && failed.length) setHotkeyConflict(failed);
     });
     return () => offHotkeyConflict();
   }, []);
 
   useEffect(() => {
-    const offShow = window.ghostly.onShow(() => {
+    const offShow = window.cloakiq.onShow(() => {
       setTimeout(() => {
-        if (useStore.getState().appScreen !== "interview") window.ghostly.enableMouse();
+        if (useStore.getState().appScreen !== "interview") window.cloakiq.enableMouse();
       }, 60);
     });
     return () => offShow();
@@ -199,7 +199,7 @@ const App: React.FC = () => {
             pointerEvents: "auto",
             minWidth: "300px",
           }}
-          onMouseEnter={() => window.ghostly.enableMouse()}
+          onMouseEnter={() => window.cloakiq.enableMouse()}
         >
           {/* Animated Icon Container */}
           <div className="relative shrink-0">
@@ -294,7 +294,7 @@ const App: React.FC = () => {
                 whileHover={{ scale: 1.06, boxShadow: "0 0 20px rgba(139,92,246,0.6)" }}
                 whileTap={{ scale: 0.95 }}
                 onClick={() => {
-                  window.ghostly.downloadUpdate();
+                  window.cloakiq.downloadUpdate();
                   setUpdateState("downloading");
                   setShowFullScreenAnimation(true);
                 }}
@@ -313,7 +313,7 @@ const App: React.FC = () => {
               <motion.button
                 whileHover={{ scale: 1.06, boxShadow: "0 0 20px rgba(34,197,94,0.6)" }}
                 whileTap={{ scale: 0.95 }}
-                onClick={() => window.ghostly.installUpdate()}
+                onClick={() => window.cloakiq.installUpdate()}
                 className="px-3.5 py-1.5 rounded-xl text-[11px] font-black tracking-wide text-white transition-all cursor-pointer"
                 style={{
                   background: "linear-gradient(135deg, #22c55e 0%, #16a34a 100%)",
@@ -358,7 +358,7 @@ const App: React.FC = () => {
             pointerEvents: "auto",
             maxWidth: "360px",
           }}
-          onMouseEnter={() => window.ghostly.enableMouse()}
+          onMouseEnter={() => window.cloakiq.enableMouse()}
         >
           <span className="text-[16px] shrink-0">⚠️</span>
           <div className="flex-1 min-w-0">

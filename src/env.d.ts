@@ -10,7 +10,7 @@ interface ImportMeta {
 }
 
 interface Window {
-  ghostly: {
+  cloakiq: {
     openExternal: (url: string) => void;
     getDesktopSources: () => Promise<{ id: string; name: string }[]>;
     enableMouse: () => void;

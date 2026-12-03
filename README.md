@@ -44,6 +44,7 @@ Windows 10 or 11 is required for the capture-exclusion stealth mode.
 | 💬 **Chat** | Ask follow-ups, ask for a simpler explanation, or paste a question. |
 | 📄 **Resume context** | Imported resume facts are woven into every answer, so examples come from your own experience. |
 | 🕵️ **Stealth** | Capture exclusion, always-on-top, no taskbar entry, click-through, adjustable opacity and system-wide hotkeys. |
+| ↔️ **Resizable** | Drag the right edge, bottom edge or corner grip — or use `Ctrl + Shift + Arrow keys`. The size is remembered between launches. |
 | 🗂️ **Session history** | Every question and answer is kept for the session and saved locally so you can review it later. |
 
 ## Keyboard shortcuts
@@ -61,6 +62,7 @@ and the main ones can be remapped in *Settings → Shortcuts*.
 | `Ctrl + G` | Start over |
 | `Ctrl + B` | Show / hide the overlay (also `Ctrl + Shift + H`) |
 | `Ctrl + Arrow keys` | Move the overlay |
+| `Ctrl + Shift + Arrow keys` | Make the overlay larger or smaller |
 
 The full list, including how each one is wired up, is in [SHORTCUTS.md](SHORTCUTS.md).
 

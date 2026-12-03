@@ -32,6 +32,9 @@ contextBridge.exposeInMainWorld("cloakiq", {
   saveSettings: (settings: any): Promise<void> =>
     ipcRenderer.invoke("cloakiq:save-settings", settings),
 
+  // Window size (drag handles in the overlay)
+  setSize: (width: number, height: number): void => ipcRenderer.send("cloakiq:set-size", { width, height }),
+
   // Opacity control
   setOpacity: (value: number): void => ipcRenderer.send("cloakiq:set-opacity", value),
 

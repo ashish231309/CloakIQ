@@ -1,6 +1,7 @@
 import { globalShortcut, BrowserWindow } from "electron";
 import { captureFullScreen } from "./capture";
 import { safeguardVisibility } from "./stealth";
+import { resizeWindowBy, RESIZE_STEP } from "./windowSize";
 
 const MOVE_STEP = 25;
 
@@ -160,6 +161,14 @@ function registerMoveKeys(win: BrowserWindow): void {
     const [x, y] = win.getPosition();
     win.setPosition(x + MOVE_STEP, y);
   });
+
+  // Ctrl+Shift+Arrows resize the window — the overlay has no frame to drag, so
+  // this is the hands-free way to make an answer bigger or smaller mid-interview.
+  // Same reasoning as above for keeping it out of the remapping UI.
+  globalShortcut.register("CommandOrControl+Shift+Up", () => { resizeWindowBy(win, 0, -RESIZE_STEP); });
+  globalShortcut.register("CommandOrControl+Shift+Down", () => { resizeWindowBy(win, 0, RESIZE_STEP); });
+  globalShortcut.register("CommandOrControl+Shift+Left", () => { resizeWindowBy(win, -RESIZE_STEP, 0); });
+  globalShortcut.register("CommandOrControl+Shift+Right", () => { resizeWindowBy(win, RESIZE_STEP, 0); });
 }
 
 function registerLegacyAliases(handlers: Record<ShortcutAction, () => void>): void {

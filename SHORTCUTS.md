@@ -15,8 +15,13 @@ be remapped in *Settings → Shortcuts*.
 | `Ctrl + G` | **Start over** | Resets the session — transcript, screenshots and answers. |
 | `Ctrl + B` | **Show / hide** | Hides or shows the overlay instantly. (Alias: `Ctrl + Shift + H`) |
 | `Ctrl + Arrow keys` | **Move** | Moves the overlay 25 px in that direction. |
+| `Ctrl + Shift + Arrow keys` | **Resize** | Makes the overlay 50 px larger or smaller in that direction. |
 
 `Ctrl + Shift + Enter` is an alias for `Ctrl + E`.
+
+The overlay has no window frame, so there is nothing to grab by default. Drag the
+right edge, the bottom edge or the grip in the bottom-right corner to resize it with
+the mouse; the size you leave it at is remembered the next time you start the app.
 
 ## How answers move on screen
 

@@ -70,6 +70,91 @@ type QaPage = {
   kind: "live" | "screen" | "follow-up";
 };
 
+/** Spoken answers are plain sentences, so they are shown the way they will be
+ *  said — a little larger, with room to breathe — instead of going through the
+ *  markdown renderer meant for code and structured answers. */
+const SpokenAnswer: React.FC<{ text: string; streaming: boolean }> = ({ text, streaming }) => (
+  <div
+    className="px-5 py-4 flex flex-col gap-3"
+    style={{ userSelect: "text", WebkitUserSelect: "text" } as React.CSSProperties}
+  >
+    {text
+      .replace(/\*\*(.+?)\*\*/g, "$1")
+      .split(/\n{2,}/)
+      .map((para, i, all) => (
+        <p key={i} className="text-[15px] leading-[1.7] text-white/90 font-sans max-w-[68ch]">
+          {para}
+          {streaming && i === all.length - 1 && (
+            <span className="inline-block w-1.5 h-4 ml-1 align-text-bottom bg-violet-400 animate-pulse" />
+          )}
+        </p>
+      ))}
+  </div>
+);
+
+/** A drag strip that resizes the overlay window. The window is frameless, so
+ *  without these there is nothing to grab. `dir` is the edge: "e" right, "s"
+ *  bottom, "se" the corner. */
+const ResizeHandle: React.FC<{
+  dir: "e" | "s" | "se";
+  onDrag: (active: boolean) => void;
+  onSize: (size: { width: number; height: number } | null) => void;
+}> = ({ dir, onDrag, onSize }) => {
+  const drag = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
+  const frame = useRef<number | null>(null);
+
+  const end = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!drag.current) return;
+    drag.current = null;
+    if (frame.current) { cancelAnimationFrame(frame.current); frame.current = null; }
+    try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+    onDrag(false);
+    onSize(null);
+  };
+
+  return (
+    <div
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        // Capture keeps the drag alive when the pointer outruns the window edge.
+        e.currentTarget.setPointerCapture(e.pointerId);
+        // The window's top-left corner stays put while it resizes, so pointer
+        // movement inside the page maps 1:1 to the size change.
+        drag.current = { x: e.clientX, y: e.clientY, w: window.innerWidth, h: window.innerHeight };
+        onDrag(true);
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d) return;
+        const width = dir !== "s" ? d.w + (e.clientX - d.x) : d.w;
+        const height = dir !== "e" ? d.h + (e.clientY - d.y) : d.h;
+        if (frame.current) cancelAnimationFrame(frame.current);
+        frame.current = requestAnimationFrame(() => {
+          frame.current = null;
+          window.cloakiq.setSize(width, height);
+          onSize({ width: Math.round(width), height: Math.round(height) });
+        });
+      }}
+      onPointerUp={end}
+      onPointerCancel={end}
+      className={
+        dir === "e" ? "absolute top-3 bottom-3 right-0 w-2 cursor-ew-resize" :
+        dir === "s" ? "absolute left-3 right-3 bottom-0 h-2 cursor-ns-resize" :
+        "absolute right-0 bottom-0 w-5 h-5 cursor-nwse-resize flex items-end justify-end p-1 group"
+      }
+      style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+    >
+      {dir === "se" && (
+        <svg width="9" height="9" viewBox="0 0 9 9" className="text-white/20 group-hover:text-white/60 transition-colors" aria-hidden="true">
+          <path d="M8 1L1 8M8 4.5L4.5 8" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" fill="none" />
+        </svg>
+      )}
+    </div>
+  );
+};
+
 export const Home: React.FC = () => {
   const {
     isStreaming, error, settings, sessionMessages,
@@ -104,6 +189,10 @@ export const Home: React.FC = () => {
   const [pages, setPages] = useState<QaPage[]>([]);
   const [pageIndex, setPageIndex] = useState(0);
   const jumpToIdRef = useRef<string | null>(null);
+  // While a drag handle is held the pointer can travel outside the window; the
+  // window must not fall back to click-through underneath it.
+  const resizingRef = useRef(false);
+  const [resizeSize, setResizeSize] = useState<{ width: number; height: number } | null>(null);
 
   // Shown briefly whenever streamWithFallback actually switches provider —
   // this is the whole point of making the switch visible instead of silent.
@@ -619,6 +708,7 @@ export const Home: React.FC = () => {
   // child elements" for a mouseout event.
   useEffect(() => {
     const onMouseOut = (e: MouseEvent) => {
+      if (resizingRef.current) return;
       if (e.relatedTarget === null) window.cloakiq.disableMouse();
     };
     window.addEventListener("mouseout", onMouseOut);
@@ -745,7 +835,7 @@ export const Home: React.FC = () => {
         <div className="flex-1 min-h-0 flex justify-center px-3 pb-3 mt-1 pointer-events-auto overflow-hidden">
           <div className="w-full flex flex-col h-full">
             <div
-              className="flex-1 min-h-0 flex flex-col rounded-2xl overflow-hidden"
+              className="relative flex-1 min-h-0 flex flex-col rounded-2xl overflow-hidden"
               // Fully opaque. backdrop-filter can't blur whatever real window sits
               // behind this transparent Electron overlay, and even a 0.94 alpha
               // still let that window's text ghost through the card, so there's no
@@ -993,10 +1083,14 @@ export const Home: React.FC = () => {
                         <div className="rounded-xl overflow-hidden border border-violet-500/15 shadow-2xl"
                           style={{ background: "rgba(10,10,14,0.75)" }}>
                           {activePage?.answer ? (
-                            <SolutionCard
-                              content={activePage.answer}
-                              isStreaming={!!activePage.streaming}
-                            />
+                            activePage.kind !== "screen" && !activePage.answer.includes("```") ? (
+                              <SpokenAnswer text={activePage.answer} streaming={!!activePage.streaming} />
+                            ) : (
+                              <SolutionCard
+                                content={activePage.answer}
+                                isStreaming={!!activePage.streaming}
+                              />
+                            )
                           ) : (
                             /* First token has not arrived yet */
                             <div className="flex items-center gap-2 px-5 py-4 text-white/30 text-[12px] font-sans">
@@ -1013,6 +1107,12 @@ export const Home: React.FC = () => {
                 </AnimatePresence>
                 )} {/* end chat conditional */}
               </div>
+
+              {/* ── Resize handles ── the window is frameless, so these are the
+                  only edges the mouse can grab. */}
+              <ResizeHandle dir="e" onDrag={(on) => { resizingRef.current = on; }} onSize={setResizeSize} />
+              <ResizeHandle dir="s" onDrag={(on) => { resizingRef.current = on; }} onSize={setResizeSize} />
+              <ResizeHandle dir="se" onDrag={(on) => { resizingRef.current = on; }} onSize={setResizeSize} />
 
               {/* ── Input Footer ── */}
               <div className="flex-shrink-0 px-4 py-3 border-t border-white/[0.05]"
@@ -1061,6 +1161,13 @@ export const Home: React.FC = () => {
       <AnimatePresence>
         {collapsed && <MinimizedLogo key="minimized-logo" onExpand={handleExpand} live={liveActive} busy={isStreaming} />}
       </AnimatePresence>
+
+      {/* ── Size readout while a resize handle is held ── */}
+      {resizeSize && (
+        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-lg pointer-events-none bg-black/90 border border-white/15 shadow-xl">
+          <span className="text-[11px] font-mono tabular-nums text-white/80">{resizeSize.width} × {resizeSize.height}</span>
+        </div>
+      )}
 
       {/* ── Provider Fallback Notice — visible, unlike the old silent Groq
           fallback bug this deliberately avoids repeating ── */}

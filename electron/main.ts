@@ -3,7 +3,8 @@ import { TRAY_ICON_16, TRAY_ICON_32 } from "./trayIcon";
 import path from "path";
 import { autoUpdater } from "electron-updater";
 import { registerHotkeys, unregisterHotkeys, type ShortcutAction } from "./hotkeys";
-import { registerIpcHandlers, getStoredShortcuts } from "./ipc";
+import { registerIpcHandlers, getStoredShortcuts, getStoredWindowSize, setStoredWindowSize } from "./ipc";
+import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE, setWindowSize } from "./windowSize";
 import { applyStealthMode, removeStealthMode, safeguardVisibility } from "./stealth";
 import { captureFullScreen } from "./capture";
 
@@ -101,12 +102,15 @@ function createMainWindow(): BrowserWindow {
 
   Menu.setApplicationMenu(null);
 
+  // Start at the size the user last left the overlay at.
+  const startSize = getStoredWindowSize() ?? DEFAULT_WINDOW_SIZE;
+
   const win = new BrowserWindow({
-    width: 700,
-    height: 600,
-    minWidth: 400,
-    minHeight: 300,
-    x: Math.floor((primary.width - 700) / 2),
+    width: startSize.width,
+    height: startSize.height,
+    minWidth: MIN_WINDOW_SIZE.width,
+    minHeight: MIN_WINDOW_SIZE.height,
+    x: Math.floor((primary.width - startSize.width) / 2),
     y: 80,
     transparent: true,
     frame: false,
@@ -127,6 +131,20 @@ function createMainWindow(): BrowserWindow {
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.setAlwaysOnTop(true, "screen-saver");
   win.setIgnoreMouseEvents(false);
+
+  // A resize can come from the drag handles, the Ctrl+Shift+Arrow shortcuts or
+  // the OS edge drag; whichever it was, remember it for the next launch.
+  // Debounced because a drag fires "resize" on every frame.
+  let saveSizeTimer: ReturnType<typeof setTimeout> | null = null;
+  win.on("resize", () => {
+    if (saveSizeTimer) clearTimeout(saveSizeTimer);
+    saveSizeTimer = setTimeout(() => {
+      saveSizeTimer = null;
+      if (win.isDestroyed()) return;
+      const [width, height] = win.getSize();
+      setStoredWindowSize({ width, height });
+    }, 400);
+  });
 
   enforceStealthOnWindow(win);
 
@@ -304,6 +322,15 @@ if (!gotTheLock) {
           shell.openExternal(url);
         }
       } catch { /* invalid URL — ignore */ }
+    });
+    // Drag handles in the renderer ask for a size; the limits live in
+    // windowSize.ts so every way of resizing is clamped the same way.
+    ipcMain.on("cloakiq:set-size", (_event, size: { width?: unknown; height?: unknown }) => {
+      if (!mainWindow || !size || typeof size !== "object") return;
+      const width = Number(size.width);
+      const height = Number(size.height);
+      if (!Number.isFinite(width) || !Number.isFinite(height)) return;
+      setWindowSize(mainWindow, width, height);
     });
     ipcMain.on("cloakiq:enable-mouse", () => mainWindow?.setIgnoreMouseEvents(false));
     // Used to be byte-identical to enable-mouse above (also just (false)) instead

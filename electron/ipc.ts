@@ -29,6 +29,19 @@ const store = new Store({
   },
 });
 
+/** The overlay size the user last chose, or null when there isn't a valid one. */
+export function getStoredWindowSize(): { width: number; height: number } | null {
+  const size = store.get("windowSize") as { width?: unknown; height?: unknown } | undefined;
+  if (size && Number.isFinite(size.width) && Number.isFinite(size.height)) {
+    return { width: Math.round(size.width as number), height: Math.round(size.height as number) };
+  }
+  return null;
+}
+
+export function setStoredWindowSize(size: { width: number; height: number }): void {
+  store.set("windowSize", { width: size.width, height: size.height });
+}
+
 export function getStoredShortcuts(): ShortcutBindings {
   // Merge over defaults so a store saved before a new action existed still
   // gets that action's default binding instead of `undefined`.

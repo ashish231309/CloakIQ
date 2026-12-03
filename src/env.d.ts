@@ -24,6 +24,7 @@ interface Window {
     getSettings: () => Promise<any>;
     saveSettings: (settings: any) => Promise<void>;
     setOpacity: (value: number) => void;
+    setSize: (width: number, height: number) => void;
     getHistory: () => Promise<any[]>;
     saveHistory: (history: any[]) => Promise<void>;
     getSavedProfile: () => Promise<any>;

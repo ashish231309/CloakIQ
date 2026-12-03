@@ -38,7 +38,8 @@ Windows 10 or 11 is required for the capture-exclusion stealth mode.
 
 | | |
 | :--- | :--- |
-| 🎙️ **Live answers** | Listens to all system audio, transcribes it and answers as soon as the interviewer stops speaking. |
+| 🎙️ **Live answers** | Listens to all system audio, transcribes it and answers as soon as the interviewer stops speaking. Replies are short and written to be said out loud, for any kind of interview — technical, behavioural, HR, sales. |
+| 🧭 **You choose when to move on** | A new answer never replaces the one you are reading. It waits behind a "N new" badge until you press `Ctrl + N`. |
 | 📸 **Screen analysis** | One shortcut captures the screen, compresses it and asks a vision model to solve what is on it. |
 | 💬 **Chat** | Ask follow-ups, ask for a simpler explanation, or paste a question. |
 | 📄 **Resume context** | Imported resume facts are woven into every answer, so examples come from your own experience. |
@@ -55,7 +56,7 @@ and the main ones can be remapped in *Settings → Shortcuts*.
 | `Ctrl + E` | Capture the screen and solve it (also `Ctrl + Shift + S`) |
 | `Ctrl + Enter` | Ask the AI to answer the current question |
 | `Ctrl + 0` | Send the transcript to the AI without waiting for silence |
-| `Ctrl + N` | Next question — clears the screen for a fresh answer |
+| `Ctrl + N` | Jump to the latest answer |
 | `Ctrl + 8` / `Ctrl + 2` | Previous / next answer |
 | `Ctrl + G` | Start over |
 | `Ctrl + B` | Show / hide the overlay (also `Ctrl + Shift + H`) |

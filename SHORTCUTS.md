@@ -9,14 +9,21 @@ be remapped in *Settings → Shortcuts*.
 | `Ctrl + E` | **Screenshot** | Captures the screen, compresses it and asks the AI to solve it. (Alias: `Ctrl + Shift + S`) |
 | `Ctrl + Enter` | **Ask AI** | Answers the current question without taking a new screenshot. |
 | `Ctrl + 0` | **Send to AI** | Sends the live transcript to the AI immediately instead of waiting for silence. |
-| `Ctrl + N` | **Next question** | Clears the screen for a fresh answer. |
-| `Ctrl + 8` | **Previous answer** | Shows the previous question and answer. |
-| `Ctrl + 2` | **Next answer** | Shows the next question and answer. |
+| `Ctrl + N` | **Latest answer** | Jumps straight to the newest answer. |
+| `Ctrl + 8` | **Previous answer** | Moves back one answer. |
+| `Ctrl + 2` | **Next answer** | Moves forward one answer. |
 | `Ctrl + G` | **Start over** | Resets the session — transcript, screenshots and answers. |
 | `Ctrl + B` | **Show / hide** | Hides or shows the overlay instantly. (Alias: `Ctrl + Shift + H`) |
 | `Ctrl + Arrow keys` | **Move** | Moves the overlay 25 px in that direction. |
 
 `Ctrl + Shift + Enter` is an alias for `Ctrl + E`.
+
+## How answers move on screen
+
+An answer stays on screen until you move it. When the interviewer asks something
+new while you are still reading, the next answer is written in the background and a
+"N new" badge appears — press `Ctrl + N` (or `Ctrl + 2`) to go to it. Answers you ask
+for yourself (Send, screenshot, follow-up) are shown as soon as they start.
 
 ## Where these are handled
 

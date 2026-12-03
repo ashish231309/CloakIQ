@@ -90,10 +90,7 @@ interface CloakStore {
   appScreen: "home" | "interview-setup" | "api-setup" | "audio-setup" | "interview";
   interviewSession: InterviewSession | null;
   savedProfile: CandidateProfile | null;
-  currentSolution: string;
   isStreaming: boolean;
-  screenshots: string[];
-  currentScreenshot: string | null;
   error: string | null;
   sessionMessages: SessionMessage[];
   history: Solution[];
@@ -104,15 +101,10 @@ interface CloakStore {
   setInterviewSession: (session: InterviewSession) => void;
   clearInterviewSession: () => void;
   setSavedProfile: (profile: CandidateProfile) => void;
-  setCurrentSolution: (text: string) => void;
-  appendToSolution: (chunk: string) => void;
   setIsStreaming: (v: boolean) => void;
-  setCurrentScreenshot: (b64: string | null) => void;
-  addScreenshot: (b64: string) => void;
-  clearScreenshots: () => void;
-  removeScreenshot: (index: number) => void;
   setError: (err: string | null) => void;
-  clearSolution: () => void;
+  /** Clears the AI conversation context and any error — the start of a new session. */
+  resetSession: () => void;
   setMouseEnabled: (v: boolean) => void;
   addSessionMessage: (msg: SessionMessage) => void;
   addToHistory: (s: Solution) => void;
@@ -135,10 +127,7 @@ export const useStore = create<CloakStore>((set) => ({
   appScreen: "home",
   interviewSession: null,
   savedProfile: null,
-  currentSolution: "",
   isStreaming: false,
-  screenshots: [],
-  currentScreenshot: null,
   error: null,
   sessionMessages: [],
   history: [],
@@ -168,18 +157,9 @@ export const useStore = create<CloakStore>((set) => ({
   setInterviewSession: (session) => set({ interviewSession: session }),
   clearInterviewSession: () => set({ interviewSession: null }),
   setSavedProfile: (profile) => set({ savedProfile: profile }),
-  setCurrentSolution: (text) => set({ currentSolution: text }),
-  appendToSolution: (chunk) => set((s) => ({ currentSolution: s.currentSolution + chunk })),
   setIsStreaming: (v) => set({ isStreaming: v }),
-  setCurrentScreenshot: (b64) => set({ currentScreenshot: b64 }),
-  addScreenshot: (b64) => set((s) => ({ screenshots: [...s.screenshots, b64], currentScreenshot: b64 })),
-  clearScreenshots: () => set({ screenshots: [], currentScreenshot: null }),
-  removeScreenshot: (index) => set((s) => {
-    const next = s.screenshots.filter((_, i) => i !== index);
-    return { screenshots: next, currentScreenshot: next.length > 0 ? next[next.length - 1] : null };
-  }),
   setError: (err) => set({ error: err }),
-  clearSolution: () => set({ currentSolution: "", screenshots: [], currentScreenshot: null, error: null, sessionMessages: [] }),
+  resetSession: () => set({ error: null, sessionMessages: [] }),
   setMouseEnabled: (v) => set({ mouseEnabled: v }),
   addSessionMessage: (msg) => set((state) => ({ sessionMessages: [...state.sessionMessages, msg] })),
   addToHistory: (s) => set((state) => ({ history: [s, ...state.history].slice(0, 30) })),

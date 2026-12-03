@@ -10,11 +10,11 @@ export const REMAPPABLE_SHORTCUTS: { label: string; action: string }[] = [
   { label: "Ask AI",        action: "solve" },
   { label: "Screenshot",    action: "captureAndSolve" },
   { label: "Send to AI",    action: "manualSend" },
-  { label: "Next Question", action: "nextQuestion" },
+  { label: "Latest Answer", action: "nextQuestion" },
   { label: "Show / Hide",   action: "toggleVisibility" },
   { label: "Start Over",    action: "startOver" },
-  { label: "Scroll Up",     action: "prevQuestion" },
-  { label: "Scroll Down",   action: "nextQuestionPage" },
+  { label: "Previous Answer", action: "prevQuestion" },
+  { label: "Next Answer",     action: "nextQuestionPage" },
 ];
 
 // Formats an Electron accelerator string ("CommandOrControl+Shift+E") into the

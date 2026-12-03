@@ -92,6 +92,20 @@ npm run build      # type-check and bundle
 npm run package    # build a Windows installer into dist/
 ```
 
+## Releases
+
+Pushing a tag that matches the version in `package.json` builds the Windows
+installer on GitHub Actions and publishes it as a GitHub release, which is where
+the app's built-in updater looks for new versions.
+
+```bash
+npm version 3.6.0      # bumps package.json and tags v3.6.0
+git push --follow-tags
+```
+
+Every other push and pull request is type-checked and bundled. A manual run from
+the Actions tab builds the installer without publishing it.
+
 ## Project layout
 
 ```

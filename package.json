@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "preview": "electron-vite preview",
     "package": "electron-builder --config electron-builder.yml",
     "dist": "electron-vite build && electron-builder --config electron-builder.yml"

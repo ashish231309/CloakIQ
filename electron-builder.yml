@@ -28,7 +28,7 @@ nsis:
   installerIcon: icon.ico
   uninstallerIcon: icon.ico
   installerHeaderIcon: icon.ico
-  artifactName: ${name}-${version}-setup.${ext}
+  artifactName: CloakIQ-${version}-setup.${ext}
   shortcutName: CloakIQ
   uninstallDisplayName: CloakIQ
   createDesktopShortcut: always

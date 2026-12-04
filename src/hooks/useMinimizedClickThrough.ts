@@ -6,7 +6,7 @@ import { useEffect } from "react";
 // The window keeps its full size — only the logo is drawn — and it stays in "capture
 // the mouse" mode from when the card was on screen. Relying on the logo's own
 // mouseenter/mouseleave is not enough: when the collapse is triggered from somewhere
-// else (the login timer, a button far from where the logo lands) the pointer is never
+// else (a button far from where the logo lands) the pointer is never
 // on the logo, so no event fires and the whole window keeps swallowing clicks.
 //
 // So: go click-through the instant we collapse, then follow the pointer — the main
@@ -16,7 +16,7 @@ export function useMinimizedClickThrough(minimized: boolean) {
   useEffect(() => {
     if (!minimized) return;
 
-    window.ghostly.disableMouse();
+    window.cloakiq.disableMouse();
     let overLogo = false;
     let lastSent = 0;
 
@@ -30,8 +30,8 @@ export function useMinimizedClickThrough(minimized: boolean) {
       if (now === overLogo && !(now && t - lastSent > 300)) return;
       overLogo = now;
       lastSent = t;
-      if (now) window.ghostly.enableMouse();
-      else window.ghostly.disableMouse();
+      if (now) window.cloakiq.enableMouse();
+      else window.cloakiq.disableMouse();
     };
 
     window.addEventListener("mousemove", onMove);

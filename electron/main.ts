@@ -1,68 +1,34 @@
 import { app, BrowserWindow, Tray, Menu, nativeImage, screen, ipcMain, desktopCapturer, shell, protocol } from "electron";
 import { TRAY_ICON_16, TRAY_ICON_32 } from "./trayIcon";
 import path from "path";
-import http from "http";
 import { autoUpdater } from "electron-updater";
 import { registerHotkeys, unregisterHotkeys, type ShortcutAction } from "./hotkeys";
-import { registerIpcHandlers, getStoredShortcuts } from "./ipc";
+import { registerIpcHandlers, getStoredShortcuts, getStoredWindowSize, setStoredWindowSize } from "./ipc";
+import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE, setWindowSize } from "./windowSize";
 import { applyStealthMode, removeStealthMode, safeguardVisibility } from "./stealth";
 import { captureFullScreen } from "./capture";
 
-// No such safety net existed anywhere in the main process before — any
-// unhandled error (a stray EADDRINUSE, a destroyed-window call, a rejected
-// promise) was fatal to the whole app by default with zero log/diagnostic.
-// This doesn't fix the underlying bugs (each specific one is handled at its
-// source elsewhere), it's a last-resort backstop so a future unforeseen one
-// logs and survives instead of silently killing the app.
-// v4: also handed to the renderer, which reports it to the account backend (src/lib/errorReport.ts); kept in a
-// small buffer until the window exists.
-const pendingMainErrors: { kind: string; message: string; stack: string }[] = [];
-function forwardMainError(kind: string, err: unknown): void {
-  const e = err instanceof Error ? err : new Error(String(err));
-  const item = { kind, message: e.message || String(err), stack: e.stack || "" };
-  try {
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("ghostly:main-error", item);
-    else if (pendingMainErrors.length < 10) pendingMainErrors.push(item);
-  } catch {
-    /* never throw from the crash handler */
-  }
-}
+// Last-resort backstop: an unhandled error (a stray EADDRINUSE, a destroyed-window
+// call, a rejected promise) is fatal to the whole app by default with zero
+// log/diagnostic. This doesn't fix the underlying bugs (each specific one is
+// handled at its source elsewhere), it just makes sure an unforeseen one logs
+// and survives instead of silently killing the app.
 process.on("uncaughtException", (err) => {
-  console.error("[Ghostly] Uncaught exception (recovered):", err);
-  forwardMainError("UncaughtException", err);
+  console.error("[CloakIQ] Uncaught exception (recovered):", err);
 });
 process.on("unhandledRejection", (reason) => {
-  console.error("[Ghostly] Unhandled rejection (recovered):", reason);
-  forwardMainError("UnhandledRejection", reason);
+  console.error("[CloakIQ] Unhandled rejection (recovered):", reason);
 });
-ipcMain.handle("ghostly:get-main-errors", () => pendingMainErrors.splice(0, pendingMainErrors.length));
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
-let authServer: http.Server | null = null;
 
-// The website's AuthCallback page posts here after Google OAuth completes, in a
-// system-browser tab entirely separate from this window. webContents.send() is
-// fire-and-forget — if this fires before the renderer has mounted and called
-// onAuthToken() (a real possibility: this HTTP server is listening as soon as
-// app.whenReady() resolves, well before the React bundle finishes loading), the
-// message is just lost and login looks "stuck" even though the website says it
-// succeeded. Buffering it here lets the renderer pick it up on mount too.
-let pendingAuthToken: { token: string; user: any } | null = null;
 
 // Same race as pendingAuthToken above, for a different event: registerHotkeys()
 // runs right after createMainWindow(), well before the renderer's React app has
 // mounted a listener — so a live webContents.send() here can be lost too.
 let pendingHotkeyConflict: ShortcutAction[] | null = null;
 
-// startAuthServer() previously had zero error handling — an EADDRINUSE/EACCES
-// on port 7842 (a second app instance, a leftover process) was an unhandled
-// Node 'error' event with no top-level uncaughtException handler anywhere in
-// this file, which is fatal to the whole process by default. If it somehow
-// didn't crash the app, login was silently, undiagnosably dead forever (the
-// website's POST to 127.0.0.1:7842/auth just gets ECONNREFUSED). Buffered the
-// same way as pendingAuthToken/pendingHotkeyConflict for the same mount race.
-let pendingAuthServerError: string | null = null;
 
 // Populated by warmScreenSource() well before the user ever enables audio, so the
 // live setDisplayMediaRequestHandler below almost always hits the cache instead of
@@ -124,48 +90,6 @@ function warmScreenSource(): Promise<void> {
   return screenSourceWarmupPromise;
 }
 
-function startAuthServer() {
-  authServer = http.createServer((req, res) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-    if (req.method === "OPTIONS") { res.writeHead(200); res.end(); return; }
-    if (req.method === "POST" && req.url === "/auth") {
-      let body = "";
-      req.on("data", (chunk) => (body += chunk));
-      req.on("end", () => {
-        try {
-          const { token, user } = JSON.parse(body);
-          pendingAuthToken = { token, user };
-          mainWindow?.webContents.send("ghostly:auth-token", { token, user });
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ ok: true }));
-        } catch {
-          res.writeHead(400); res.end("Bad Request");
-        }
-      });
-    } else {
-      res.writeHead(404); res.end();
-    }
-  });
-  authServer.on("error", (err: NodeJS.ErrnoException) => {
-    const message = err.code === "EADDRINUSE"
-      ? "Login server couldn't start — port 7842 is already in use by another program (maybe another copy of Ghotly AI?). Close it and restart the app."
-      : `Login server failed to start: ${err.message}`;
-    console.error("[Ghostly] Auth server error:", err);
-    pendingAuthServerError = message;
-    mainWindow?.webContents.send("ghostly:auth-server-error", message);
-  });
-  authServer.listen(7842, "127.0.0.1");
-}
-
-function handleDeepLink(url: string) {
-  if (!mainWindow) return;
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.focus();
-  mainWindow.webContents.send("ghostly:deep-link", url);
-}
-
 function enforceStealthOnWindow(win: BrowserWindow): void {
   if (!app.isPackaged) return;
   win.on("show", () => { applyStealthMode(win); safeguardVisibility(win); });
@@ -178,12 +102,20 @@ function createMainWindow(): BrowserWindow {
 
   Menu.setApplicationMenu(null);
 
+  // Start at the size the user last left the overlay at — unless that was on a
+  // bigger monitor than this one, in which case fit the screen we are on.
+  const saved = getStoredWindowSize() ?? DEFAULT_WINDOW_SIZE;
+  const startSize = {
+    width: Math.min(saved.width, Math.max(MIN_WINDOW_SIZE.width, primary.width - 40)),
+    height: Math.min(saved.height, Math.max(MIN_WINDOW_SIZE.height, primary.height - 40)),
+  };
+
   const win = new BrowserWindow({
-    width: 700,
-    height: 600,
-    minWidth: 400,
-    minHeight: 300,
-    x: Math.floor((primary.width - 700) / 2),
+    width: startSize.width,
+    height: startSize.height,
+    minWidth: MIN_WINDOW_SIZE.width,
+    minHeight: MIN_WINDOW_SIZE.height,
+    x: Math.floor((primary.width - startSize.width) / 2),
     y: 80,
     transparent: true,
     frame: false,
@@ -205,6 +137,20 @@ function createMainWindow(): BrowserWindow {
   win.setAlwaysOnTop(true, "screen-saver");
   win.setIgnoreMouseEvents(false);
 
+  // A resize can come from the drag handles, the Ctrl+Shift+Arrow shortcuts or
+  // the OS edge drag; whichever it was, remember it for the next launch.
+  // Debounced because a drag fires "resize" on every frame.
+  let saveSizeTimer: ReturnType<typeof setTimeout> | null = null;
+  win.on("resize", () => {
+    if (saveSizeTimer) clearTimeout(saveSizeTimer);
+    saveSizeTimer = setTimeout(() => {
+      saveSizeTimer = null;
+      if (win.isDestroyed()) return;
+      const [width, height] = win.getSize();
+      setStoredWindowSize({ width, height });
+    }, 400);
+  });
+
   enforceStealthOnWindow(win);
 
   // mainWindow was never nulled on destroy — deferred timers (warmScreenSource's
@@ -218,17 +164,17 @@ function createMainWindow(): BrowserWindow {
   // one that's simply "not visible", with no way to tell the difference otherwise.
   win.webContents.on("did-fail-load", (_e, errorCode, errorDescription, validatedURL) => {
     console.error(
-      `[Ghostly] ❌ Renderer failed to load (${errorCode} ${errorDescription}): ${validatedURL}`,
+      `[CloakIQ] ❌ Renderer failed to load (${errorCode} ${errorDescription}): ${validatedURL}`,
     );
   });
   win.webContents.on("render-process-gone", (_e, details) => {
-    console.error("[Ghostly] ❌ Renderer process gone:", JSON.stringify(details));
+    console.error("[CloakIQ] ❌ Renderer process gone:", JSON.stringify(details));
   });
   win.webContents.on("unresponsive", () => {
-    console.error("[Ghostly] ❌ Renderer became unresponsive");
+    console.error("[CloakIQ] ❌ Renderer became unresponsive");
   });
   win.webContents.on("preload-error", (_e, preloadPath, error) => {
-    console.error(`[Ghostly] ❌ Preload script error in ${preloadPath}:`, error);
+    console.error(`[CloakIQ] ❌ Preload script error in ${preloadPath}:`, error);
   });
   if (!app.isPackaged) {
     win.webContents.on("console-message", (_e, level, message, line, sourceId) => {
@@ -269,7 +215,7 @@ function toggleWindowVisibility() {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.setAlwaysOnTop(true, "screen-saver");
     mainWindow.setIgnoreMouseEvents(false);
-    mainWindow.webContents.send("ghostly:show");
+    mainWindow.webContents.send("cloakiq:show");
     // The 0 -> 1 opacity jump can leave Windows' DWM holding a stale (blank)
     // composited frame for this window — same class of bug as the stealth-mode
     // repaint glitch, just triggered by the ordinary hide/show toggle instead of
@@ -287,9 +233,9 @@ function createTray(): Tray {
   const t = new Tray(icon);
   // Same reasoning as index.html's <title> — not something capture-exclusion hides, and a
   // tooltip someone sees on hover shouldn't announce what the app is for.
-  t.setToolTip("Ghotly AI");
+  t.setToolTip("CloakIQ");
   t.setContextMenu(Menu.buildFromTemplate([
-    { label: "Show/Hide Ghotly AI", click: toggleWindowVisibility },
+    { label: "Show/Hide CloakIQ", click: toggleWindowVisibility },
     {
       label: "Capture Screen",
       click: async () => {
@@ -298,15 +244,15 @@ function createTray(): Tray {
         // the AI silently answered with no visual context and no error shown.
         try {
           const base64 = await captureFullScreen();
-          mainWindow?.webContents.send("ghostly:screenshot", base64);
+          mainWindow?.webContents.send("cloakiq:screenshot", base64);
         } catch (err) {
           const message = err instanceof Error ? err.message : "Screenshot capture failed";
-          mainWindow?.webContents.send("ghostly:capture-error", message);
+          mainWindow?.webContents.send("cloakiq:capture-error", message);
         }
       },
     },
     { type: "separator" },
-    { label: "Quit Ghotly AI", click: () => app.quit() },
+    { label: "Quit CloakIQ", click: () => app.quit() },
   ]));
   t.on("click", toggleWindowVisibility);
   return t;
@@ -317,25 +263,9 @@ const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
 } else {
-  app.on("second-instance", (_event, commandLine) => {
-    const url = commandLine.find((arg) => arg.startsWith("ghostly://"));
-    if (url) handleDeepLink(url);
-    else if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
-  });
-
   // ── App ready ───────────────────────────────────────────────────────────────
   app.whenReady().then(() => {
-    // Register deep link protocol
-    if (process.defaultApp && process.argv.length >= 2) {
-      app.setAsDefaultProtocolClient("ghostly", process.execPath, [path.resolve(process.argv[1])]);
-    } else {
-      app.setAsDefaultProtocolClient("ghostly");
-    }
 
-    // Serve static files (images) from renderer folder in production
     protocol.registerFileProtocol("app", (request, callback) => {
       const url = request.url.replace("app://", "");
       const filePath = app.isPackaged
@@ -344,14 +274,13 @@ if (!gotTheLock) {
       callback({ path: filePath });
     });
 
-    startAuthServer();
-    registerIpcHandlers((kind) => mainWindow?.webContents.send("ghostly:data-changed", kind));
+    registerIpcHandlers();
     mainWindow = createMainWindow();
     tray = createTray();
     const hotkeyResult = registerHotkeys(mainWindow, getStoredShortcuts());
     if (!hotkeyResult.ok) {
       pendingHotkeyConflict = hotkeyResult.failed;
-      mainWindow.webContents.send("ghostly:hotkey-conflict", hotkeyResult.failed);
+      mainWindow.webContents.send("cloakiq:hotkey-conflict", hotkeyResult.failed);
     }
 
     // Permissions
@@ -376,7 +305,7 @@ if (!gotTheLock) {
         // This is the key flag that makes cross-app audio capture work on Windows
         cb(cachedScreenSource ? { video: cachedScreenSource, audio: "loopback" } : {});
       });
-    }, { useSystemPicker: false });
+    });
 
     // Pre-warm the screen source now, while the user is very unlikely to already be
     // mid screen-share (app just launched) — by the time they actually join a call and
@@ -386,22 +315,12 @@ if (!gotTheLock) {
     setTimeout(() => warmScreenSource(), 2000);
 
     // IPC handlers
-    ipcMain.handle("ghostly:get-pending-auth-token", () => {
-      const pending = pendingAuthToken;
-      pendingAuthToken = null;
-      return pending;
-    });
-    ipcMain.handle("ghostly:get-pending-hotkey-conflict", () => {
+    ipcMain.handle("cloakiq:get-pending-hotkey-conflict", () => {
       const pending = pendingHotkeyConflict;
       pendingHotkeyConflict = null;
       return pending;
     });
-    ipcMain.handle("ghostly:get-pending-auth-server-error", () => {
-      const pending = pendingAuthServerError;
-      pendingAuthServerError = null;
-      return pending;
-    });
-    ipcMain.on("ghostly:open-external", (_event, url: string) => {
+    ipcMain.on("cloakiq:open-external", (_event, url: string) => {
       try {
         const parsed = new URL(url);
         if (["https:", "http:", "mailto:"].includes(parsed.protocol)) {
@@ -409,7 +328,16 @@ if (!gotTheLock) {
         }
       } catch { /* invalid URL — ignore */ }
     });
-    ipcMain.on("ghostly:enable-mouse", () => mainWindow?.setIgnoreMouseEvents(false));
+    // Drag handles in the renderer ask for a size; the limits live in
+    // windowSize.ts so every way of resizing is clamped the same way.
+    ipcMain.on("cloakiq:set-size", (_event, size: { width?: unknown; height?: unknown }) => {
+      if (!mainWindow || !size || typeof size !== "object") return;
+      const width = Number(size.width);
+      const height = Number(size.height);
+      if (!Number.isFinite(width) || !Number.isFinite(height)) return;
+      setWindowSize(mainWindow, width, height);
+    });
+    ipcMain.on("cloakiq:enable-mouse", () => mainWindow?.setIgnoreMouseEvents(false));
     // Used to be byte-identical to enable-mouse above (also just (false)) instead
     // of restoring click-through — after any hotkey capture puts the window into
     // click-through mode (setIgnoreMouseEvents(true, {forward:true})) so the
@@ -417,14 +345,14 @@ if (!gotTheLock) {
     // button (every onMouseEnter across the renderer calls enableMouse()) this
     // never correctly went back, permanently breaking click-through for the rest
     // of that visible session.
-    ipcMain.on("ghostly:disable-mouse", () => mainWindow?.setIgnoreMouseEvents(true, { forward: true }));
-    ipcMain.on("ghostly:set-opacity", (_event, value: number) => {
+    ipcMain.on("cloakiq:disable-mouse", () => mainWindow?.setIgnoreMouseEvents(true, { forward: true }));
+    ipcMain.on("cloakiq:set-opacity", (_event, value: number) => {
       if (mainWindow) mainWindow.setOpacity(Math.min(1, Math.max(0.1, value)));
     });
-    ipcMain.on("ghostly:hide", () => {
+    ipcMain.on("cloakiq:hide", () => {
       if (mainWindow) { mainWindow.setOpacity(0); mainWindow.blur(); mainWindow.setIgnoreMouseEvents(true, { forward: false }); }
     });
-    ipcMain.on("ghostly:show", () => {
+    ipcMain.on("cloakiq:show", () => {
       if (mainWindow) {
         mainWindow.setOpacity(1);
         // showInactive(), not show() + focus() — see hotkeys.ts's toggleVisibility.
@@ -440,9 +368,9 @@ if (!gotTheLock) {
         }, 150);
       }
     });
-    ipcMain.on("ghostly:quit", () => app.quit());
-    ipcMain.on("ghostly:get-version", (event) => { event.returnValue = app.getVersion(); });
-    // Removed dead "ghostly:move" handler — preload.ts never exposed a sender
+    ipcMain.on("cloakiq:quit", () => app.quit());
+    ipcMain.on("cloakiq:get-version", (event) => { event.returnValue = app.getVersion(); });
+    // Removed dead "cloakiq:move" handler — preload.ts never exposed a sender
     // for it (unreachable from the renderer), and window repositioning is
     // already fully covered by hotkeys.ts's registerMoveKeys()
     // (Ctrl+Up/Down/Left/Right global shortcuts).
@@ -455,46 +383,44 @@ if (!gotTheLock) {
 
     autoUpdater.on("checking-for-update", () => {
       console.log("[Updater] Checking for update...");
-      mainWindow?.webContents.send("ghostly:update-checking");
     });
     autoUpdater.on("update-available", (info) => {
       const safeVersion = String(info.version).replace(/[^\w.-]/g, "");
       console.log("[Updater] Update available:", safeVersion);
-      mainWindow?.webContents.send("ghostly:update-available", safeVersion);
+      mainWindow?.webContents.send("cloakiq:update-available", safeVersion);
     });
     autoUpdater.on("update-not-available", (info) => {
       const safeVersion = String(info.version).replace(/[^\w.-]/g, "");
       console.log("[Updater] No update available. Current:", safeVersion);
-      mainWindow?.webContents.send("ghostly:update-not-available");
+      mainWindow?.webContents.send("cloakiq:update-not-available");
     });
     autoUpdater.on("download-progress", (progress) => {
-      mainWindow?.webContents.send("ghostly:update-progress", Math.round(progress.percent));
+      mainWindow?.webContents.send("cloakiq:update-progress", Math.round(progress.percent));
     });
     autoUpdater.on("update-downloaded", () => {
       console.log("[Updater] Update downloaded!");
-      mainWindow?.webContents.send("ghostly:update-downloaded");
+      mainWindow?.webContents.send("cloakiq:update-downloaded");
     });
     autoUpdater.on("error", (err) => {
       const safeMsg = String(err.message).replace(/[\r\n]/g, " ").slice(0, 200);
       console.error("[Updater] Error:", safeMsg);
-      mainWindow?.webContents.send("ghostly:update-error", safeMsg);
+      mainWindow?.webContents.send("cloakiq:update-error", safeMsg);
     });
 
-    ipcMain.on("ghostly:download-update", () => autoUpdater.downloadUpdate());
+    ipcMain.on("cloakiq:download-update", () => autoUpdater.downloadUpdate());
     // quitAndInstall() with no args runs with isSilent=false — electron-updater's own
     // docs say isForceRunAfter is IGNORED in that mode, so whether the app relaunches
     // after installing was left entirely to the NSIS installer's own default UI flow
     // (not guaranteed, and a second native installer window popping up after the app's
-    // own "Installing Update" animation above was confusing either way). A user who
-    // updates then immediately tries the browser login hits "desktop app not detected"
-    // with no way to recover short of noticing the app never reopened and launching it
-    // by hand. isSilent=true actually honors isForceRunAfter, guaranteeing a relaunch.
-    ipcMain.on("ghostly:install-update", () => autoUpdater.quitAndInstall(true, true));
-    ipcMain.on("ghostly:check-update", () => {
+    // own "Installing Update" animation above was confusing either way). isSilent=true
+    // actually honors isForceRunAfter, guaranteeing the app relaunches after installing
+    // instead of leaving the user to notice it never came back and start it by hand.
+    ipcMain.on("cloakiq:install-update", () => autoUpdater.quitAndInstall(true, true));
+    ipcMain.on("cloakiq:check-update", () => {
       if (app.isPackaged) {
         autoUpdater.checkForUpdates();
       } else {
-        mainWindow?.webContents.send("ghostly:update-error", "Auto-update only works in packaged app.");
+        mainWindow?.webContents.send("cloakiq:update-error", "Auto-update only works in packaged app.");
       }
     });
 
@@ -505,12 +431,7 @@ if (!gotTheLock) {
   });
 
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
-  app.on("before-quit", () => { unregisterHotkeys(); authServer?.close(); });
+  app.on("before-quit", () => { unregisterHotkeys(); });
   app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) mainWindow = createMainWindow(); });
 
-  // macOS deep link
-  app.on("open-url", (event, url) => {
-    event.preventDefault();
-    if (url.startsWith("ghostly://")) handleDeepLink(url);
-  });
 }

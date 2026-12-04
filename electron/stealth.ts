@@ -1,5 +1,5 @@
 /**
- * Native Win32 stealth utilities for Ghostly.
+ * Native Win32 stealth utilities for CloakIQ.
  *
  * Uses SetWindowDisplayAffinity (user32.dll) to apply the strongest
  * capture-exclusion flag available on the current Windows version.
@@ -41,7 +41,7 @@ function getSetWindowDisplayAffinity():
     koffiAvailable = true;
     return cachedSetWindowDisplayAffinity;
   } catch (err) {
-    console.warn("[Ghostly Stealth] koffi not available:", err);
+    console.warn("[CloakIQ Stealth] koffi not available:", err);
     koffiAvailable = false;
     return null;
   }
@@ -107,7 +107,7 @@ export function applyStealthMode(win: BrowserWindow): void {
   // API, including the one used to visually verify UI changes. Requires
   // BOTH an explicit env var AND a non-packaged build, so this can never
   // affect a real installed app regardless of the env var's value.
-  if (!app.isPackaged && process.env.GHOSTLY_DISABLE_STEALTH === "1") return;
+  if (!app.isPackaged && process.env.CLOAKIQ_DISABLE_STEALTH === "1") return;
   // Called from deferred timers (warmScreenSource's 800ms reapply, the 2s
   // startup kickoff) against the module-level mainWindow, which main.ts never
   // nulls on destroy — if the window closes while one of those is pending,
@@ -137,7 +137,7 @@ export function applyStealthMode(win: BrowserWindow): void {
     if (success) {
       appliedHWnds.add(hwnd);
       console.log(
-        "[Ghostly Stealth] ✅ WDA_EXCLUDEFROMCAPTURE applied — fully invisible to capture",
+        "[CloakIQ Stealth] ✅ WDA_EXCLUDEFROMCAPTURE applied — fully invisible to capture",
       );
       setTimeout(() => nudgeRepaint(win), 50);
       return;
@@ -148,17 +148,17 @@ export function applyStealthMode(win: BrowserWindow): void {
     if (success) {
       appliedHWnds.add(hwnd);
       console.log(
-        "[Ghostly Stealth] ⚠️ WDA_MONITOR applied — standard stealth",
+        "[CloakIQ Stealth] ⚠️ WDA_MONITOR applied — standard stealth",
       );
       setTimeout(() => nudgeRepaint(win), 50);
       return;
     }
 
     console.warn(
-      "[Ghostly Stealth] ❌ SetWindowDisplayAffinity failed, relying on Electron fallback",
+      "[CloakIQ Stealth] ❌ SetWindowDisplayAffinity failed, relying on Electron fallback",
     );
   } catch (err) {
-    console.warn("[Ghostly Stealth] FFI call error:", err);
+    console.warn("[CloakIQ Stealth] FFI call error:", err);
   }
 }
 

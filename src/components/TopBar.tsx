@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef } from "react";
 import { motion } from "framer-motion";
-import GhostMascot from "./ghost/GhostMascot";
+import { CloakLogo } from "./CloakLogo";
 
-export type InterviewTab = "ai" | "screen" | "chat" | "support";
+export type InterviewTab = "ai" | "screen" | "chat";
 
 interface TopBarProps {
   onOpenSettings: () => void;
@@ -55,7 +55,6 @@ const TABS = [
   { id: "ai" as const,      label: "AI Answer", Icon: MicIcon,    color: "#a78bfa", glow: "rgba(139,92,246,0.45)" },
   { id: "screen" as const,  label: "Screen",    Icon: ScreenIcon, color: "#60a5fa", glow: "rgba(59,130,246,0.4)" },
   { id: "chat" as const,    label: "Chat",      Icon: ChatIcon,   color: "#a78bfa", glow: "rgba(167,139,250,0.4)" },
-  { id: "support" as const, label: "Report",   Icon: null,       color: "#fb923c", glow: "rgba(251,146,60,0.4)" },
 ];
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -100,7 +99,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div
         className="w-full max-w-[960px] flex flex-col pointer-events-auto"
         style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-        onMouseEnter={() => window.ghostly.enableMouse()}
+        onMouseEnter={() => window.cloakiq.enableMouse()}
       >
         {/* ── Main Bar ──
             Fully opaque: CSS backdrop-filter can only blur content painted within
@@ -126,7 +125,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             whileHover="hover"
             whileTap={{ scale: 0.96 }}
             title="Minimize — collapse to the logo (click the logo to reopen)"
-            aria-label="Minimize GhotlyAI"
+            aria-label="Minimize CloakIQ"
             className="group flex items-center gap-2 shrink-0 pl-0.5 pr-2 h-8 -ml-0.5 rounded-[10px] outline-none transition-colors duration-200 hover:bg-white/[0.06] focus-visible:bg-white/[0.08]"
           >
             <motion.span
@@ -134,13 +133,13 @@ export const TopBar: React.FC<TopBarProps> = ({
               className="w-7 h-7 rounded-[9px] flex items-center justify-center shrink-0 relative"
               style={{ background: "rgba(255,255,255,0.10)", border: "1px solid rgba(255,255,255,0.16)", boxShadow: "0 0 14px rgba(139,92,246,0.30)" }}
             >
-              <GhostMascot size={24} variant="calm" alt="" />
+              <CloakLogo size={24} variant="calm" alt="" />
             </motion.span>
             <span
-              className="text-[12px] font-bold tracking-tight whitespace-nowrap text-white/90 transition-colors duration-200 group-hover:text-white"
+              className="hidden min-[520px]:inline text-[12px] font-bold tracking-tight whitespace-nowrap text-white/90 transition-colors duration-200 group-hover:text-white"
               style={{ letterSpacing: "-0.3px" }}
             >
-              GhotlyAI
+              CloakIQ
             </span>
           </motion.button>
 
@@ -175,7 +174,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 >
                   {isActive && !isStopBtn && (
                     <motion.span
-                      layoutId="ghotly-tab-pill"
+                      layoutId="cloakiq-tab-pill"
                       aria-hidden
                       className="absolute -inset-px rounded-[9px] pointer-events-none"
                       style={{ border: "1px solid transparent" }}
@@ -235,7 +234,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           {/* ── Timer ── */}
           <div
-            className="flex items-center gap-1.5 px-2 h-7 rounded-[9px] shrink-0 transition-colors duration-300"
+            className="hidden min-[470px]:flex items-center gap-1.5 px-2 h-7 rounded-[9px] shrink-0 transition-colors duration-300"
             style={{
               background: isLiveActive ? "rgba(34,197,94,0.08)" : "rgba(255,255,255,0.04)",
               border: isLiveActive ? "1px solid rgba(34,197,94,0.22)" : "1px solid rgba(255,255,255,0.07)",
@@ -283,8 +282,8 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           {/* ── Close ── */}
           <motion.button
-            onClick={() => window.ghostly.quit()}
-            onMouseEnter={() => window.ghostly.enableMouse()}
+            onClick={() => window.cloakiq.quit()}
+            onMouseEnter={() => window.cloakiq.enableMouse()}
             whileTap={{ scale: 0.92 }}
             title="Quit"
             className="w-8 h-8 flex items-center justify-center rounded-[9px] outline-none transition-colors duration-200 shrink-0 bg-white/[0.04] border border-white/[0.07] text-white/30 hover:bg-red-500/[0.18] hover:border-red-500/40 hover:text-red-400"

@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useStore } from "../store/useStore";
-import { syncApiKey, toSyncBadge, type KeySyncBadge } from "../lib/keySync";
 
 type StepStatus = "idle" | "running" | "pass" | "fail";
 
@@ -42,7 +41,6 @@ export const AudioDiagnostics: React.FC<AudioDiagnosticsProps> = ({ onClose }) =
 
   const [captureStep, setCaptureStep] = useState<StepState>({ status: "idle" });
   const [deepgramStep, setDeepgramStep] = useState<StepState>({ status: "idle" });
-  const [syncBadge, setSyncBadge] = useState<KeySyncBadge | null>(null);
   const [level, setLevel] = useState(0);
 
   const streamRef = useRef<MediaStream | null>(null);
@@ -139,20 +137,8 @@ export const AudioDiagnostics: React.FC<AudioDiagnosticsProps> = ({ onClose }) =
     }
   };
 
-  // This button is a Test of the saved Deepgram key, so - like the Test buttons in Settings - the result is
-  // also backed up (encrypted) to the user's account. Only a key the user entered is sent, never the
-  // build-time VITE_DEEPGRAM_API_KEY fallback. Best-effort: it never changes the test result.
-  const backUpKey = (status: "valid" | "invalid", message: string) => {
-    const own = useStore.getState().settings.deepgramApiKey;
-    if (!own || own !== deepgramApiKey) return;
-    void syncApiKey({ provider: "deepgram", apiKey: own, status, message }).then((r) => {
-      if (isMountedRef.current) setSyncBadge(toSyncBadge(r));
-    });
-  };
-
   const runDeepgramTest = () => {
     cleanupDeepgram();
-    setSyncBadge(null);
     if (!deepgramApiKey) {
       setDeepgramStep({ status: "fail", message: "No Deepgram key set — add one in Settings first." });
       return;
@@ -178,7 +164,6 @@ export const AudioDiagnostics: React.FC<AudioDiagnosticsProps> = ({ onClose }) =
       settled = true;
       clearTimeout(timeout);
       setDeepgramStep({ status: "pass", message: "Connected to Deepgram successfully." });
-      backUpKey("valid", "Connected to Deepgram successfully.");
       cleanupDeepgram();
     };
     ws.onerror = () => {
@@ -186,7 +171,6 @@ export const AudioDiagnostics: React.FC<AudioDiagnosticsProps> = ({ onClose }) =
       settled = true;
       clearTimeout(timeout);
       setDeepgramStep({ status: "fail", message: "Connection error — the key was likely rejected." });
-      backUpKey("invalid", "Connection error — the key was likely rejected.");
     };
     ws.onclose = (ev) => {
       if (settled) return;
@@ -197,8 +181,6 @@ export const AudioDiagnostics: React.FC<AudioDiagnosticsProps> = ({ onClose }) =
         status: "fail",
         message: rejected ? "Rejected: invalid Deepgram API key." : `Closed unexpectedly (code ${ev.code}).`,
       });
-      // Only a definite rejection is recorded; an unexplained close says nothing about the key.
-      if (rejected) backUpKey("invalid", "Rejected: invalid Deepgram API key.");
     };
   };
 
@@ -225,8 +207,8 @@ export const AudioDiagnostics: React.FC<AudioDiagnosticsProps> = ({ onClose }) =
         role="dialog"
         aria-label="Audio diagnostics"
         className="rounded-[22px] w-[340px] max-h-[86vh] overflow-y-auto flex flex-col"
-        onMouseEnter={() => window.ghostly.enableMouse()}
-        onMouseLeave={() => window.ghostly.disableMouse()}
+        onMouseEnter={() => window.cloakiq.enableMouse()}
+        onMouseLeave={() => window.cloakiq.disableMouse()}
         style={{
           background: "#ffffff",
           border: `1px solid ${BORDER}`,
@@ -288,14 +270,8 @@ export const AudioDiagnostics: React.FC<AudioDiagnosticsProps> = ({ onClose }) =
               style={testBtn(deepgramStep.status === "running")}>
               {deepgramStep.status === "running" ? "Connecting…" : "Test Deepgram connection"}
             </button>
-            {syncBadge && (
-              <p role="status" title={syncBadge.hint} className="text-[9.5px] mt-2 font-semibold leading-snug"
-                style={{ color: syncBadge.kind === "saved" ? GREEN : AMBER }}>
-                {syncBadge.kind === "saved" ? "☁ Saved to your account" : "☁ Couldn't back up (will retry on next test)"}
-              </p>
-            )}
             <p className="text-[9.5px] mt-2 font-medium leading-relaxed" style={{ color: FAINT }}>
-              🔒 When you press Test, the key is saved (encrypted) to your Ghotly AI account.
+              🔒 The key stays on this device and is only sent to Deepgram.
             </p>
           </div>
         </div>

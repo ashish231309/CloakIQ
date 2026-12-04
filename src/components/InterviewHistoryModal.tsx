@@ -143,7 +143,7 @@ export const InterviewHistoryModal: React.FC<Props> = ({ open, onClose }) => {
     setConfirmClear(false);
     listScrollTop.current = 0;
     try {
-      window.ghostly.getHistory().then((h: InterviewRecord[]) => {
+      window.cloakiq.getHistory().then((h: InterviewRecord[]) => {
         setRecords(Array.isArray(h) ? h.sort((a, b) => b.timestamp - a.timestamp) : []);
         setLoading(false);
       }).catch(() => setLoading(false));
@@ -181,13 +181,13 @@ export const InterviewHistoryModal: React.FC<Props> = ({ open, onClose }) => {
   }, [open, selected, query, onClose]);
 
   const handleClearAll = async () => {
-    await window.ghostly.saveHistory([]).catch(() => {});
+    await window.cloakiq.saveHistory([]).catch(() => {});
     setRecords([]); setSelected(null); setConfirmClear(false); setQuery("");
   };
 
   const handleDeleteOne = async (id: string) => {
     const next = records.filter(r => r.id !== id);
-    await window.ghostly.saveHistory(next).catch(() => {});
+    await window.cloakiq.saveHistory(next).catch(() => {});
     setRecords(next);
     if (selected?.id === id) closeRecord();
   };
@@ -231,8 +231,8 @@ export const InterviewHistoryModal: React.FC<Props> = ({ open, onClose }) => {
               pointerEvents: "auto",
               transition: "max-width 0.4s cubic-bezier(0.16, 1, 0.3, 1)",
             }}
-            onMouseEnter={() => window.ghostly.enableMouse()}
-            onMouseLeave={() => window.ghostly.disableMouse()}
+            onMouseEnter={() => window.cloakiq.enableMouse()}
+            onMouseLeave={() => window.cloakiq.disableMouse()}
           >
             {/* ── Header ── */}
             <div className="flex items-center justify-between gap-3 px-5 py-4 shrink-0" style={{ borderBottom: `1px solid ${BORDER}` }}>
@@ -613,7 +613,7 @@ const DetailView: React.FC<{
                           }}
                         >
                           <div className="flex items-center justify-between mb-2.5">
-                            <p className="text-[8.5px] font-black uppercase tracking-widest" style={{ color: "#5b5da8" }}>🤖 Ghostly AI Answer</p>
+                            <p className="text-[8.5px] font-black uppercase tracking-widest" style={{ color: "#5b5da8" }}>🤖 CloakIQ Answer</p>
                             <button
                               onClick={() => copyText(qa.answer, i)}
                               className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[9.5px] font-bold transition-all"

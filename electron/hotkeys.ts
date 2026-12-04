@@ -1,6 +1,7 @@
 import { globalShortcut, BrowserWindow } from "electron";
 import { captureFullScreen } from "./capture";
 import { safeguardVisibility } from "./stealth";
+import { resizeWindowBy, RESIZE_STEP } from "./windowSize";
 
 const MOVE_STEP = 25;
 
@@ -60,10 +61,10 @@ function buildActionHandlers(win: BrowserWindow): Record<ShortcutAction, () => v
         // assessment platforms like HackerEarth flag a "tab switched" violation.
         safeguardVisibility(win);
       }
-      win.webContents.send("ghostly:screenshot", base64);
-      setTimeout(() => win.webContents.send("ghostly:solve"), 100);
+      win.webContents.send("cloakiq:screenshot", base64);
+      setTimeout(() => win.webContents.send("cloakiq:solve"), 100);
     } catch (err) {
-      console.error("[Ghostly] Capture+Solve failed:", err);
+      console.error("[CloakIQ] Capture+Solve failed:", err);
       // Restore visibility only if THIS call was the one that hid the window
       // (wasVisible) — re-reading live opacity here instead used to force a
       // deliberately-hidden overlay (Ctrl+B) back to fully visible/focused
@@ -77,7 +78,7 @@ function buildActionHandlers(win: BrowserWindow): Record<ShortcutAction, () => v
       // sees that, so a failed capture (e.g. desktopCapturer erroring) looked
       // exactly like the Ctrl+E hotkey silently doing nothing at all.
       const message = err instanceof Error ? err.message : "Screenshot capture failed";
-      win.webContents.send("ghostly:capture-error", message);
+      win.webContents.send("cloakiq:capture-error", message);
     }
   };
 
@@ -101,7 +102,7 @@ function buildActionHandlers(win: BrowserWindow): Record<ShortcutAction, () => v
       if (win.isMinimized()) win.restore();
       win.setAlwaysOnTop(true, "screen-saver");
       win.setIgnoreMouseEvents(false);
-      win.webContents.send("ghostly:show");
+      win.webContents.send("cloakiq:show");
       safeguardVisibility(win);
     } else {
       win.setOpacity(0);
@@ -116,14 +117,14 @@ function buildActionHandlers(win: BrowserWindow): Record<ShortcutAction, () => v
       safeguardVisibility(win);
     }
     // No win.focus() — see toggleVisibility above.
-    win.webContents.send("ghostly:solve");
+    win.webContents.send("cloakiq:solve");
   };
 
   const startOver = () => {
-    win.webContents.send("ghostly:start-over");
+    win.webContents.send("cloakiq:start-over");
     setTimeout(() => {
       win.setIgnoreMouseEvents(false);
-      win.webContents.send("ghostly:show");
+      win.webContents.send("cloakiq:show");
     }, 200);
   };
 
@@ -132,10 +133,10 @@ function buildActionHandlers(win: BrowserWindow): Record<ShortcutAction, () => v
     solve,
     toggleVisibility,
     startOver,
-    nextQuestion: () => win.webContents.send("ghostly:next-question"),
-    manualSend: () => win.webContents.send("ghostly:manual-send"),
-    prevQuestion: () => win.webContents.send("ghostly:prev-question"),
-    nextQuestionPage: () => win.webContents.send("ghostly:next-question-page"),
+    nextQuestion: () => win.webContents.send("cloakiq:next-question"),
+    manualSend: () => win.webContents.send("cloakiq:manual-send"),
+    prevQuestion: () => win.webContents.send("cloakiq:prev-question"),
+    nextQuestionPage: () => win.webContents.send("cloakiq:next-question-page"),
   };
 }
 
@@ -160,6 +161,14 @@ function registerMoveKeys(win: BrowserWindow): void {
     const [x, y] = win.getPosition();
     win.setPosition(x + MOVE_STEP, y);
   });
+
+  // Ctrl+Shift+Arrows resize the window — the overlay has no frame to drag, so
+  // this is the hands-free way to make an answer bigger or smaller mid-interview.
+  // Same reasoning as above for keeping it out of the remapping UI.
+  globalShortcut.register("CommandOrControl+Shift+Up", () => { resizeWindowBy(win, 0, -RESIZE_STEP); });
+  globalShortcut.register("CommandOrControl+Shift+Down", () => { resizeWindowBy(win, 0, RESIZE_STEP); });
+  globalShortcut.register("CommandOrControl+Shift+Left", () => { resizeWindowBy(win, -RESIZE_STEP, 0); });
+  globalShortcut.register("CommandOrControl+Shift+Right", () => { resizeWindowBy(win, RESIZE_STEP, 0); });
 }
 
 function registerLegacyAliases(handlers: Record<ShortcutAction, () => void>): void {
@@ -185,14 +194,14 @@ export function registerHotkeys(win: BrowserWindow, bindings: ShortcutBindings =
 
   for (const [action, accelerator] of Object.entries(bindings) as [ShortcutAction, string][]) {
     const ok = globalShortcut.register(accelerator, handlers[action]);
-    console.log(`[Ghostly] ${accelerator} (${action}) registered:`, ok);
+    console.log(`[CloakIQ] ${accelerator} (${action}) registered:`, ok);
     if (!ok) failed.push(action);
   }
 
   registerLegacyAliases(handlers);
   registerMoveKeys(win);
 
-  console.log("[Ghostly] All hotkeys registered");
+  console.log("[CloakIQ] All hotkeys registered");
   return { ok: failed.length === 0, failed };
 }
 

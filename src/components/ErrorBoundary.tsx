@@ -1,5 +1,4 @@
 import React from "react";
-import { reportException } from "../lib/errorReport";
 
 interface Props {
   children: React.ReactNode;
@@ -21,8 +20,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
-    console.error("[Ghostly] Renderer crashed:", error, info.componentStack);
-    reportException(error, "RenderCrash", { component_stack: (info.componentStack || "").slice(0, 1500) });
+    console.error("[CloakIQ] Renderer crashed:", error, info.componentStack);
   }
 
   render() {
@@ -43,7 +41,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
             className="absolute bottom-3 right-3 max-w-[280px] rounded-2xl p-4 flex flex-col gap-2.5 shadow-2xl"
             style={{ background: "#ffffff", border: "1px solid #fecaca", pointerEvents: "auto" }}
           >
-            <p className="text-[12px] font-bold" style={{ color: "#dc2626" }}>⚠ Ghostly hit an error</p>
+            <p className="text-[12px] font-bold" style={{ color: "#dc2626" }}>⚠ CloakIQ hit an error</p>
             <p className="text-[10px] font-mono break-words leading-relaxed" style={{ color: "#6b7280" }}>
               {this.state.error.message}
             </p>

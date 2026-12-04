@@ -1,0 +1,181 @@
+/*
+ * CloakLogo animation — transform / opacity only, no JS per frame.
+ *
+ *   .cl--idle     float + breathe + spark twinkle
+ *   .cl--hello    idle + pop-in + periodic hood tip
+ *   .cl--calm     float only (small sizes)
+ *   .cl--static   no motion (animated={false})
+ *
+ * The tile never moves; only the cloak inside it does, so the mark keeps its
+ * silhouette while still feeling alive. Everything is switched off for users who
+ * ask for reduced motion.
+ */
+
+.cl {
+  display: inline-block;
+  flex: none;
+  line-height: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.cl svg {
+  display: block;
+  overflow: visible;
+}
+
+/* ── clickable ── */
+.cl--clickable {
+  cursor: pointer;
+  border-radius: 24%;
+  outline: none;
+  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.cl--clickable:hover {
+  transform: scale(1.07);
+}
+.cl--clickable:active {
+  transform: scale(0.94);
+}
+.cl--clickable:focus-visible {
+  box-shadow: 0 0 0 2px rgba(124, 108, 255, 0.8);
+}
+
+/* ── transform origins (SVG user space) ── */
+.cl-pop,
+.cl-float,
+.cl-tip {
+  transform-origin: 33px 55px;
+}
+.cl-breathe {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+.cl-spark {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+
+/* ── calm: float only ── */
+.cl--calm .cl-float {
+  animation: cl-float 6s ease-in-out infinite;
+}
+
+/* ── idle ── */
+.cl--idle .cl-float,
+.cl--hello .cl-float {
+  animation: cl-float 4.6s ease-in-out infinite;
+}
+.cl--idle .cl-breathe,
+.cl--hello .cl-breathe {
+  animation: cl-breathe 4.6s ease-in-out infinite;
+}
+.cl--idle .cl-spark,
+.cl--hello .cl-spark {
+  animation: cl-twinkle 3.2s ease-in-out infinite;
+}
+.cl--idle .cl-glow,
+.cl--hello .cl-glow {
+  animation: cl-glow 3.2s ease-in-out infinite;
+}
+
+/* ── hello: pop in, then tip the hood every few seconds ── */
+.cl--hello .cl-pop {
+  animation: cl-pop 0.6s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+.cl--hello .cl-tip {
+  animation: cl-tip 5.2s ease-in-out 1.4s infinite;
+}
+
+@keyframes cl-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-1.6px);
+  }
+}
+
+@keyframes cl-breathe {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  50% {
+    transform: scale(1.025, 1.035);
+  }
+}
+
+@keyframes cl-tip {
+  0%,
+  60%,
+  100% {
+    transform: rotate(0deg);
+  }
+  68% {
+    transform: rotate(-7deg);
+  }
+  76% {
+    transform: rotate(6deg);
+  }
+  84% {
+    transform: rotate(-3deg);
+  }
+  91% {
+    transform: rotate(1.5deg);
+  }
+}
+
+@keyframes cl-pop {
+  0% {
+    transform: scale(0.55);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes cl-twinkle {
+  0%,
+  100% {
+    transform: scale(1) rotate(0deg);
+    opacity: 0.92;
+  }
+  50% {
+    transform: scale(1.22) rotate(12deg);
+    opacity: 1;
+  }
+}
+
+@keyframes cl-glow {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cl--calm .cl-float,
+  .cl--idle .cl-float,
+  .cl--hello .cl-float,
+  .cl--idle .cl-breathe,
+  .cl--hello .cl-breathe,
+  .cl--idle .cl-spark,
+  .cl--hello .cl-spark,
+  .cl--idle .cl-glow,
+  .cl--hello .cl-glow,
+  .cl--hello .cl-pop,
+  .cl--hello .cl-tip {
+    animation: none;
+  }
+}

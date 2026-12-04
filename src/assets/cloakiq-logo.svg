@@ -1,0 +1,22 @@
+<!--
+  CloakIQ logo — the single source for every raster icon in the repo
+  (icon.png, icon.ico, public/favicon.png, electron/trayIcon.ts).
+  The same artwork is inlined in src/components/CloakLogo.tsx for the in-app logo.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7c6cff"/>
+      <stop offset="1" stop-color="#3a2bb8"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#bg)"/>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#sheen)"/>
+  <!-- hood + cape with a swept tail -->
+  <path fill="#ffffff" fill-rule="evenodd" d="M33 5 C24 8.5 15.5 18 13.5 30 L10.5 46 C10 49.6 12.4 51.6 15.4 51 C21 49.8 25 50.5 29 52.6 C35 55.7 42 58.6 50 57.2 C54.6 56.4 57.6 53 56.2 49.6 C55.4 47.6 53.6 46.8 51.6 46.4 L50.5 31 C49 20 42.5 10 33 5 Z M32.6 15.5 C27 18.5 23 24.5 23 31 C23 35.5 26.5 38.5 32 38.5 C37.5 38.5 41 35.5 41 31 C41 24.5 37.5 18.5 32.6 15.5 Z"/>
+  <path fill="#ffffff" d="M32 20.5 L33.8 26.7 L40 28.5 L33.8 30.3 L32 36.5 L30.2 30.3 L24 28.5 L30.2 26.7 Z"/>
+</svg>

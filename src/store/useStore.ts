@@ -1,41 +1,11 @@
 import { create } from "zustand";
 import type { ProviderName } from "../lib/ai";
-import type { Access } from "../lib/api";
 
 export interface QAPair {
   question: string;
   answer: string;
   feature: "ai-answer" | "screen" | "chat" | "follow-up";
   timestamp: number;
-}
-
-export interface Ad {
-  id: string;
-  title: string;
-  description: string;
-  image_url?: string;
-  cta_text: string;
-  cta_url: string;
-  ad_code?: string;
-  script_url?: string;
-  container_id?: string;
-  type: string;
-  is_active: boolean;
-  priority: number;
-}
-
-export interface Subscription {
-  plan: "free";
-  status: string;
-  expires_at: null;
-}
-
-export interface AppUser {
-  userId: string;
-  email: string;
-  name: string;
-  picture?: string;
-  idToken: string;
 }
 
 export interface Solution {
@@ -114,47 +84,27 @@ export interface Settings {
   opacity?: number;
   autoAI?: boolean;
   autoScroll?: boolean;
-  /** Keep the profile, preferences and history on the Ghotly AI account (default on; see lib/cloudSync.ts). */
-  cloudSync?: boolean;
 }
 
-interface GhostlyStore {
-  appScreen: "home" | "login" | "interview-setup" | "api-setup" | "audio-setup" | "interview";
+interface CloakStore {
+  appScreen: "home" | "interview-setup" | "api-setup" | "audio-setup" | "interview";
   interviewSession: InterviewSession | null;
   savedProfile: CandidateProfile | null;
-  currentSolution: string;
   isStreaming: boolean;
-  screenshots: string[];
-  currentScreenshot: string | null;
   error: string | null;
   sessionMessages: SessionMessage[];
   history: Solution[];
   settings: Settings;
   mouseEnabled: boolean;
-  user: AppUser | null;
-  subscription: Subscription;
-  // v4: plan + free time from the account backend (null until the first /subscription answer).
-  access: Access | null;
-  ads: Ad[];
-  // A known, real login/account failure (blocked account, server error) —
-  // shared across App.tsx and HomePage.tsx (both can trigger a forced
-  // logout-to-login) so LoginPage can show what actually went wrong instead
-  // of either component falling back to a blocking native alert().
-  loginError: string | null;
 
-  setAppScreen: (screen: "home" | "login" | "interview-setup" | "api-setup" | "audio-setup" | "interview") => void;
+  setAppScreen: (screen: "home" | "interview-setup" | "api-setup" | "audio-setup" | "interview") => void;
   setInterviewSession: (session: InterviewSession) => void;
   clearInterviewSession: () => void;
   setSavedProfile: (profile: CandidateProfile) => void;
-  setCurrentSolution: (text: string) => void;
-  appendToSolution: (chunk: string) => void;
   setIsStreaming: (v: boolean) => void;
-  setCurrentScreenshot: (b64: string | null) => void;
-  addScreenshot: (b64: string) => void;
-  clearScreenshots: () => void;
-  removeScreenshot: (index: number) => void;
   setError: (err: string | null) => void;
-  clearSolution: () => void;
+  /** Clears the AI conversation context and any error — the start of a new session. */
+  resetSession: () => void;
   setMouseEnabled: (v: boolean) => void;
   addSessionMessage: (msg: SessionMessage) => void;
   addToHistory: (s: Solution) => void;
@@ -164,11 +114,6 @@ interface GhostlyStore {
   updateSettings: (partial: Partial<Settings>) => void;
   setApiKey: (provider: string, key: string) => void;
   setSettings: (settings: Settings) => void;
-  setUser: (user: AppUser | null) => void;
-  setSubscription: (sub: Subscription) => void;
-  setAccess: (access: Access | null) => void;
-  setAds: (ads: Ad[]) => void;
-  setLoginError: (err: string | null) => void;
 }
 
 const ENV = {
@@ -178,23 +123,15 @@ const ENV = {
   openrouter:  import.meta.env.VITE_OPENROUTER_API_KEY   || "",
 };
 
-export const useStore = create<GhostlyStore>((set) => ({
+export const useStore = create<CloakStore>((set) => ({
   appScreen: "home",
   interviewSession: null,
   savedProfile: null,
-  currentSolution: "",
   isStreaming: false,
-  screenshots: [],
-  currentScreenshot: null,
   error: null,
   sessionMessages: [],
   history: [],
   mouseEnabled: false,
-  user: null,
-  subscription: { plan: "free", status: "active", expires_at: null },
-  access: null,
-  ads: [],
-  loginError: null,
   settings: {
     activeProvider: "groq",
     // llama-3.3-70b-versatile shuts down 08/16/26 (Groq's deprecation schedule)
@@ -220,22 +157,9 @@ export const useStore = create<GhostlyStore>((set) => ({
   setInterviewSession: (session) => set({ interviewSession: session }),
   clearInterviewSession: () => set({ interviewSession: null }),
   setSavedProfile: (profile) => set({ savedProfile: profile }),
-  setCurrentSolution: (text) => set({ currentSolution: text }),
-  appendToSolution: (chunk) => set((s) => ({ currentSolution: s.currentSolution + chunk })),
   setIsStreaming: (v) => set({ isStreaming: v }),
-  setCurrentScreenshot: (b64) => set({ currentScreenshot: b64 }),
-  addScreenshot: (b64) => set((s) => ({ screenshots: [...s.screenshots, b64], currentScreenshot: b64 })),
-  clearScreenshots: () => set({ screenshots: [], currentScreenshot: null }),
-  removeScreenshot: (index) => set((s) => {
-    const next = s.screenshots.filter((_, i) => i !== index);
-    return { screenshots: next, currentScreenshot: next.length > 0 ? next[next.length - 1] : null };
-  }),
-  setError: (err) => {
-    // v4: every error a person is shown also reaches the admin app (src/lib/errorReport.ts)
-    if (err) void import("../lib/errorReport").then((m) => m.reportError({ kind: "ShownError", message: err })).catch(() => {});
-    set({ error: err });
-  },
-  clearSolution: () => set({ currentSolution: "", screenshots: [], currentScreenshot: null, error: null, sessionMessages: [] }),
+  setError: (err) => set({ error: err }),
+  resetSession: () => set({ error: null, sessionMessages: [] }),
   setMouseEnabled: (v) => set({ mouseEnabled: v }),
   addSessionMessage: (msg) => set((state) => ({ sessionMessages: [...state.sessionMessages, msg] })),
   addToHistory: (s) => set((state) => ({ history: [s, ...state.history].slice(0, 30) })),
@@ -247,9 +171,4 @@ export const useStore = create<GhostlyStore>((set) => ({
     settings: { ...s.settings, apiKeys: { ...s.settings.apiKeys, [provider]: key } },
   })),
   setSettings: (settings) => set({ settings }),
-  setUser: (user) => set({ user }),
-  setSubscription: (subscription) => set({ subscription }),
-  setAccess: (access) => set({ access }),
-  setAds: (ads) => set({ ads }),
-  setLoginError: (loginError) => set({ loginError }),
 }));

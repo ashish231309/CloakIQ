@@ -73,7 +73,7 @@ export class AnthropicProvider implements AIProvider {
       console.log("[Anthropic] Calling via Electron proxy");
       console.log("[Anthropic] Model:", model);
 
-      const result = await window.ghostly.anthropicApiCall(apiKey, body);
+      const result = await window.cloakiq.anthropicApiCall(apiKey, body);
 
       console.log("[Anthropic] Response status:", result.status);
 

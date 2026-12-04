@@ -21,8 +21,7 @@ const TINT_BG = "#f0f0fb";
 const TINT_BORDER = "#c7c9f0";
 
 export const PRIVACY_LINE =
-  "Your resume is read on your device and sent only to the AI provider you chose, using your own key. It is not uploaded to Ghotly servers.";
-export const KEY_SYNC_LINE = "Tested keys are saved (encrypted) to your Ghotly AI account.";
+  "Your resume is read on your device and sent only to the AI provider you chose, using your own key. It is never sent anywhere else.";
 
 export function fmtSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -104,7 +103,7 @@ const QuickAddKey: React.FC<{ onSaved: (providerLabel: string) => void }> = ({ o
       activeModel: provider.models[0],
       disabledProviders: withoutDisabled(useStore.getState().settings, provider.id),
     });
-    void window.ghostly.saveSettings(useStore.getState().settings);
+    void window.cloakiq.saveSettings(useStore.getState().settings);
     setKey("");
     setStatus("idle");
     onSaved(provider.label);
@@ -128,7 +127,7 @@ const QuickAddKey: React.FC<{ onSaved: (providerLabel: string) => void }> = ({ o
         <div className="flex items-center justify-between">
           <label className="text-[8px] font-black uppercase tracking-[0.12em]" style={{ color: SUBTLE }} htmlFor="resume-qa-key">🔑 API key</label>
           <button
-            type="button" data-testid="resume-quickadd-getkey" onClick={() => window.ghostly.openExternal(provider.url)}
+            type="button" data-testid="resume-quickadd-getkey" onClick={() => window.cloakiq.openExternal(provider.url)}
             className="text-[8.5px] font-bold" style={{ color: INK }}
           >
             Get free key ↗
@@ -164,7 +163,6 @@ const QuickAddKey: React.FC<{ onSaved: (providerLabel: string) => void }> = ({ o
       {status === "invalid" && message && (
         <p className="text-[8.5px] font-bold leading-snug" role="alert" data-testid="resume-quickadd-error" style={{ color: "#dc2626", overflowWrap: "anywhere" }}>⚠ {message}</p>
       )}
-      <p className="text-[8px] font-medium leading-snug" data-testid="resume-quickadd-sync" style={{ color: SUBTLE }}>{KEY_SYNC_LINE}</p>
     </div>
   );
 };
@@ -338,7 +336,7 @@ export const ResumeCard: React.FC<ResumeCardProps> = ({
           aria-label="Upload your resume"
           onClick={pick}
           onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } }}
-          onDragEnter={(e) => { e.preventDefault(); window.ghostly.enableMouse(); setDrag(true); }}
+          onDragEnter={(e) => { e.preventDefault(); window.cloakiq.enableMouse(); setDrag(true); }}
           onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
           onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrag(false); }}
           onDrop={(e) => { e.preventDefault(); setDrag(false); take(e.dataTransfer?.files?.[0]); }}

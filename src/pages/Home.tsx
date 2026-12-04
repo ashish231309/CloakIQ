@@ -1,9 +1,9 @@
-import React, { useEffect, useState, useCallback, useRef, useMemo } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useStore } from "../store/useStore";
 import { streamWithFallback, warmProviderConnection, type ProviderName } from "../lib/ai";
 import { activeProviderKey, isProviderDisabled, usableApiKeys } from "../lib/providerState";
-import { buildPrompt, buildSessionContext, buildLiveInterviewPrompt, buildChatPrompt, buildFollowUpPrompt } from "../lib/prompts";
+import { buildPrompt, buildLiveInterviewPrompt, buildChatPrompt, buildFollowUpPrompt } from "../lib/prompts";
 import { v4 as uuidv4 } from "uuid";
 import { TopBar, type InterviewTab } from "../components/TopBar";
 import { HomeSettingsPanel } from "../components/HomeSettingsPanel";
@@ -12,38 +12,7 @@ import { useMinimizedClickThrough } from "../hooks/useMinimizedClickThrough";
 import { SolutionCard } from "../components/SolutionCard";
 import { useInterviewAudio } from "../hooks/useInterviewAudio";
 import { compressScreenshot } from "../lib/utils/imageCompressor";
-import GhostMascot from "../components/ghost/GhostMascot";
-import { API_BASE } from "../lib/api";
-import { SessionMeter } from "../components/SessionMeter";
-import { UpgradeSheet } from "../components/UpgradeSheet";
-import type { StopReason } from "../lib/metering";
-
-const BASE = "#1b1b26";
-const nm = (raised = true) =>
-  raised
-    ? "6px 6px 14px rgba(0,0,0,0.55), -3px -3px 8px rgba(255,255,255,0.04)"
-    : "inset 4px 4px 10px rgba(0,0,0,0.5), inset -2px -2px 6px rgba(255,255,255,0.04)";
-
-const NavButton: React.FC<{ onClick: () => void; disabled?: boolean; children: React.ReactNode; title?: string }> = ({ onClick, disabled = false, children, title }) => {
-  const [hovered, setHovered] = useState(false);
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      title={title}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      className="w-7 h-7 flex items-center justify-center rounded-lg transition-all text-sm font-bold select-none outline-none"
-      style={{
-        background: BASE,
-        boxShadow: disabled ? "none" : hovered ? nm(false) : nm(true),
-        color: disabled ? "rgba(255,255,255,0.15)" : "rgba(255,255,255,0.5)",
-      }}
-    >
-      {children}
-    </button>
-  );
-};
+import { CloakLogo } from "../components/CloakLogo";
 
 const CopyButton: React.FC<{ text: string }> = ({ text }) => {
   const [copied, setCopied] = useState(false);
@@ -63,145 +32,113 @@ const CopyButton: React.FC<{ text: string }> = ({ text }) => {
   );
 };
 
-const COMMUNITY_URL = "https://chat.whatsapp.com/E5FwqHfExlOBrKhZffspZv?s=cl&p=i&mlu=4&ilr=4";
+/** One question and its answer. The page is created the moment the question is
+ *  known and filled in as the answer streams, so a new answer never has to
+ *  overwrite the one already on screen. */
+type QaPage = {
+  id: string;
+  question: string; // "" hides the question box (screen analysis)
+  answer: string;
+  streaming: boolean;
+  kind: "live" | "screen" | "follow-up";
+};
 
-const CommunityButton: React.FC = () => (
-  <button
-    type="button"
-    onClick={() => window.ghostly.openExternal(COMMUNITY_URL)}
-    className="lg:col-span-2 group w-full flex items-center gap-3 rounded-2xl px-4 py-3 text-left transition-all active:scale-[0.99]"
-    style={{ background: "linear-gradient(135deg, rgba(37,211,102,0.16), rgba(37,211,102,0.05))", border: "1px solid rgba(37,211,102,0.32)" }}
-    onMouseEnter={(e) => { e.currentTarget.style.borderColor = "rgba(37,211,102,0.6)"; e.currentTarget.style.boxShadow = "0 0 20px rgba(37,211,102,0.18)"; }}
-    onMouseLeave={(e) => { e.currentTarget.style.borderColor = "rgba(37,211,102,0.32)"; e.currentTarget.style.boxShadow = "none"; }}
+/** Spoken answers are plain sentences, so they are shown the way they will be
+ *  said — a little larger, with room to breathe — instead of going through the
+ *  markdown renderer meant for code and structured answers. */
+const SpokenAnswer: React.FC<{ text: string; streaming: boolean }> = ({ text, streaming }) => (
+  <div
+    className="px-5 py-4 flex flex-col gap-3"
+    style={{ userSelect: "text", WebkitUserSelect: "text" } as React.CSSProperties}
   >
-    <span className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0" style={{ background: "#25D366" }}>
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="#fff">
-        <path d="M17.47 14.38c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.49-1.77-1.66-2.07-.17-.3-.02-.46.13-.61.14-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.8.37-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.21 3.08c.15.2 2.1 3.2 5.08 4.49.71.31 1.26.49 1.69.63.71.23 1.36.2 1.87.12.57-.08 1.76-.72 2.01-1.41.25-.7.25-1.29.17-1.41-.07-.13-.27-.2-.57-.35zM12.04 21.5h-.01a9.45 9.45 0 0 1-4.82-1.32l-.35-.2-3.58.94.96-3.49-.23-.36a9.43 9.43 0 0 1-1.45-5.03c0-5.21 4.24-9.45 9.46-9.45 2.52 0 4.9.99 6.68 2.77a9.4 9.4 0 0 1 2.76 6.69c0 5.21-4.24 9.45-9.42 9.45zM20.52 3.45A11.4 11.4 0 0 0 12.04 0C5.73 0 .6 5.13.6 11.44c0 2.02.53 3.99 1.53 5.73L.5 24l6.98-1.83a11.43 11.43 0 0 0 5.46 1.39h.01c6.31 0 11.44-5.13 11.44-11.44 0-3.06-1.19-5.93-3.35-8.09z" />
-      </svg>
-    </span>
-    <span className="min-w-0 flex-1">
-      <span className="block text-[13px] font-black text-white leading-tight">Join our WhatsApp Community</span>
-      <span className="block text-[10.5px] text-white/45 mt-0.5">Get help, tips and updates from other Ghotly AI users</span>
-    </span>
-    <span className="text-[#25D366]/70 group-hover:text-[#25D366] shrink-0">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M7 17 17 7M8 7h9v9" /></svg>
-    </span>
-  </button>
-);
-
-interface SupportPanelProps {
-  email: string;
-  /** Support is part of Pro: a free account sees the lock and the plans instead of the form. */
-  paid: boolean;
-  onUpgrade: () => void;
-  supportCategory: string;
-  setSupportCategory: (value: string) => void;
-  supportSubject: string;
-  setSupportSubject: (value: string) => void;
-  supportMessage: string;
-  setSupportMessage: (value: string) => void;
-  supportStatus: "idle" | "sending" | "sent" | "limited" | "error";
-  supportError: string;
-  onSubmit: (e: React.FormEvent) => void;
-}
-
-const SupportPanel: React.FC<SupportPanelProps> = ({
-  email,
-  paid,
-  onUpgrade,
-  supportCategory,
-  setSupportCategory,
-  supportSubject,
-  setSupportSubject,
-  supportMessage,
-  setSupportMessage,
-  supportStatus,
-  supportError,
-  onSubmit,
-}) => (
-  <div className="grid grid-cols-1 gap-4 py-1">
-    <CommunityButton />
-    {!paid ? (
-      <div className="rounded-2xl border border-white/[0.08] p-5 text-center"
-        style={{ background: "linear-gradient(160deg, rgba(255,255,255,0.08), rgba(255,255,255,0.03))" }}>
-        <div className="text-3xl mb-2">🔒</div>
-        <p className="text-[15px] font-black text-white leading-tight">Support is part of Pro</p>
-        <p className="text-[11px] text-white/45 mt-1.5 leading-relaxed">
-          Pro members get 24-hour support from the Ghotly AI team. Free accounts can ask other users in the community above.
+    {text
+      .replace(/\*\*(.+?)\*\*/g, "$1")
+      .split(/\n{2,}/)
+      .map((para, i, all) => (
+        <p key={i} className="text-[15px] leading-[1.7] text-white/90 font-sans max-w-[68ch]">
+          {para}
+          {streaming && i === all.length - 1 && (
+            <span className="inline-block w-1.5 h-4 ml-1 align-text-bottom bg-violet-400 animate-pulse" />
+          )}
         </p>
-        <button type="button" onClick={onUpgrade}
-          className="mt-4 px-5 py-2.5 rounded-full text-[12px] font-extrabold" style={{ background: "#fff", color: "#15162b" }}>
-          See plans
-        </button>
-      </div>
-    ) : (
-    <form onSubmit={onSubmit} className="rounded-2xl border border-white/[0.08] p-4"
-      style={{ background: "linear-gradient(160deg, rgba(255,255,255,0.08), rgba(255,255,255,0.03))" }}>
-      <div className="mb-4">
-        <p className="text-[15px] font-black text-white leading-tight">Report a problem</p>
-        <p className="text-[11px] text-white/35 mt-1 leading-relaxed">
-          Send bugs, feature issues, payment problems, or anything not working. Pro support replies within 24 hours. One report per day is allowed.
-        </p>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label className="text-[9px] font-bold uppercase tracking-widest text-white/30">Your email</label>
-          <input value={email} readOnly className="mt-1 w-full rounded-xl px-3 py-2 text-[12px] font-semibold bg-white/[0.06] border border-white/[0.08] text-white/60 outline-none" />
-        </div>
-        <div>
-          <label className="text-[9px] font-bold uppercase tracking-widest text-white/30">Category</label>
-          <select value={supportCategory} onChange={(e) => setSupportCategory(e.target.value)}
-            className="mt-1 w-full rounded-xl px-3 py-2 text-[12px] font-semibold bg-white/[0.06] border border-white/[0.08] text-white/80 outline-none">
-            <option>Bug report</option>
-            <option>Feature not working</option>
-            <option>Ad gate or access issue</option>
-            <option>Login issue</option>
-            <option>Feature request</option>
-            <option>Other</option>
-          </select>
-        </div>
-      </div>
-
-      <div className="mt-3">
-        <label className="text-[9px] font-bold uppercase tracking-widest text-white/30">Subject</label>
-        <input value={supportSubject} onChange={(e) => setSupportSubject(e.target.value)}
-          required maxLength={120} placeholder="Example: Screenshot capture is not working"
-          className="mt-1 w-full rounded-xl px-3 py-2 text-[12px] font-semibold bg-white/[0.06] border border-white/[0.08] text-white/85 placeholder:text-white/20 outline-none focus:border-violet-400/40" />
-      </div>
-
-      <div className="mt-3">
-        <label className="text-[9px] font-bold uppercase tracking-widest text-white/30">Message</label>
-        <textarea value={supportMessage} onChange={(e) => setSupportMessage(e.target.value)}
-          required minLength={10} maxLength={1200} placeholder="Tell what happened, what you clicked, and what you expected."
-          className="mt-1 w-full h-28 rounded-xl px-3 py-2 text-[12px] font-semibold bg-white/[0.06] border border-white/[0.08] text-white/85 placeholder:text-white/20 outline-none resize-none focus:border-violet-400/40" />
-      </div>
-
-      {supportError && <p className="mt-3 text-[11px] font-bold text-red-300">{supportError}</p>}
-      {supportStatus === "sent" && <p className="mt-3 text-[11px] font-bold text-green-300">Report sent. Our team will reply by email within 24 hours.</p>}
-
-      <button type="submit" disabled={supportStatus === "sending" || !supportSubject.trim() || supportMessage.trim().length < 10}
-        className="mt-4 w-full py-2.5 rounded-xl text-[12px] font-black transition-all disabled:opacity-40"
-        style={{ background: "linear-gradient(135deg, #8b5cf6, #7c3aed)", color: "#fff" }}>
-        {supportStatus === "sending" ? "Sending..." : "Send Report"}
-      </button>
-    </form>
-    )}
+      ))}
   </div>
 );
 
+/** A drag strip that resizes the overlay window. The window is frameless, so
+ *  without these there is nothing to grab. `dir` is the edge: "e" right, "s"
+ *  bottom, "se" the corner. */
+const ResizeHandle: React.FC<{
+  dir: "e" | "s" | "se";
+  onDrag: (active: boolean) => void;
+  onSize: (size: { width: number; height: number } | null) => void;
+}> = ({ dir, onDrag, onSize }) => {
+  const drag = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
+  const frame = useRef<number | null>(null);
+
+  const end = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!drag.current) return;
+    drag.current = null;
+    if (frame.current) { cancelAnimationFrame(frame.current); frame.current = null; }
+    try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+    onDrag(false);
+    onSize(null);
+    // A drag usually ends with the pointer past the window edge, and no further
+    // mouseout will fire — so hand the mouse back to whatever is underneath.
+    const outside = e.clientX < 0 || e.clientY < 0 || e.clientX > window.innerWidth || e.clientY > window.innerHeight;
+    if (outside) window.cloakiq.disableMouse();
+  };
+
+  return (
+    <div
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        // Capture keeps the drag alive when the pointer outruns the window edge.
+        e.currentTarget.setPointerCapture(e.pointerId);
+        // The window's top-left corner stays put while it resizes, so pointer
+        // movement inside the page maps 1:1 to the size change.
+        drag.current = { x: e.clientX, y: e.clientY, w: window.innerWidth, h: window.innerHeight };
+        onDrag(true);
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d) return;
+        const width = dir !== "s" ? d.w + (e.clientX - d.x) : d.w;
+        const height = dir !== "e" ? d.h + (e.clientY - d.y) : d.h;
+        if (frame.current) cancelAnimationFrame(frame.current);
+        frame.current = requestAnimationFrame(() => {
+          frame.current = null;
+          window.cloakiq.setSize(width, height);
+          onSize({ width: Math.round(width), height: Math.round(height) });
+        });
+      }}
+      onPointerUp={end}
+      onPointerCancel={end}
+      className={
+        dir === "e" ? "absolute top-3 bottom-3 right-0 w-2 cursor-ew-resize" :
+        dir === "s" ? "absolute left-3 right-3 bottom-0 h-2 cursor-ns-resize" :
+        "absolute right-0 bottom-0 w-5 h-5 cursor-nwse-resize flex items-end justify-end p-1 group"
+      }
+      style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+    >
+      {dir === "se" && (
+        <svg width="9" height="9" viewBox="0 0 9 9" className="text-white/20 group-hover:text-white/60 transition-colors" aria-hidden="true">
+          <path d="M8 1L1 8M8 4.5L4.5 8" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" fill="none" />
+        </svg>
+      )}
+    </div>
+  );
+};
+
 export const Home: React.FC = () => {
   const {
-    currentSolution, isStreaming, screenshots, error, settings,
-    sessionMessages, addScreenshot, setCurrentSolution, appendToSolution,
-    setIsStreaming, setError, clearSolution, clearScreenshots, addToHistory, addSessionMessage, updateSettings, interviewSession,
-    user, ads,
+    isStreaming, error, settings, sessionMessages,
+    setIsStreaming, setError, resetSession, addToHistory, addSessionMessage, updateSettings, interviewSession,
   } = useStore();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // v4 metering: the server said stop (free time used, PC limit...) -> the interview pauses and the plans show.
-  const [meterStop, setMeterStop] = useState<StopReason | null>(null);
-  const [meterKey, setMeterKey] = useState(0);
   // Minimized = the whole overlay collapsed to just the logo. Everything stays mounted
   // (live audio, streaming answers and the session keep running); it is only hidden.
   const [collapsed, setCollapsed] = useState(false);
@@ -211,16 +148,27 @@ export const Home: React.FC = () => {
   const handleExpand = useCallback(() => {
     setFullyHidden(false);
     setCollapsed(false);
-    window.ghostly.enableMouse();
+    window.cloakiq.enableMouse();
   }, []);
   const [followUpText, setFollowUpText] = useState("");
-  const [followUpFocused, setFollowUpFocused] = useState(false);
-  const [chatFocused, setChatFocused] = useState(false);
   const [activeTab, setActiveTab] = useState<InterviewTab>("ai");
   const [liveActive, setLiveActive] = useState(false);
   // Fix: load autoAI from saved settings instead of hardcoded true
   const [autoAI, setAutoAI] = useState(() => settings.autoAI ?? true);
-  const [qaPages, setQaPages] = useState<{ question: string; answer: string }[]>([]);
+
+  // ── Answers ────────────────────────────────────────────────────────────────
+  // `pages` holds every answer of the session, oldest first; `pageIndex` is the
+  // one on screen. A new page only takes over the view when the user asked for
+  // it (Send, screenshot, follow-up, Ctrl+N) — answers picked up automatically
+  // from the live transcript wait their turn behind the one being read.
+  const [pages, setPages] = useState<QaPage[]>([]);
+  const [pageIndex, setPageIndex] = useState(0);
+  const jumpToIdRef = useRef<string | null>(null);
+  // While a drag handle is held the pointer can travel outside the window; the
+  // window must not fall back to click-through underneath it.
+  const resizingRef = useRef(false);
+  const [resizeSize, setResizeSize] = useState<{ width: number; height: number } | null>(null);
+
   // Shown briefly whenever streamWithFallback actually switches provider —
   // this is the whole point of making the switch visible instead of silent.
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
@@ -234,9 +182,6 @@ export const Home: React.FC = () => {
   const sessionStartRef   = useRef<number>(Date.now());
   const featuresUsedRef   = useRef<Set<"ai-answer" | "screen" | "chat">>(new Set());
   const sessionQARef      = useRef<{ question: string; answer: string; feature: "ai-answer" | "screen" | "chat" | "follow-up"; timestamp: number }[]>([]);
-  const [pageIndex, setPageIndex] = useState(0);
-  const [userNavigated, setUserNavigated] = useState(false); // user manually changed page
-  const [pendingTranscript, setPendingTranscript] = useState("");
   // Chat state
   const [chatMessages, setChatMessages] = useState<{ role: "user" | "assistant"; text: string }[]>([]);
   const [chatInput, setChatInput] = useState("");
@@ -245,17 +190,16 @@ export const Home: React.FC = () => {
 
   const audio = useInterviewAudio();
 
-  const screenshotsRef = useRef<string[]>(screenshots);
+  // Screenshots taken by the global Ctrl+E shortcut that have not been sent to
+  // the AI yet. The main process fires "screenshot" and then "solve" 100 ms
+  // later, so the solve handler waits for the compression job before reading this.
+  const pendingShotsRef = useRef<string[]>([]);
+  const pendingShotJobRef = useRef<Promise<void> | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const answerEndRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { screenshotsRef.current = screenshots; }, [screenshots]);
   useEffect(() => () => { abortControllerRef.current?.abort(); }, []);
-
-  // Auto scroll answer
-  useEffect(() => {
-    answerEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [currentSolution]);
 
   // Auto scroll chat
   useEffect(() => {
@@ -273,13 +217,24 @@ export const Home: React.FC = () => {
   }, [settings.activeProvider]);
 
   // ── Core AI Stream ──────────────────────────────────────────────────────────
-  const runAIStream = useCallback(async (
-    screenshotList: string[],
-    transcriptOverride?: string,
-    followUpQuery?: string,
-  ) => {
+  // One request writes into one page. The page already exists when the first
+  // token arrives, so nothing on screen has to be cleared or replaced to show a
+  // new answer, and an answer that arrives while the user is reading another one
+  // simply fills in off-screen.
+  const runAnswer = useCallback(async (page: {
+    id: string;
+    kind: QaPage["kind"];
+    question: string;
+    prompt: string;
+    screenshot?: string;
+    maxTokens: number;
+  }) => {
     const providerName = settings.activeProvider;
     const activeKey = activeProviderKey(settings);
+
+    // A page that never got an answer (no key, error, interrupted) is not worth keeping.
+    const dropEmpty = () =>
+      setPages(prev => prev.flatMap(p => (p.id === page.id ? (p.answer ? [{ ...p, streaming: false }] : []) : p)));
 
     if (!activeKey) {
       setError(
@@ -287,66 +242,33 @@ export const Home: React.FC = () => {
           ? `${providerName} is deactivated. Open Settings → API Keys and activate a provider.`
           : `No API key for ${providerName}. Open Settings to add one.`
       );
-      setIsStreaming(false);
+      dropEmpty();
       return;
     }
 
-    const isFollowUp = !!followUpQuery;
-    if (!screenshotList.length && !transcriptOverride && !isFollowUp && !sessionMessages.length) {
-      setError("No screenshots yet. Press Ctrl+E to capture screen first.");
-      setIsStreaming(false);
-      return;
-    }
-
+    // Only one answer is generated at a time: a newer request takes over from
+    // the previous one, which keeps whatever it had already streamed.
     abortControllerRef.current?.abort();
     const ctrl = new AbortController();
     abortControllerRef.current = ctrl;
     const signal = ctrl.signal;
 
-    setCurrentSolution("");
     setError(null);
     setIsStreaming(true);
-    setFollowUpText("");
-
-    let prompt = "";
-    // Screen analysis (and any other caller that hands runAIStream a fully-built
-    // prompt via followUpQuery) is detected here once, and reused below for the
-    // saved questionText too — previously questionText had its own, narrower
-    // "staff engineer" -only check, so every screen-analysis answer for any
-    // interviewType other than system_design stored/displayed the entire raw
-    // prompt ("You are an expert python developer...") as if it were the
-    // interviewer's question.
-    const isFormattedPrompt = !!followUpQuery && (
-      followUpQuery.includes("## Approach") ||
-      followUpQuery.includes("You are an expert") ||
-      followUpQuery.includes("staff engineer")
-    );
-    if (followUpQuery) {
-      if (isFormattedPrompt) {
-        prompt = followUpQuery; // Already built prompt — directly use karo
-      } else {
-        prompt = buildFollowUpPrompt(followUpQuery, interviewSession);
-      }
-    } else if (transcriptOverride) {
-        prompt = buildLiveInterviewPrompt(transcriptOverride, interviewSession);
-    } else {
-      prompt = buildPrompt(interviewSession);
-    }
 
     try {
-      let fullSolution = "";
-      const latestScreenshot = transcriptOverride ? undefined :
-        screenshotList.length > 0 ? screenshotList[screenshotList.length - 1] : undefined;
       const historyContext = sessionMessages.slice(-4).map((m) => ({ role: m.role, content: m.content }));
 
       const stream = streamWithFallback(
         providerName as ProviderName,
         {
-          base64Image: latestScreenshot, prompt, messages: historyContext,
+          base64Image: page.screenshot,
+          prompt: page.prompt,
+          messages: historyContext,
           model: settings.activeModel,
           apiKey: activeKey,
-          mimeType: latestScreenshot?.includes("image/jpeg") ? "image/jpeg" : "image/png",
-          maxTokens: transcriptOverride ? 2048 : 4096,
+          mimeType: page.screenshot?.includes("image/jpeg") ? "image/jpeg" : "image/png",
+          maxTokens: page.maxTokens,
           // Previously this AbortController only got checked between chunks
           // inside the loop below (`if (signal.aborted) break`) — it never
           // actually reached the network call, so a request that simply never
@@ -365,87 +287,83 @@ export const Home: React.FC = () => {
         ),
       );
 
-      let lastFlush = Date.now();
-      let pendingBuffer = "";
+      let full = "";
+      let pending = "";
+      let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+      // Screen updates are throttled to ~20 fps so a fast stream (Groq does
+      // ~500 tokens/s) does not re-render the overlay on every token. The flush
+      // runs on a timer rather than on the next token, so a model that pauses
+      // mid-answer still shows what it has already written.
+      const flush = () => {
+        if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+        if (!pending) return;
+        const add = pending;
+        pending = "";
+        setPages(prev => prev.map(p => (p.id === page.id ? { ...p, answer: p.answer + add } : p)));
+      };
 
       for await (const chunk of stream) {
         if (signal.aborted) break;
-        fullSolution += chunk;
-        pendingBuffer += chunk;
-
-        const now = Date.now();
-        if (now - lastFlush > 50) {
-          appendToSolution(pendingBuffer);
-          pendingBuffer = "";
-          lastFlush = now;
-        }
+        full += chunk;
+        pending += chunk;
+        if (!flushTimer) flushTimer = setTimeout(flush, 50);
       }
+      flush();
 
-      if (pendingBuffer && !signal.aborted) {
-        appendToSolution(pendingBuffer);
-        pendingBuffer = "";
-      }
+      if (signal.aborted) { dropEmpty(); return; }
 
-      if (signal.aborted) return;
+      setPages(prev => prev.map(p => (p.id === page.id ? { ...p, streaming: false } : p)));
 
       // Track feature used
-      if (transcriptOverride) featuresUsedRef.current.add("ai-answer");
-      else if (screenshotList.length) featuresUsedRef.current.add("screen");
+      if (page.kind === "live") featuresUsedRef.current.add("ai-answer");
+      else if (page.kind === "screen") featuresUsedRef.current.add("screen");
 
       // Save Q&A to session history
-      const questionText = transcriptOverride || (followUpQuery && !isFormattedPrompt ? followUpQuery : "Screen Analysis");
-      const featureTag = transcriptOverride ? "ai-answer" : screenshotList.length ? "screen" : "follow-up";
-      sessionQARef.current.push({ question: questionText, answer: fullSolution, feature: featureTag, timestamp: Date.now() });
-
-      // Commit answer to QA page
-      if (transcriptOverride) {
-        setQaPages(prev => {
-          const last = prev[prev.length - 1];
-          if (last && last.question === transcriptOverride && !last.answer)
-            return [...prev.slice(0, -1), { ...last, answer: fullSolution }];
-          return prev;
-        });
-      }
-
-      addSessionMessage({ id: uuidv4(), role: "user", content: questionText, screenshotBase64: latestScreenshot });
-      addSessionMessage({ id: uuidv4(), role: "assistant", content: fullSolution });
-
-      // Clear the streaming buffer + used screenshots on completion, WITHOUT wiping
-      // sessionMessages — that history is exactly what powers Q1/Q2/Q3 pagination for
-      // Screen Analysis and AI-answer follow-ups. This used to call clearSolution(),
-      // which also resets sessionMessages to [] — deleting the answer just added to
-      // history (lines above) a moment after adding it, which is why a completed
-      // Screen Analysis answer would flash on screen and then vanish entirely.
-      if (!liveActive) {
-        setCurrentSolution("");
-        clearScreenshots();
-      }
-
+      const questionText = page.question || "Screen Analysis";
+      sessionQARef.current.push({ question: questionText, answer: full, feature: page.kind === "live" ? "ai-answer" : page.kind, timestamp: Date.now() });
+      addSessionMessage({ id: uuidv4(), role: "user", content: questionText, screenshotBase64: page.screenshot });
+      addSessionMessage({ id: uuidv4(), role: "assistant", content: full });
     } catch (err) {
-      if (signal.aborted) return;
+      if (signal.aborted) { dropEmpty(); return; }
       setError(err instanceof Error ? err.message : "AI streaming failed");
+      dropEmpty();
     } finally {
       if (!signal.aborted) { setIsStreaming(false); }
     }
-  }, [settings, sessionMessages, interviewSession, setCurrentSolution, setError, setIsStreaming, appendToSolution, addToHistory, addSessionMessage, liveActive, clearScreenshots, setFallbackNotice]);
+  }, [settings, sessionMessages, setError, setIsStreaming, addSessionMessage, setFallbackNotice]);
 
-  // ── Auto AI: silence detection — 2.5s after last transcript change ──────────
+  // Adds a page for `question` and starts generating its answer.
+  // `jump` decides whether the view moves to it: true for anything the user
+  // asked for, false for questions picked up automatically from the transcript.
+  const addPage = useCallback((
+    kind: QaPage["kind"],
+    question: string,
+    prompt: string,
+    opts?: { screenshot?: string; maxTokens?: number; jump?: boolean },
+  ) => {
+    const id = uuidv4();
+    if (opts?.jump) jumpToIdRef.current = id;
+    setPages(prev => [...prev, { id, question, answer: "", streaming: true, kind }]);
+    void runAnswer({ id, kind, question, prompt, screenshot: opts?.screenshot, maxTokens: opts?.maxTokens ?? 800 });
+  }, [runAnswer]);
+
+  // Answer something the interviewer said. 600 tokens is far more than a spoken
+  // answer needs and stops a runaway response from streaming forever.
+  const askLive = useCallback((question: string, jump: boolean) => {
+    addPage("live", question, buildLiveInterviewPrompt(question, interviewSession), { maxTokens: 600, jump });
+  }, [addPage, interviewSession]);
+
+  // ── Auto AI: answer once the interviewer stops speaking ───────────────────
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastLiveTextRef = useRef("");
-  // Fix: stable ref to avoid stale closure inside setTimeout
-  const runAIStreamRef = useRef(runAIStream);
-  useEffect(() => { runAIStreamRef.current = runAIStream; }, [runAIStream]);
-
-  // Read inside the setTimeout below instead of the closed-over `liveActive` —
-  // React's effect-cleanup (which clears silenceTimerRef) is a passive effect,
-  // not guaranteed to run before an already-scheduled timer fires. If the user
-  // switches to Screen/Chat (or clicks Stop) in the ~1 second right before a
-  // pending silence timer was due, the stale timer could still fire an extra
-  // live AI-answer request after the tab switch — racing the Screen Analysis
-  // request that just started and burning through the AI provider's quota for
-  // no visible reason (reported as "screen capture fails + false daily limit").
+  // Stable refs so the timer below never sees a stale closure.
+  const askLiveRef = useRef(askLive);
+  useEffect(() => { askLiveRef.current = askLive; }, [askLive]);
   const liveActiveRef = useRef(liveActive);
   useEffect(() => { liveActiveRef.current = liveActive; }, [liveActive]);
+  const isStreamingRef = useRef(isStreaming);
+  useEffect(() => { isStreamingRef.current = isStreaming; }, [isStreaming]);
 
   useEffect(() => {
     if (!liveActive || !autoAI || isStreaming) return;
@@ -454,55 +372,48 @@ export const Home: React.FC = () => {
     lastLiveTextRef.current = text;
 
     if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-    const endsWithQuestion = text.endsWith("?") || text.includes("?");
+    const endsWithQuestion = text.includes("?");
     const silenceDelay = endsWithQuestion ? 800 : 2200;
 
     silenceTimerRef.current = setTimeout(() => {
       if (!liveActiveRef.current) return;
+      if (isStreamingRef.current) {
+        // An answer is still being written. Leave the transcript alone and let
+        // the effect re-arm as soon as streaming ends.
+        lastLiveTextRef.current = "";
+        return;
+      }
       const current = audio.liveText.trim();
-      if (!current || isStreaming) return;
+      if (!current) return;
 
       // Filter out short filler interjections (< 4 words unless ends with ?)
       const words = current.split(/\s+/).filter(Boolean);
-      const isShortFiller = words.length < 4 && !current.endsWith("?");
-      if (isShortFiller) return;
-
-      // Auto-save previous Q&A into QA History Pages before starting new question
-      if (pendingTranscript && currentSolution) {
-        setQaPages(prev => [...prev, { question: pendingTranscript, answer: currentSolution }]);
-        setPageIndex(prev => prev + 1);
-      }
+      if (words.length < 4 && !current.endsWith("?")) return;
 
       audio.clearLiveText();
-      setPendingTranscript(current);
-      runAIStreamRef.current([], current);
+      // Not a jump: the answer is generated in the background and the screen
+      // keeps showing whatever the user is reading until they press Ctrl+N.
+      askLiveRef.current(current, false);
     }, silenceDelay);
 
     return () => { if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current); };
-  }, [audio.liveText, liveActive, autoAI, isStreaming, pendingTranscript, currentSolution]);
+  }, [audio.liveText, liveActive, autoAI, isStreaming]);
 
   // ── Toggle Live Mode (AI Answer tab click) ──────────────────────────────────
   const handleToggleLive = useCallback(async () => {
     if (liveActive) {
       audio.stopInterview();
       setLiveActive(false);
-      setPendingTranscript("");
       return;
     }
     if (!audio.isModelReady) {
       setError(audio.downloadProgress !== null
         ? `Transcription engine downloading (${audio.downloadProgress}%). Please wait...`
-        : "Deepgram API key missing — add it in Api Setup.");
+        : "Deepgram API key missing — add it in Settings.");
       return;
     }
-    // Reset session tracking when starting fresh
-    sessionStartRef.current = Date.now();
-    featuresUsedRef.current = new Set();
-    sessionQARef.current = [];
-    clearSolution();
-    setQaPages([]);
-    setPageIndex(0);
-    setPendingTranscript("");
+    // Answers already on screen stay where they are; the user may still be reading.
+    lastLiveTextRef.current = "";
     setLiveActive(true);
     // Used to fire-and-forget this — if capture genuinely failed to start
     // (getDisplayMedia rejected, zero audio tracks), liveActive stayed stuck
@@ -513,32 +424,28 @@ export const Home: React.FC = () => {
       setLiveActive(false);
       setError("Couldn't start listening — check Windows Sound Settings for a working default playback device, then try again.");
     }
-  }, [liveActive, audio, clearSolution, setError]);
+  }, [liveActive, audio, setError]);
 
-  // ── Manual Send — liveText AI ko bhejo, same screen pe answer dikhe ─────────
+  // ── Send to AI — answer what is being said right now, and show it ───────────
   const handleManualSend = useCallback(() => {
     const t = audio.liveText.trim();
     if (!t) return;
     audio.clearLiveText();
-    setPendingTranscript(t);
-    runAIStream([], t);
-  }, [audio, runAIStream]);
+    lastLiveTextRef.current = "";
+    askLive(t, true);
+  }, [audio, askLive]);
 
-  // ── Next Question — current Q&A save, screen clear ────────────────────────
+  // ── Ctrl+N — go to the newest answer ────────────────────────────────────────
+  // A new answer never replaces the one on screen by itself, so this is how the
+  // user moves on once the next one has arrived.
   const handleNextQuestion = useCallback(() => {
-    if (pendingTranscript && currentSolution) {
-      setQaPages(prev => [...prev, { question: pendingTranscript, answer: currentSolution }]);
-      setPageIndex(prev => prev + 1);
-    }
-    setPendingTranscript("");
-    clearSolution();
-    audio.clearLiveText();
-  }, [pendingTranscript, currentSolution, clearSolution, audio]);
+    setPageIndex(pages.length - 1);
+  }, [pages.length]);
 
   // ── Screen Analysis ─────────────────────────────────────────────────────────
   const handleScreenAnalysis = useCallback(async () => {
     try {
-      // Abort any ongoing AI stream first
+      // A screenshot request takes over from whatever is being generated.
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
         abortControllerRef.current = null;
@@ -549,106 +456,19 @@ export const Home: React.FC = () => {
         audio.stopInterview();
         setLiveActive(false);
       }
-      // Reset just the streaming buffer + screenshots for the NEW capture — not
-      // sessionMessages, which would erase every previous screen-analysis page
-      // (Q1, Q2...) each time a fresh screenshot is taken.
-      setCurrentSolution("");
-      clearScreenshots();
       setError(null);
-      const rawB64 = await window.ghostly.captureFullscreen();
+      pendingShotsRef.current = [];
+      const rawB64 = await window.cloakiq.captureFullscreen();
       const compressedB64 = await compressScreenshot(rawB64);
-      addScreenshot(compressedB64);
       // interviewSession carries the candidate's custom instructions / job
       // description / profile — this used to be omitted here, so Screen
       // Analysis silently ignored any custom instructions the user set in
       // Interview Setup (only the live "AI Answer" path included them).
-      const screenPrompt = buildPrompt(interviewSession);
-      runAIStream([compressedB64], undefined, screenPrompt);
+      addPage("screen", "", buildPrompt(interviewSession), { screenshot: compressedB64, maxTokens: 1400, jump: true });
     } catch { setError("Failed to capture screen."); }
-  }, [runAIStream, setError, addScreenshot, liveActive, audio, setCurrentSolution, clearScreenshots, setIsStreaming, interviewSession]);
+  }, [addPage, setError, liveActive, audio, setIsStreaming, interviewSession]);
 
   // ── Tab change ──────────────────────────────────────────────────────────────
-  const supportPaid = useStore((s) => (s.access ? s.access.paid : true)); // unknown (offline start): the server decides
-  const [supportUpgrade, setSupportUpgrade] = useState(false);
-  const [supportCategory, setSupportCategory] = useState("Bug report");
-  const [supportSubject, setSupportSubject] = useState("");
-  const [supportMessage, setSupportMessage] = useState("");
-  const [supportStatus, setSupportStatus] = useState<"idle" | "sending" | "sent" | "limited" | "error">("idle");
-  const [supportError, setSupportError] = useState("");
-  const [copied, setCopied] = useState(false);
-  const imgBase = window.location.protocol === "file:" ? "app://" : "/";
-
-  const handleSupportSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (supportStatus === "sending") return;
-    if (!user?.idToken) {
-      setSupportStatus("error");
-      setSupportError("You are not logged in. Please log in again and resend.");
-      return;
-    }
-
-    setSupportStatus("sending");
-    setSupportError("");
-
-    try {
-      const res = await fetch(`${API_BASE}/support`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${user.idToken}`,
-        },
-        body: JSON.stringify({
-          category: supportCategory,
-          subject: supportSubject.trim(),
-          message: supportMessage.trim(),
-          app_version: window.ghostly.getVersion(),
-          page: activeTab,
-        }),
-        signal: AbortSignal.timeout(15000),
-      });
-
-      const data = await res.json().catch(() => ({}));
-      if (res.status === 429) {
-        setSupportStatus("limited");
-        setSupportError(data.error || "You can send only one support message per day.");
-        return;
-      }
-      // Sign-in tokens last about an hour, so a long session can outlive its token —
-      // say so instead of showing the raw "Invalid token: ..." from the server.
-      // The typed text is kept so nothing is lost.
-      if (res.status === 401) {
-        setSupportStatus("error");
-        setSupportError("Your login has expired. Please log in again, then send the report (your text is kept).");
-        return;
-      }
-      if (res.status === 402) {
-        setSupportStatus("error");
-        setSupportError("Support is part of Pro. Pro members get 24-hour support.");
-        setSupportUpgrade(true);
-        return;
-      }
-      if (res.status === 403) {
-        setSupportStatus("error");
-        setSupportError(data.error ? `Your account is blocked: ${data.error}` : "Your account is blocked. Contact support.");
-        return;
-      }
-      if (!res.ok) throw new Error(data.error || "Could not send your report.");
-
-      setSupportStatus("sent");
-      setSupportSubject("");
-      setSupportMessage("");
-    } catch (err: any) {
-      setSupportStatus("error");
-      setSupportError(
-        err?.name === "TimeoutError" || err?.name === "AbortError"
-          ? "The server took too long to respond. Check your connection and try again."
-          : err instanceof TypeError
-          ? "Could not reach the server. Check your internet connection and try again."
-          : err.message || "Could not send your report."
-      );
-    }
-  };
-
   const handleTabChange = useCallback((tab: InterviewTab) => {
     // Abort any active AI stream when switching tabs to avoid feature collisions
     if (abortControllerRef.current) {
@@ -671,88 +491,48 @@ export const Home: React.FC = () => {
     // causing the just-shown answer to get wiped and replaced mid-flight.
   }, [liveActive, audio, setIsStreaming]);
 
-  // ── Normal mode QA pairs — Fix #17: only recalc when streaming done, not every chunk
-  const sessionMessagesForPairs = isStreaming ? undefined : sessionMessages;
-  const normalQaPairs = useMemo(() => {
-    const src = sessionMessagesForPairs ?? sessionMessages;
-    const pairs: { user: any; assistant: any }[] = [];
-    let cur: any = null;
-    src.forEach((msg) => {
-      if (msg.role === "user") { if (cur) pairs.push(cur); cur = { user: msg, assistant: null }; }
-      else if (msg.role === "assistant" && cur) { cur.assistant = msg; pairs.push(cur); cur = null; }
-    });
-    if (cur) pairs.push(cur);
-    return pairs;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionMessagesForPairs]);
-
   // ── Page navigation ─────────────────────────────────────────────────────────
-  // In live mode: qaPages. In normal mode: normalQaPairs
-  const pages = liveActive ? qaPages : normalQaPairs.map(p => ({
-    question: p.user?.content || "",
-    answer: p.assistant?.content || "",
-  }));
+  const totalPages = pages.length;
+  // Clamp so a removed page can never leave the view on a blank screen.
+  const safePageIndex = Math.min(pageIndex, Math.max(0, totalPages - 1));
+  const activePage = pages[safePageIndex] ?? null;
+  // Answers that arrived after the one on screen — the "N new" badge.
+  const newerCount = totalPages - 1 - safePageIndex;
 
-  const livePageIndex = pages.length;
-  // "screen" used to be hard-capped at a single page (always showing pages[0], the
-  // very first screen analysis ever taken) instead of accumulating Q1/Q2/Q3 pages
-  // the same way AI Answer already does. That special-casing was originally papering
-  // over a different bug — sessionMessages (which normalQaPairs is built from) was
-  // being wiped on every screen-analysis completion, so pages was always empty for
-  // this tab anyway. Now that history persists correctly, Screen uses the exact same
-  // pagination as any other non-live tab.
-  const totalPages = liveActive
-    ? pages.length + (audio.liveText || pendingTranscript || isStreaming || currentSolution ? 1 : 0)
-    : Math.max(1, pages.length + (isStreaming ? 1 : 0));
-
-  const isOnLivePage = pageIndex >= pages.length;
-  // Fix: clamp pageIndex to prevent out-of-bounds blank screen
-  const safePageIndex = Math.min(pageIndex, Math.max(0, pages.length - 1));
-  const activePage = !isOnLivePage ? (pages[safePageIndex] ?? null) : null;
-
-  // In live mode: current screen = pendingTranscript + currentSolution (same screen)
-  const liveQuestion = pendingTranscript || audio.liveText;
-  const liveAnswer = currentSolution;
-
-  // Auto jump to live page when new question arrives — only if user hasn't manually navigated.
-  // This only watched qaPages.length before, so a new Screen Analysis or AI-answer
-  // follow-up page (built from normalQaPairs/sessionMessages, not qaPages) never
-  // triggered the auto-jump — pageIndex would silently go stale after each new page.
+  // An answer the user explicitly asked for is shown as soon as it starts.
   useEffect(() => {
-    if (!userNavigated) setPageIndex(livePageIndex);
-  }, [pages.length, livePageIndex]);
+    const id = jumpToIdRef.current;
+    if (!id) return;
+    jumpToIdRef.current = null;
+    const idx = pages.findIndex(p => p.id === id);
+    if (idx >= 0) setPageIndex(idx);
+  }, [pages]);
 
+  // A different page starts at the top; a streaming answer scrolls along with itself.
+  useEffect(() => { bodyRef.current?.scrollTo({ top: 0 }); }, [activePage?.id, activeTab]);
   useEffect(() => {
-    if (normalQaPairs.length > 0 && !isStreaming && !liveActive)
-      setPageIndex(normalQaPairs.length - 1);
-  }, [normalQaPairs.length, isStreaming, liveActive]);
-
-  // Reset userNavigated when a new answer starts streaming
-  useEffect(() => {
-    if (isStreaming) setUserNavigated(false);
-  }, [isStreaming]);
+    if (activePage?.streaming) answerEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [activePage?.answer, activePage?.streaming]);
 
   // Bare Left/Right arrow Q-navigation — only fires while the overlay window has
-  // keyboard focus (unlike Ctrl+8/Ctrl+2 below, which work from anywhere via a
-  // global shortcut). This used to be registered a second time further down in
-  // this component with near-identical logic, which made every arrow press
-  // double-fire (advancing/rewinding two pages instead of one) — this is now the
-  // only registration.
+  // keyboard focus (unlike Ctrl+8/Ctrl+2, which work from anywhere via a global
+  // shortcut).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === "ArrowLeft") { setUserNavigated(true); setPageIndex(p => Math.max(0, p - 1)); }
-      // Fix: guard against totalPages=0 to avoid -1 index
-      if (e.key === "ArrowRight") { setUserNavigated(true); setPageIndex(p => Math.min(Math.max(0, totalPages - 1), p + 1)); }
+      if (e.key === "ArrowLeft") setPageIndex(p => Math.max(0, p - 1));
+      if (e.key === "ArrowRight") setPageIndex(p => Math.min(Math.max(0, totalPages - 1), p + 1));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [totalPages]);
 
   const handleFollowUpSubmit = useCallback((text: string) => {
-    if (!text.trim() || isStreaming) return;
-    runAIStream([], undefined, text.trim());
-  }, [isStreaming, runAIStream]);
+    const q = text.trim();
+    if (!q) return;
+    setFollowUpText("");
+    addPage("follow-up", q, buildFollowUpPrompt(q, interviewSession), { maxTokens: 700, jump: true });
+  }, [addPage, interviewSession]);
 
   const saveSessionToHistory = useCallback(async () => {
     const qaList = sessionQARef.current;
@@ -775,10 +555,10 @@ export const Home: React.FC = () => {
     };
     addToHistory(sessionEntry);
     try {
-      const h = await window.ghostly.getHistory();
+      const h = await window.cloakiq.getHistory();
       // Deduplicate: remove any existing entry with same session start timestamp
       const filtered = h.filter((x: any) => x.timestamp !== sessionEntry.timestamp && x.id !== sessionEntry.id);
-      await window.ghostly.saveHistory([sessionEntry, ...filtered]);
+      await window.cloakiq.saveHistory([sessionEntry, ...filtered]);
     } catch { /* best-effort */ }
     // Reset tracking for next session
     sessionStartRef.current = Date.now();
@@ -793,41 +573,25 @@ export const Home: React.FC = () => {
     if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
     lastLiveTextRef.current = "";
     setIsStreaming(false);
-    clearSolution();
+    resetSession();
     audio.stopInterview();
     setLiveActive(false);
-    setQaPages([]);
+    setPages([]);
     setPageIndex(0);
-    setUserNavigated(false);
-    setPendingTranscript("");
-  // Fix: removed saveSessionToHistory from deps — it was causing stale closure
-  }, [clearSolution, setIsStreaming, audio]);
+    jumpToIdRef.current = null;
+    pendingShotsRef.current = [];
+    // A fresh session starts here: Ctrl+G is "start over", not "clear the view".
+    sessionStartRef.current = Date.now();
+    featuresUsedRef.current = new Set();
+    sessionQARef.current = [];
+  }, [resetSession, setIsStreaming, audio]);
 
   const goHome = useCallback(() => {
     useStore.getState().setAppScreen("home");
-    setTimeout(() => window.ghostly.enableMouse(), 50);
-    setTimeout(() => window.ghostly.enableMouse(), 300);
+    setTimeout(() => window.cloakiq.enableMouse(), 50);
+    setTimeout(() => window.cloakiq.enableMouse(), 300);
   }, []);
 
-  const handleMeterStop = useCallback((reason: StopReason) => {
-    // keep what was answered so far, stop listening, then explain why
-    saveSessionToHistory();
-    handleRestart();
-    if (reason === "signed_out") { goHome(); return; }
-    setCollapsed(false);
-    setFullyHidden(false);
-    setMeterStop(reason);
-    window.ghostly.enableMouse();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [handleRestart, goHome]);
-
-  const handleUpgradeClose = useCallback((unlocked: boolean) => {
-    setMeterStop(null);
-    if (unlocked) { setMeterKey((k) => k + 1); return; } // a new, paid session - the interview carries on
-    goHome();
-  }, [goHome]);
-
-  // ── Chat Send ────────────────────────────────────────────────────────────
   const handleChatSend = useCallback(async (text: string) => {
     if (!text.trim() || chatStreaming) return;
     featuresUsedRef.current.add("chat");
@@ -869,20 +633,25 @@ export const Home: React.FC = () => {
       );
 
       let full = "";
-      let lastChatFlush = Date.now();
+      let pending = "";
+      let flushTimer: ReturnType<typeof setTimeout> | null = null;
+      const flush = () => {
+        if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+        if (!pending) return;
+        const add = pending;
+        pending = "";
+        setChatMessages(prev => [
+          ...prev.slice(0, -1),
+          { role: "assistant", text: (prev[prev.length - 1]?.text || "") + add },
+        ]);
+      };
       setChatMessages(prev => [...prev, { role: "assistant", text: "" }]);
       for await (const chunk of stream) {
         full += chunk;
-        const now = Date.now();
-        if (now - lastChatFlush > 50) {
-          const currentText = full;
-          setChatMessages(prev => [
-            ...prev.slice(0, -1),
-            { role: "assistant", text: currentText },
-          ]);
-          lastChatFlush = now;
-        }
+        pending += chunk;
+        if (!flushTimer) flushTimer = setTimeout(flush, 50);
       }
+      flush();
       setChatMessages(prev => [
         ...prev.slice(0, -1),
         { role: "assistant", text: full },
@@ -898,9 +667,9 @@ export const Home: React.FC = () => {
 
   // Force show window, opacity 1, and enable mouse on mount when entering interview screen
   useEffect(() => {
-    window.ghostly.setOpacity(1);
-    window.ghostly.show();
-    window.ghostly.enableMouse();
+    window.cloakiq.setOpacity(1);
+    window.cloakiq.show();
+    window.cloakiq.enableMouse();
   }, []);
 
   // After Ctrl+E/Ctrl+Enter show the answer, hotkeys.ts deliberately puts the
@@ -914,7 +683,8 @@ export const Home: React.FC = () => {
   // child elements" for a mouseout event.
   useEffect(() => {
     const onMouseOut = (e: MouseEvent) => {
-      if (e.relatedTarget === null) window.ghostly.disableMouse();
+      if (resizingRef.current) return;
+      if (e.relatedTarget === null) window.cloakiq.disableMouse();
     };
     window.addEventListener("mouseout", onMouseOut);
     return () => window.removeEventListener("mouseout", onMouseOut);
@@ -922,7 +692,7 @@ export const Home: React.FC = () => {
 
   // Hotkeys — all of these arrive as IPC events from Electron's system-wide
   // globalShortcut registrations (electron/hotkeys.ts), so they work regardless
-  // of which window has OS focus (Zoom, the browser, your IDE). Renderer-side
+  // of which window has OS focus (Zoom, the browser, the IDE). Renderer-side
   // `window.addEventListener('keydown', ...)` handlers used to be registered
   // here for Ctrl+N/Ctrl+0/Ctrl+E/Ctrl+8/Ctrl+2, which only fired while this
   // (usually invisible) overlay window itself happened to have keyboard focus —
@@ -932,55 +702,54 @@ export const Home: React.FC = () => {
     // here. Same compression as handleScreenAnalysis (imageCompressor defaults) so
     // both capture paths send an identical, text-legible payload (this used to be
     // sent uncompressed for the hotkey path only, several times larger).
-    const offScreenshot = window.ghostly.onScreenshot(async (b64) => {
-      const compressed = await compressScreenshot(b64);
-      addScreenshot(compressed);
+    const offScreenshot = window.cloakiq.onScreenshot((b64) => {
+      const job = (async () => {
+        const compressed = await compressScreenshot(b64);
+        pendingShotsRef.current = [...pendingShotsRef.current, compressed];
+      })().catch(() => { /* a screenshot that will not decode is simply not queued */ });
+      pendingShotJobRef.current = job;
     });
-    // Ctrl+Enter — solve whatever's already captured/transcribed. If it's a
-    // screenshot-driven solve, use the same adaptive prompt handleScreenAnalysis
-    // builds instead of an empty one.
-    const offSolve = window.ghostly.onSolve(async () => {
-      const followUp = screenshotsRef.current.length > 0
-        ? buildPrompt(interviewSession)
-        : undefined;
-      await runAIStream(screenshotsRef.current, undefined, followUp);
+
+    // Ctrl+Enter — answer whatever is already captured or being said.
+    const offSolve = window.cloakiq.onSolve(async () => {
+      // The main process sends "solve" 100 ms after "screenshot"; compression can
+      // take longer than that, so wait for it before deciding there is nothing.
+      await pendingShotJobRef.current;
+      const shots = pendingShotsRef.current;
+      if (shots.length > 0) {
+        pendingShotsRef.current = [];
+        addPage("screen", "", buildPrompt(interviewSession), { screenshot: shots[shots.length - 1], maxTokens: 1400, jump: true });
+        return;
+      }
+      const said = audio.liveText.trim();
+      if (liveActive && said) {
+        handleManualSend();
+        return;
+      }
+      setError("Nothing to answer yet — press Ctrl+E to capture the screen, or start AI Answer to listen.");
     });
-    const offStartOver = window.ghostly.onStartOver(handleRestart);
+    const offStartOver = window.cloakiq.onStartOver(handleRestart);
 
     // Ctrl+E capture failing (e.g. desktopCapturer erroring) used to only log
     // to the terminal — invisible in a packaged app, so it looked exactly
     // like the hotkey silently doing nothing.
-    const offCaptureError = window.ghostly.onCaptureError((message) => setError(message));
+    const offCaptureError = window.cloakiq.onCaptureError((message) => setError(message));
 
-    // Ctrl+N — Next Question (only meaningful while live-listening)
-    const offNextQuestion = window.ghostly.onNextQuestion(() => {
-      if (!liveActive) return;
-      if (currentSolution && pendingTranscript) {
-        setQaPages(prev => [...prev, { question: pendingTranscript, answer: currentSolution }]);
-      }
-      setPendingTranscript("");
-      clearSolution();
-      audio.clearLiveText();
-      lastLiveTextRef.current = "";
-      if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+    // Ctrl+N — go to the newest answer
+    const offNextQuestion = window.cloakiq.onNextQuestion(handleNextQuestion);
+
+    // Ctrl+0 — Send to AI (skip waiting for silence detection)
+    const offManualSend = window.cloakiq.onManualSend(() => {
+      if (liveActive) handleManualSend();
     });
 
-    // Ctrl+0 — Manual Send (skip waiting for silence detection)
-    const offManualSend = window.ghostly.onManualSend(() => {
-      if (liveActive && audio.liveText.trim() && !isStreaming) {
-        handleManualSend();
-      }
-    });
-
-    // Ctrl+8 — Previous Question page
-    const offPrevQuestion = window.ghostly.onPrevQuestion(() => {
-      setUserNavigated(true);
+    // Ctrl+8 — previous answer
+    const offPrevQuestion = window.cloakiq.onPrevQuestion(() => {
       setPageIndex(p => Math.max(0, p - 1));
     });
 
-    // Ctrl+2 — Next Question page
-    const offNextQuestionPage = window.ghostly.onNextQuestionPage(() => {
-      setUserNavigated(true);
+    // Ctrl+2 — next answer
+    const offNextQuestionPage = window.cloakiq.onNextQuestionPage(() => {
       setPageIndex(p => Math.min(Math.max(0, totalPages - 1), p + 1));
     });
 
@@ -994,16 +763,10 @@ export const Home: React.FC = () => {
       offPrevQuestion();
       offNextQuestionPage();
     };
-  }, [runAIStream, addScreenshot, handleRestart, liveActive, isStreaming, currentSolution, pendingTranscript, handleManualSend, audio.liveText, totalPages, interviewSession]);
-
-  const displayLiveText = audio.liveText || pendingTranscript;
+  }, [addPage, handleRestart, handleNextQuestion, handleManualSend, liveActive, audio.liveText, totalPages, interviewSession]);
 
   return (
     <div className="h-screen w-full bg-transparent text-white font-mono pointer-events-none flex flex-col" style={{ userSelect: "none", WebkitUserSelect: "none" } as React.CSSProperties}>
-      {meterStop === null && <SessionMeter key={meterKey} onStop={handleMeterStop} hidden={collapsed} />}
-      <AnimatePresence>{meterStop !== null && <UpgradeSheet reason={meterStop} blocking onClose={handleUpgradeClose} />}</AnimatePresence>
-      <AnimatePresence>{supportUpgrade && meterStop === null && <UpgradeSheet reason="support" onClose={() => setSupportUpgrade(false)} />}</AnimatePresence>
-
       {/* Everything except the logo collapses toward the top-left corner. `visibility`
           (not just opacity) is switched off once the fade finishes so nothing invisible
           can still catch the mouse. */}
@@ -1023,13 +786,13 @@ export const Home: React.FC = () => {
           isLiveActive={liveActive}
           onToggleLive={handleToggleLive}
           onScreenAnalysis={handleScreenAnalysis}
-          liveText={displayLiveText}
+          liveText={audio.liveText}
           onMicSend={handleManualSend}
           onNextQuestion={handleNextQuestion}
-          showNext={liveActive && !isStreaming && !!currentSolution}
+          showNext={liveActive && newerCount > 0}
           activeTab={activeTab}
           onTabChange={handleTabChange}
-          onStop={() => { saveSessionToHistory(); handleRestart(); useStore.getState().setAppScreen("home"); setTimeout(() => window.ghostly.enableMouse(), 50); setTimeout(() => window.ghostly.enableMouse(), 300); }}
+          onStop={() => { saveSessionToHistory(); handleRestart(); useStore.getState().setAppScreen("home"); setTimeout(() => window.cloakiq.enableMouse(), 50); setTimeout(() => window.cloakiq.enableMouse(), 300); }}
           autoAI={autoAI}
           onToggleAutoAI={() => setAutoAI(v => !v)}
           onMinimize={handleMinimize}
@@ -1047,26 +810,19 @@ export const Home: React.FC = () => {
         <div className="flex-1 min-h-0 flex justify-center px-3 pb-3 mt-1 pointer-events-auto overflow-hidden">
           <div className="w-full flex flex-col h-full">
             <div
-              className="flex-1 min-h-0 flex flex-col rounded-2xl overflow-hidden"
+              className="relative flex-1 min-h-0 flex flex-col rounded-2xl overflow-hidden"
               // Fully opaque. backdrop-filter can't blur whatever real window sits
               // behind this transparent Electron overlay, and even a 0.94 alpha
               // still let that window's text ghost through the card, so there's no
               // transparency here at all (and no blur — it has nothing to blur).
               style={{ background: "#0e0e12", border: "1px solid rgba(255,255,255,0.07)", boxShadow: "0 20px 50px rgba(0,0,0,0.45)" }}
-              onMouseEnter={() => window.ghostly.enableMouse()}
+              onMouseEnter={() => window.cloakiq.enableMouse()}
             >
               {/* ── Card Header ── */}
               <div className="flex items-center justify-between px-4 h-11 flex-shrink-0"
                 style={{ WebkitAppRegion: "drag", borderBottom: "1px solid rgba(255,255,255,0.06)" } as React.CSSProperties}>
 
-                {activeTab === "support" ? (
-                  <>
-                    <div style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
-                      <span className="text-[11px] font-semibold text-violet-300/80 font-sans">Support & Report</span>
-                    </div>
-                    <div /><div />
-                  </>
-                ) : activeTab === "chat" ? (
+                {activeTab === "chat" ? (
                   /* Chat header */
                   <>
                     <div className="flex items-center gap-2" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
@@ -1079,10 +835,10 @@ export const Home: React.FC = () => {
                     <div style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties} />
                     <div className="flex items-center gap-2" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[9px] text-white/25 uppercase tracking-wider">Opacity</span>
+                        <span className="hidden min-[480px]:inline text-[9px] text-white/25 uppercase tracking-wider">Opacity</span>
                         <input type="range" min="20" max="100"
                           value={Math.round((settings.opacity ?? 1) * 100)}
-                          onChange={(e) => { const v = parseInt(e.target.value)/100; updateSettings({opacity:v}); window.ghostly.setOpacity(v); }}
+                          onChange={(e) => { const v = parseInt(e.target.value)/100; updateSettings({opacity:v}); window.cloakiq.setOpacity(v); }}
                           className="w-14 h-1 accent-violet-400 cursor-pointer" />
                       </div>
                     </div>
@@ -1090,41 +846,64 @@ export const Home: React.FC = () => {
                 ) : (
                 <>
                   <div className="flex items-center gap-1.5" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
-                    <button onClick={() => { setUserNavigated(true); setPageIndex(p => Math.max(0, p - 1)); }}
-                      disabled={pageIndex === 0 || totalPages === 0}
+                    <button onClick={() => setPageIndex(p => Math.max(0, p - 1))}
+                      disabled={safePageIndex === 0 || totalPages === 0}
+                      title="Previous answer (Ctrl+8)"
                       className="w-6 h-6 flex items-center justify-center rounded-lg hover:bg-white/10 text-white/30 hover:text-white/70 disabled:opacity-20 transition-colors text-sm">‹</button>
                     <span className="text-[11px] text-white/30 font-mono tabular-nums min-w-[40px] text-center">
-                      {totalPages === 0 ? "—" : `${Math.min(pageIndex + 1, totalPages)} / ${totalPages}`}
+                      {totalPages === 0 ? "—" : `${safePageIndex + 1} / ${totalPages}`}
                     </span>
-                    <button onClick={() => { setUserNavigated(true); setPageIndex(p => Math.min(Math.max(0, totalPages - 1), p + 1)); }}
-                      disabled={pageIndex >= totalPages - 1 || totalPages === 0}
+                    <button onClick={() => setPageIndex(p => Math.min(Math.max(0, totalPages - 1), p + 1))}
+                      disabled={safePageIndex >= totalPages - 1 || totalPages === 0}
+                      title="Next answer (Ctrl+2)"
                       className="w-6 h-6 flex items-center justify-center rounded-lg hover:bg-white/10 text-white/30 hover:text-white/70 disabled:opacity-20 transition-colors text-sm">›</button>
                   </div>
 
-                  {/* Dots */}
+                  {/* Newer answers are waiting off-screen. The reply on screen stays
+                      put until the user comes for them. */}
+                  {newerCount > 0 && (
+                    <button
+                      onClick={handleNextQuestion}
+                      title="Go to the newest answer (Ctrl+N)"
+                      className="flex items-center gap-1.5 px-2 h-6 rounded-full text-[10px] font-bold font-sans whitespace-nowrap transition-all hover:brightness-125"
+                      style={{ WebkitAppRegion: "no-drag", background: "rgba(139,92,246,0.16)", border: "1px solid rgba(139,92,246,0.38)", color: "#c4b5fd" } as React.CSSProperties}
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-violet-400 animate-pulse" />
+                      {newerCount} new<span className="hidden min-[520px]:inline"> · Ctrl+N</span>
+                    </button>
+                  )}
+
+                  {/* Dots — the last ten pages; unread ones are violet, a page still
+                      being written pulses green. */}
                   {totalPages > 1 && (
-                    <div className="flex gap-1.5 items-center" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
-                      {Array.from({ length: Math.min(totalPages, 10) }).map((_, i) => (
-                        <button key={i} onClick={() => { setUserNavigated(true); setPageIndex(i); }}
-                          className={`rounded-full transition-all ${
-                            i === pageIndex ? "w-5 h-1.5 bg-violet-400" :
-                            i === livePageIndex && liveActive ? "w-1.5 h-1.5 bg-green-400/70" :
-                            "w-1.5 h-1.5 bg-white/20 hover:bg-white/40"
-                          }`} />
-                      ))}
+                    <div className="hidden min-[600px]:flex gap-1.5 items-center" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
+                      {pages.slice(-10).map((p, i) => {
+                        const idx = Math.max(0, totalPages - 10) + i;
+                        const on = idx === safePageIndex;
+                        const unread = idx > safePageIndex;
+                        return (
+                          <button key={p.id} onClick={() => setPageIndex(idx)}
+                            className={`rounded-full transition-all ${
+                              on ? "w-5 h-1.5 bg-violet-400" :
+                              unread && p.streaming ? "w-1.5 h-1.5 bg-green-400 animate-pulse" :
+                              unread ? "w-1.5 h-1.5 bg-violet-400/70" :
+                              "w-1.5 h-1.5 bg-white/20 hover:bg-white/40"
+                            }`} />
+                        );
+                      })}
                     </div>
                   )}
 
                   {/* Right controls */}
                   <div className="flex items-center gap-2" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[9px] text-white/25 uppercase tracking-wider">Opacity</span>
+                      <span className="hidden min-[480px]:inline text-[9px] text-white/25 uppercase tracking-wider">Opacity</span>
                       <input type="range" min="20" max="100"
                         value={Math.round((settings.opacity ?? 1) * 100)}
                         onChange={(e) => {
                           const v = parseInt(e.target.value) / 100;
                           updateSettings({ opacity: v });
-                          window.ghostly.setOpacity(v);
+                          window.cloakiq.setOpacity(v);
                         }}
                         className="w-14 h-1 accent-violet-400 cursor-pointer" />
                     </div>
@@ -1141,87 +920,15 @@ export const Home: React.FC = () => {
               </div>
 
               {/* ── Card Body ── */}
-              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
-                {activeTab === "support" ? (
-                  <SupportPanel
-                    email={user?.email || ""}
-                    paid={supportPaid}
-                    onUpgrade={() => setSupportUpgrade(true)}
-                    supportCategory={supportCategory}
-                    setSupportCategory={setSupportCategory}
-                    supportSubject={supportSubject}
-                    setSupportSubject={setSupportSubject}
-                    supportMessage={supportMessage}
-                    setSupportMessage={setSupportMessage}
-                    supportStatus={supportStatus}
-                    supportError={supportError}
-                    onSubmit={handleSupportSubmit}
-                  />
-                ) : (activeTab as string) === "support-old" ? (
-                  /* ── SUPPORT PANEL ── */
-                  <div className="flex flex-col items-center gap-5 py-2">
-                    <div className="text-center">
-                      <div className="text-3xl mb-1.5">💛</div>
-                      <p className="text-[15px] font-bold text-white/80 font-sans">Support Ghotly AI</p>
-                      <p className="text-[12px] text-white/35 font-sans mt-1 leading-relaxed">
-                        If this tool helped you crack an interview,<br />consider buying the developer a coffee! ☕
-                      </p>
-                    </div>
+              <div ref={bodyRef} className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
+                {activeTab === "chat" ? (
 
-                    <div className="flex items-center gap-3 px-4 py-3 rounded-2xl border border-[#eb9245]/20 w-full max-w-[320px]"
-                      style={{ background: "linear-gradient(135deg, rgba(235,146,69,0.08), rgba(235,146,69,0.03))" }}>
-                      <img src={`${imgBase}mahesh.png`} alt="Mahesh Shelke"
-                        className="w-10 h-10 rounded-full object-cover shrink-0"
-                        style={{ border: "2px solid rgba(235,146,69,0.5)" }} />
-                      <div>
-                        <p className="text-[13px] font-bold text-white">Mahesh Shelke</p>
-                        <p className="text-[11px] text-white/40 font-sans">Developer · Ghotly AI</p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col items-center gap-3 w-full max-w-[320px]">
-                      <div className="w-full rounded-2xl overflow-hidden border border-white/[0.08] p-3"
-                        style={{ background: "rgba(255,255,255,0.97)" }}>
-                        <img src={`${imgBase}payment.png`} alt="UPI QR Code"
-                          className="w-full object-contain rounded-xl"
-                          style={{ maxHeight: "220px" }} />
-                      </div>
-
-                      <div className="flex items-center justify-between w-full px-4 py-2.5 rounded-xl border border-white/[0.08]"
-                        style={{ background: "rgba(255,255,255,0.04)" }}>
-                        <div>
-                          <p className="text-[9px] text-white/30 uppercase tracking-widest font-bold">UPI ID</p>
-                          <p className="text-[13px] font-mono font-bold text-white/85">mahishelke0505@ybl</p>
-                        </div>
-                        <button
-                          onClick={() => {
-                            navigator.clipboard.writeText("mahishelke0505@ybl");
-                            setCopied(true);
-                            setTimeout(() => setCopied(false), 2000);
-                          }}
-                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all border"
-                          style={copied ? { background: "rgba(34,197,94,0.15)", borderColor: "rgba(34,197,94,0.3)", color: "#4ade80" } : { background: "rgba(255,255,255,0.06)", borderColor: "rgba(255,255,255,0.1)", color: "rgba(255,255,255,0.5)" }}
-                        >
-                          {copied ? (
-                            <><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>Copied!</>
-                          ) : (
-                            <><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Copy</>
-                          )}
-                        </button>
-                      </div>
-
-                      <p className="text-[10px] text-white/25 font-sans text-center">
-                        Scan with any UPI app · PhonePe · GPay · Paytm
-                      </p>
-                    </div>
-                  </div>
-                ) : activeTab === "chat" ? (
                   /* ── CHAT PANEL ── */
                   <div className="flex flex-col h-full">
                     {chatMessages.length === 0 ? (
                       <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center">
                         <div className="text-4xl">💬</div>
-                        <p className="text-[14px] font-semibold text-white/40 font-sans">Chat with Ghotly AI</p>
+                        <p className="text-[14px] font-semibold text-white/40 font-sans">Chat with CloakIQ</p>
                         <p className="text-[12px] text-white/20 font-sans">Ask anything — coding, interview prep, explanations...</p>
                       </div>
                     ) : (
@@ -1231,7 +938,7 @@ export const Home: React.FC = () => {
                             <span className={`text-[9px] font-bold uppercase tracking-widest ${
                               msg.role === "user" ? "text-violet-400/60" : "text-blue-400/60"
                             }`}>
-                              {msg.role === "user" ? "You" : <span className="inline-flex items-center gap-1"><GhostMascot size={16} variant="calm" alt="" /> Ghotly AI</span>}
+                              {msg.role === "user" ? "You" : <span className="inline-flex items-center gap-1"><CloakLogo size={16} variant="calm" alt="" /> CloakIQ</span>}
                             </span>
                             {msg.role === "user" ? (
                               <div className="max-w-[85%] bg-violet-500/15 border border-violet-500/20 rounded-2xl rounded-tr-sm px-4 py-2.5 text-[13px] text-white/85 font-sans leading-relaxed">
@@ -1257,13 +964,36 @@ export const Home: React.FC = () => {
                   </div>
                 ) : (
                 <AnimatePresence mode="wait">
-                  {totalPages === 0 && !isStreaming ? (
+                  {totalPages === 0 ? (
+                    liveActive ? (
+                      /* Listening — nothing has been asked yet */
+                      <motion.div key="listening" initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+                        className="h-full flex flex-col items-center justify-center gap-3 py-12 text-center px-4">
+                        <span className="text-3xl">🎙️</span>
+                        <div className="flex items-center gap-2">
+                          <span className="w-1.5 h-1.5 bg-green-400/60 rounded-full animate-pulse" />
+                          <span className="text-[13px] text-white/25 font-sans">
+                            Listening… the answer appears here when the interviewer asks something
+                          </span>
+                        </div>
+                        {/* Was previously silent — an active session with zero
+                            audio detected for 12s now surfaces exactly why
+                            instead of leaving the user staring at nothing. */}
+                        {audio.statusWarning && (
+                          <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl border border-amber-400/25 max-w-[380px]"
+                            style={{ background: "rgba(251,191,36,0.08)" }}>
+                            <span className="text-[13px] shrink-0">⚠️</span>
+                            <p className="text-[10.5px] text-amber-200/85 font-sans leading-relaxed text-left">{audio.statusWarning}</p>
+                          </div>
+                        )}
+                      </motion.div>
+                    ) : (
                     /* Empty state */
                     <motion.div key="empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }}
                       className="h-full flex flex-col items-center justify-center gap-4 text-center py-8">
-                      <GhostMascot size={84} variant="hello" alt="" />
+                      <CloakLogo size={84} variant="hello" alt="" />
                       <div>
-                        <p className="text-[15px] font-semibold text-white/50 font-sans mb-2">Ghotly AI is ready</p>
+                        <p className="text-[15px] font-semibold text-white/50 font-sans mb-2">CloakIQ is ready</p>
                         <p className="text-[12px] text-white/25 font-sans leading-relaxed">
                           Click <span className="text-violet-400 font-semibold">AI Answer</span> to start live transcription<br />
                           or <span className="text-white/40 font-semibold">Analyze Screen</span> to capture & solve
@@ -1288,92 +1018,78 @@ export const Home: React.FC = () => {
                         )
                       )}
                     </motion.div>
+                    )
                   ) : (
-                    <motion.div key={pageIndex}
+                    <motion.div key={activePage?.id ?? "none"}
                       initial={{ opacity: 0, x: 6 }} animate={{ opacity: 1, x: 0 }}
                       exit={{ opacity: 0, x: -6 }} transition={{ duration: 0.1 }}
                       className="flex flex-col gap-5">
 
-                      {/* ── Interviewer Question ── */}
-                      {/* Hide question box for Screen Analysis — questionText is always
-                          the literal "Screen Analysis" for any built-prompt answer now
-                          (see isFormattedPrompt in runAIStream), so this one check covers
-                          every interviewType, not just system_design. */}
-                      {!(isOnLivePage && liveActive) &&
-                        (isOnLivePage ? liveQuestion : activePage?.question) &&
-                        activePage?.question !== "Screen Analysis" && (
+                      {/* ── Interviewer Question ── hidden for screen analysis,
+                          which has no spoken question to show. */}
+                      {activePage?.question && (
                         <div>
                           <div className="flex items-center justify-between mb-2">
                             <div className="flex items-center gap-1.5">
                               <span className="text-[10px] font-bold text-yellow-400/60 uppercase tracking-widest">🎙️ Interviewer</span>
-                              {!isOnLivePage && (
-                                <span className="text-[9px] text-white/20 font-mono">Q{pageIndex + 1}</span>
-                              )}
+                              <span className="text-[9px] text-white/20 font-mono">Q{safePageIndex + 1}</span>
                             </div>
-                            <CopyButton text={isOnLivePage ? liveQuestion : activePage?.question || ""} />
+                            <CopyButton text={activePage.question} />
                           </div>
                           <div className="text-[13px] text-white/80 leading-relaxed font-sans bg-white/[0.03] rounded-xl px-4 py-3 border border-white/[0.05]">
-                            {isOnLivePage ? liveQuestion : activePage?.question}
+                            {activePage.question}
                           </div>
                         </div>
                       )}
 
                       {/* ── AI Answer ── clean main area ── */}
-                      {(isOnLivePage ? (isStreaming || liveAnswer) : activePage?.answer) && (
-                        <div>
-                          <div className="flex items-center justify-between mb-2">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[10px] font-bold text-violet-400/80 uppercase tracking-widest">🤖 Ghotly AI Solution</span>
-                              {isStreaming && (
-                                <span className="w-1.5 h-1.5 bg-violet-400 rounded-full animate-pulse" />
-                              )}
-                            </div>
-                            {!isStreaming && (
-                              <CopyButton text={isOnLivePage ? liveAnswer : activePage?.answer || ""} />
+                      <div>
+                        <div className="flex items-center justify-between mb-2">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] font-bold text-violet-400/80 uppercase tracking-widest">🤖 CloakIQ Answer</span>
+                            {activePage?.streaming && (
+                              <span className="w-1.5 h-1.5 bg-violet-400 rounded-full animate-pulse" />
                             )}
                           </div>
-                          <div className="rounded-xl overflow-hidden border border-violet-500/15 shadow-2xl"
-                            style={{ background: "rgba(10,10,14,0.75)" }}>
-                            <SolutionCard
-                              content={isOnLivePage ? liveAnswer : (activePage?.answer || "")}
-                              isStreaming={isStreaming}
-                            />
-                          </div>
-                          <div ref={answerEndRef} />
+                          {!activePage?.streaming && !!activePage?.answer && (
+                            <CopyButton text={activePage.answer} />
+                          )}
                         </div>
-                      )}
-
-                      {/* Waiting state on live page — clean empty screen */}
-                      {isOnLivePage && !isStreaming && !liveAnswer && (
-                        <div className="flex flex-col items-center justify-center gap-3 py-12 text-center px-4">
-                          <span className="text-3xl">🎙️</span>
-                          <div className="flex items-center gap-2">
-                            <span className="w-1.5 h-1.5 bg-green-400/60 rounded-full animate-pulse" />
-                            <span className="text-[13px] text-white/25 font-sans">
-                              {liveActive ? "Listening… speak and click Send to AI" : "Click AI Answer to start listening"}
-                            </span>
-                          </div>
-                          {/* Was previously silent — an active session with zero
-                              audio detected for 12s now surfaces exactly why
-                              instead of leaving the user staring at nothing. */}
-                          {liveActive && audio.statusWarning && (
-                            <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl border border-amber-400/25 max-w-[380px]"
-                              style={{ background: "rgba(251,191,36,0.08)" }}>
-                              <span className="text-[13px] shrink-0">⚠️</span>
-                              <p className="text-[10.5px] text-amber-200/85 font-sans leading-relaxed text-left">{audio.statusWarning}</p>
+                        <div className="rounded-xl overflow-hidden border border-violet-500/15 shadow-2xl"
+                          style={{ background: "rgba(10,10,14,0.75)" }}>
+                          {activePage?.answer ? (
+                            activePage.kind !== "screen" && !activePage.answer.includes("```") ? (
+                              <SpokenAnswer text={activePage.answer} streaming={!!activePage.streaming} />
+                            ) : (
+                              <SolutionCard
+                                content={activePage.answer}
+                                isStreaming={!!activePage.streaming}
+                              />
+                            )
+                          ) : (
+                            /* First token has not arrived yet */
+                            <div className="flex items-center gap-2 px-5 py-4 text-white/30 text-[12px] font-sans">
+                              <span className="w-1.5 h-1.5 bg-violet-400 rounded-full animate-pulse" />
+                              <span className="w-1.5 h-1.5 bg-violet-400 rounded-full animate-pulse" style={{ animationDelay: "0.2s" }} />
+                              <span className="w-1.5 h-1.5 bg-violet-400 rounded-full animate-pulse" style={{ animationDelay: "0.4s" }} />
                             </div>
                           )}
                         </div>
-                      )}
+                        <div ref={answerEndRef} />
+                      </div>
                     </motion.div>
                   )}
                 </AnimatePresence>
                 )} {/* end chat conditional */}
               </div>
 
+              {/* ── Resize handles ── the window is frameless, so these are the
+                  only edges the mouse can grab. */}
+              <ResizeHandle dir="e" onDrag={(on) => { resizingRef.current = on; }} onSize={setResizeSize} />
+              <ResizeHandle dir="s" onDrag={(on) => { resizingRef.current = on; }} onSize={setResizeSize} />
+              <ResizeHandle dir="se" onDrag={(on) => { resizingRef.current = on; }} onSize={setResizeSize} />
+
               {/* ── Input Footer ── */}
-              {activeTab !== "support" && (
-              <>
               <div className="flex-shrink-0 px-4 py-3 border-t border-white/[0.05]"
                 style={{ background: "rgba(10,10,12,0.6)" }}>
                 {activeTab === "chat" ? (
@@ -1381,7 +1097,7 @@ export const Home: React.FC = () => {
                     <input
                       type="text" value={chatInput}
                       onChange={(e) => setChatInput(e.target.value)}
-                      placeholder="Ask Ghotly AI anything..."
+                      placeholder="Ask CloakIQ anything..."
                       disabled={chatStreaming}
                       className="w-full bg-white/[0.05] border border-white/[0.07] hover:border-white/[0.14] focus:border-violet-400/50 rounded-xl pl-4 pr-12 py-2.5 text-[13px] font-sans text-white/90 placeholder:text-white/25 focus:outline-none transition-colors disabled:opacity-40"
                     />
@@ -1398,10 +1114,9 @@ export const Home: React.FC = () => {
                       type="text" value={followUpText}
                       onChange={(e) => setFollowUpText(e.target.value)}
                       placeholder="Ask AI anything..."
-                      disabled={isStreaming}
                       className="w-full bg-white/[0.05] border border-white/[0.07] hover:border-white/[0.14] focus:border-violet-400/50 rounded-xl pl-4 pr-12 py-2.5 text-[13px] font-sans text-white/90 placeholder:text-white/25 focus:outline-none transition-colors disabled:opacity-40"
                     />
-                    <button type="submit" disabled={isStreaming || !followUpText.trim()}
+                    <button type="submit" disabled={!followUpText.trim()}
                       className={`absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-xl transition-all ${followUpText.trim() ? "bg-violet-500 text-white hover:bg-violet-400 shadow-md" : "text-white/20"}`}>
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                         <line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" />
@@ -1410,8 +1125,6 @@ export const Home: React.FC = () => {
                   </form>
                 )}
               </div>
-              </>
-              )}
             </div>
           </div>
         </div>
@@ -1423,6 +1136,13 @@ export const Home: React.FC = () => {
       <AnimatePresence>
         {collapsed && <MinimizedLogo key="minimized-logo" onExpand={handleExpand} live={liveActive} busy={isStreaming} />}
       </AnimatePresence>
+
+      {/* ── Size readout while a resize handle is held ── */}
+      {resizeSize && (
+        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-lg pointer-events-none bg-black/90 border border-white/15 shadow-xl">
+          <span className="text-[11px] font-mono tabular-nums text-white/80">{resizeSize.width} × {resizeSize.height}</span>
+        </div>
+      )}
 
       {/* ── Provider Fallback Notice — visible, unlike the old silent Groq
           fallback bug this deliberately avoids repeating ── */}

@@ -1,12 +1,12 @@
-appId: com.ghostly.app
-productName: Ghostly
+appId: io.github.ashish231309.cloakiq
+productName: CloakIQ
 directories:
   buildResources: build
   output: dist
 publish:
   provider: github
-  owner: Maheshshelke05
-  repo: ghostly-releases
+  owner: ashish231309
+  repo: CloakIQ
   releaseType: release
 files:
   - "out/**"
@@ -18,7 +18,7 @@ files:
 asarUnpack:
   - resources/**
 win:
-  executableName: Ghostly
+  executableName: CloakIQ
   icon: icon.ico
   target:
     - target: nsis
@@ -28,9 +28,9 @@ nsis:
   installerIcon: icon.ico
   uninstallerIcon: icon.ico
   installerHeaderIcon: icon.ico
-  artifactName: ${name}-${version}-setup.${ext}
-  shortcutName: Ghostly
-  uninstallDisplayName: Ghostly
+  artifactName: CloakIQ-${version}-setup.${ext}
+  shortcutName: CloakIQ
+  uninstallDisplayName: CloakIQ
   createDesktopShortcut: always
 mac:
   entitlementsInherit: build/entitlements.mac.plist
@@ -52,7 +52,7 @@ linux:
     - target: AppImage
       arch:
         - x64
-  maintainer: ghostly
+  maintainer: Ashish Kumar
   category: Utility
 appImage:
   artifactName: ${name}-${version}.${ext}

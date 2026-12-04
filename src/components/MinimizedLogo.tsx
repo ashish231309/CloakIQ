@@ -1,14 +1,14 @@
 import React from "react";
 import { motion } from "framer-motion";
-import GhostMascot from "./ghost/GhostMascot";
+import { CloakLogo } from "./CloakLogo";
 
 interface Props {
   onExpand: () => void;
   // Listening to the interviewer.
   live?: boolean;
-  // Something is in progress (an AI answer streaming in, a browser login in flight).
+  // Something is in progress (an AI answer streaming in).
   busy?: boolean;
-  // Needs the user's attention (e.g. the login is taking longer than expected).
+  // Needs the user's attention (e.g. an answer took longer than expected).
   warn?: boolean;
   // Where the logo sits. Defaults to the spot the interview top bar's brand occupies.
   left?: number;
@@ -21,7 +21,7 @@ interface Props {
 // brings it straight back. The grip beside the logo is the drag handle — a drag region
 // swallows clicks, so the logo itself is not one. Mouse capture while hovering it is
 // handled by useMinimizedClickThrough (it hit-tests the pointer), not by enter/leave here.
-export const MinimizedLogo: React.FC<Props> = ({ onExpand, live = false, busy = false, warn = false, left = 12, top = 8, title = "Open GhotlyAI" }) => (
+export const MinimizedLogo: React.FC<Props> = ({ onExpand, live = false, busy = false, warn = false, left = 12, top = 8, title = "Open CloakIQ" }) => (
   <motion.div
     initial={{ opacity: 0, scale: 0.5 }}
     animate={{ opacity: 1, scale: 1 }}
@@ -62,7 +62,7 @@ export const MinimizedLogo: React.FC<Props> = ({ onExpand, live = false, busy = 
         className="w-8 h-8 rounded-[10px] flex items-center justify-center"
         style={{ background: "rgba(255,255,255,0.10)", border: "1px solid rgba(255,255,255,0.16)", boxShadow: "0 0 14px rgba(139,92,246,0.3)" }}
       >
-        <GhostMascot size={28} variant="calm" alt="" />
+        <CloakLogo size={28} variant="calm" alt="" />
       </span>
       {live && (
         <span className="absolute bottom-1 right-1 flex w-2.5 h-2.5">

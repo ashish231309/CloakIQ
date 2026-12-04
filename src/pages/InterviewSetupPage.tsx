@@ -9,7 +9,7 @@ import { EMPTY_PROFILE, PROFILE_KEYS } from "../lib/resume/types";
 import type { ProfileKey } from "../lib/resume/types";
 import { useResumeImport } from "../lib/resume/useResumeImport";
 
-// Same light palette as LoginPage.tsx/HomePage.tsx — this wizard step was
+// Same light palette as HomePage.tsx — this wizard step was
 // restyled to match, keeping every existing field/behavior (company,
 // position, Auto AI toggle, custom instructions, candidate profile tab).
 // Interview language is English only (the transcription and answer prompts are
@@ -126,7 +126,7 @@ export const InterviewSetupPage: React.FC = () => {
   const [notice, setNotice] = useState<{ text: string; undo?: boolean } | null>(null);
 
   React.useEffect(() => {
-    window.ghostly.getSavedProfile().then(saved => {
+    window.cloakiq.getSavedProfile().then(saved => {
       if (saved) { setProfile(saved); setSavedProfile(saved); }
     }).catch(() => {});
   }, [setSavedProfile]);
@@ -141,7 +141,7 @@ export const InterviewSetupPage: React.FC = () => {
 
   const persist = useCallback((p: CandidateProfile) => {
     setSavedProfile(p);
-    window.ghostly.saveProfile(p).catch(() => {});
+    window.cloakiq.saveProfile(p).catch(() => {});
   }, [setSavedProfile]);
 
   // Typed details are saved a moment after typing stops (and when this page is left), not only on Continue: closing the
@@ -209,13 +209,13 @@ export const InterviewSetupPage: React.FC = () => {
   const handleContinue = async () => {
     if (!isReady) return;
     updateSettings({ autoAI, customInstructions });
-    if (hasProfile) { setSavedProfile(profile); await window.ghostly.saveProfile(profile).catch(() => {}); }
+    if (hasProfile) { setSavedProfile(profile); await window.cloakiq.saveProfile(profile).catch(() => {}); }
     setInterviewSession({
       companyName: companyName.trim(), position: position.trim(),
       language: LANGUAGE, description: customInstructions.trim(),
       profile: hasProfile ? profile : null,
     });
-    setTimeout(() => window.ghostly.saveSettings(useStore.getState().settings), 50);
+    setTimeout(() => window.cloakiq.saveSettings(useStore.getState().settings), 50);
     setAppScreen("audio-setup");
   };
 
@@ -244,7 +244,7 @@ export const InterviewSetupPage: React.FC = () => {
           boxShadow: "0 20px 50px rgba(20,20,40,0.28), 0 2px 8px rgba(20,20,40,0.08)",
           overflow: "hidden",
         }}
-        onMouseEnter={() => window.ghostly.enableMouse()}
+        onMouseEnter={() => window.cloakiq.enableMouse()}
       >
         {/* ── Header ── */}
         <div className="flex items-center justify-between px-3.5 py-2.5" style={{ WebkitAppRegion: "drag", borderBottom: `1px solid ${BORDER}` } as React.CSSProperties}>

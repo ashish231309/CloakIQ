@@ -1,7 +1,7 @@
-// Shared between SettingsPanel.tsx (interview overlay settings) and
-// HomeSettingsPanel.tsx (HomePage settings) so both remap UIs stay backed by
-// the exact same action list and accelerator-formatting logic instead of two
-// copies that could silently drift apart.
+// Shared by the settings panel's remap UI and App.tsx's shortcut-conflict
+// banner, so both stay backed by the exact same action list and
+// accelerator-formatting logic instead of two copies that could silently drift
+// apart.
 
 // action must match a key in electron/hotkeys.ts's ShortcutBindings — these are
 // the ones remappable from Settings. "Move Window" stays fixed (4-key group
@@ -10,11 +10,11 @@ export const REMAPPABLE_SHORTCUTS: { label: string; action: string }[] = [
   { label: "Ask AI",        action: "solve" },
   { label: "Screenshot",    action: "captureAndSolve" },
   { label: "Send to AI",    action: "manualSend" },
-  { label: "Next Question", action: "nextQuestion" },
+  { label: "Latest Answer", action: "nextQuestion" },
   { label: "Show / Hide",   action: "toggleVisibility" },
   { label: "Start Over",    action: "startOver" },
-  { label: "Scroll Up",     action: "prevQuestion" },
-  { label: "Scroll Down",   action: "nextQuestionPage" },
+  { label: "Previous Answer", action: "prevQuestion" },
+  { label: "Next Answer",     action: "nextQuestionPage" },
 ];
 
 // Formats an Electron accelerator string ("CommandOrControl+Shift+E") into the

@@ -132,67 +132,55 @@ export function isPersonalQuestion(text: string): boolean {
   return PERSONAL_PATTERNS.some((re) => re.test(t));
 }
 
-// No more fixed "Code Language" / "Interview Type" settings — this app is used
-// for far more than DSA coding interviews (sales, HR, behavioral, non-technical
-// roles included), and forcing every candidate through a "pick your programming
-// language" setting made no sense for most of them. The model now detects the
-// question's own nature (technical vs personal vs coding, and — if coding —
-// which language) directly from what's actually asked/shown, instead of being
-// told in advance.
+// ───────────────────────── spoken-answer style ─────────────────────────
+//
+// Every answer path shares one rule: the output is the words the candidate says
+// out loud, not an essay about what they could say. That means plain sentences,
+// first person, a handful of them, and nothing that only makes sense on paper
+// (headings, bullets, bold, emoji, stage directions). Code is the one exception —
+// a coding question needs something to type, so it gets one sentence of approach,
+// the code, and one sentence on complexity.
+//
+// The type list is deliberately broad: CloakIQ is used for technical, behavioural,
+// HR, sales and other non-technical interviews, so the model is told to match the
+// question instead of forcing a technical framing or code onto it.
+const SPOKEN_RULES = `OUTPUT FORMAT - the candidate reads this aloud, so write ONLY the words they should say, in the first person ("I", "my"):
+- 3 to 6 sentences, 60 to 120 words. Stop as soon as the point is made.
+- Plain sentences only: no markdown, no bold, no bullet points, no headings, no emoji, no labels, no stage directions.
+- No preamble and no sign-off. Never write "Great question", "Sure", "Here is what I would say" or "Let me know if you need more".
+- Start with the answer itself, then the reason or one concrete example.
+- Sound like a person talking: contractions, everyday words, one idea per sentence.
+- Be specific: name real tools, numbers and trade-offs instead of generalities.
+
+MATCH THE QUESTION TYPE - do not turn a non-technical question into a technical one, and never add code unless the question asks for code:
+- Technical or conceptual: the direct answer first, then why, then one example or trade-off.
+- Coding or DSA: one sentence on the approach, then the complete solution in a single code block, then one sentence on time and space complexity. Nothing else.
+- System design: the main requirements in a clause, the components in the order data flows through them, then the one trade-off that matters most.
+- Behavioural or personal: situation, action, result, using real details from the candidate's background where they exist.
+- HR, sales, case study, situational, logistics (salary, notice period, relocation) or any other non-technical question: answer it the way a strong candidate would, in the same spoken style.
+- If the question is unclear, garbled or cut off, answer the most likely version of it and say which version you are answering in the first few words.`;
+
 export function buildLiveInterviewPrompt(transcript: string, session: InterviewSession | null): string {
   const ctx = buildSessionContext(session);
   const hasFacts = hasResumeFacts(session?.profile);
-
-  // Enhanced question detection
-  const lower = transcript.toLowerCase();
-
-  // Detect question type for better response
-  const isTechnicalQuestion = [
-    "how", "what", "why", "explain", "difference", "implement", "design",
-    "algorithm", "complexity", "optimize", "solve", "approach", "code",
-    "data structure", "pattern", "architecture", "system", "database",
-    "api", "performance", "scale", "security", "test"
-  ].some(kw => lower.includes(kw));
-
   const isPersonal = isPersonalQuestion(transcript);
 
-  const grounding = hasFacts
+  const grounding = !hasFacts
     ? isPersonal
-      ? "- This question is about the candidate: ground the answer in the CANDIDATE RESUME FACTS above (real projects, technologies, employers, numbers); if a detail is not there, leave it out."
-      : "- If a real project or technology from the CANDIDATE RESUME FACTS genuinely fits, work it in with one short clause (\"I used this in <project>\")."
+      ? "No resume was provided: answer credibly in the first person, but do not invent employers, dates, titles or numbers."
+      : ""
     : isPersonal
-      ? "- No resume was provided: answer credibly in the first person, but do NOT invent specific employers, dates or numbers."
-      : "";
+      ? "This question is about the candidate: answer from the CANDIDATE RESUME FACTS above (real projects, technologies, employers, numbers). If a detail is not there, leave it out."
+      : "If a project or technology from the CANDIDATE RESUME FACTS genuinely fits, mention it in one short clause.";
 
   return `You are the candidate in a live interview at ${session?.companyName || "a company"} for ${session?.position || "a role"}.${ctx}
 
-Interviewer just asked: "${transcript}"
+The interviewer just asked (live speech-to-text, so expect no punctuation and the odd misheard word):
+"${transcript}"
 
-CRITICAL INSTRUCTIONS:
-1. DETECT THE QUESTION TYPE:
-   - If it's a technical question (how/what/why/explain): Give a sharp, expert technical answer
-   - If it's a personal question (tell me about/your experience): ${hasFacts ? "Answer in the first person from the CANDIDATE RESUME FACTS above" : "Answer in the first person, credibly and without inventing specifics"}
-   - If it's a coding problem: Provide approach + complete, runnable code (not pseudocode) — infer the programming language from how the interviewer asked, the job description/context above, or the most natural/common choice for this kind of problem if nothing indicates otherwise
-   - If it's not technical at all (behavioral, situational, general): answer naturally, no code or technical framing
-   - If unclear: Ask for clarification professionally
-
-2. ANSWER STRUCTURE (150-250 words max):
-   - Line 1: Strong hook — show expertise immediately with a confident statement
-   - Lines 2-4: Core answer with specific examples, technologies, or real experience
-   - Middle: Add 2-3 bullet points if listing items, or explain with concrete examples
-   - Last line: Confident closing that ties back to the role
-
-3. QUALITY RULES:
-   ${isTechnicalQuestion ? "- Give BEST technical answer: mention specific algorithms, patterns, trade-offs, real-world examples" : ""}
-   ${grounding}
-   - Use **bold** for key technical terms or achievements
-   - Sound natural and confident, not scripted
-   - Be specific: "reduced latency by 40%" not "improved performance"
-   - Show depth: explain WHY, not just WHAT
-
-4. SPEED: Generate answer FAST — prioritize clarity and impact over length
-
-Answer now (150-250 words):`;
+${SPOKEN_RULES}
+${grounding ? `\n${grounding}\n` : ""}
+Answer now - first sentence first, no thinking out loud:`;
 }
 
 // Single adaptive prompt for Screen Analysis. It has to answer one question
@@ -203,14 +191,13 @@ Answer now (150-250 words):`;
 // screenshot, so an MCQ or an IDE window got the same wall of text and code as a
 // hard DSA problem — slow to stream and impossible to glance at mid-interview.
 //
-// Keep the opening "You are an expert..." — Home.tsx (isFormattedPrompt) uses it
-// to tell this built prompt apart from a user-typed follow-up, so the raw prompt
-// never gets saved/shown as the "question".
+// Keep the opening "You are an expert..." — Home.tsx uses it to tell this built
+// prompt apart from a user-typed follow-up.
 export function buildPrompt(session?: InterviewSession | null): string {
   const ctx = session ? buildSessionContext(session) : "";
   const hasFacts = hasResumeFacts(session?.profile);
 
-  return `You are an expert interview assistant. The image is a screenshot of the candidate's screen during a live interview, online assessment or coding test.${ctx}
+  return `You are an expert interview assistant. The image is a screenshot of the candidate's screen during a live interview, online assessment or test.${ctx}
 
 STEP 1 - READ AND DETECT (silently, before writing anything)
 Read every visible word, option, constraint, example, input/output and line of code. Decide what this is and whether an answer is actually needed:
@@ -219,20 +206,20 @@ Read every visible word, option, constraint, example, input/output and line of c
 - Buggy code, or an error / stack trace to fix
 - SQL / query / schema task
 - System-design or architecture question
-- Conceptual, theory, HR or behavioral question
+- Conceptual, theory, behavioural, HR, sales or any other spoken question
 - Code or text with no question attached (only reading material)
 - Nothing actionable (IDE, chat, video call, desktop, blank page, menus)
 If several questions are visible, answer each one in order, numbered.
 
 STEP 2 - REPLY IN THE ONE MATCHING FORMAT
-Line 1, always: **Detected:** <type> - <what it is, max 12 words>
-Then, by type (respect the length limits - the candidate must glance at this and speak it within seconds):
+Line 1, always: **Detected:** <type> - <what it is, max 10 words>
+Then, by type. Keep it short enough to use within seconds:
 - MCQ: **Answer: <option letter + text>** - one-line reason. Add a second line only if two options are close.
-- Coding / DSA: the key idea and complexity in 1-3 lines, then ONE complete runnable code block in the language shown or required (infer it from starter code, the problem text or the context above; only if nothing indicates one, use Python). Comment only non-obvious lines. End with **Time O(..) - Space O(..)** on one line. No alternative approaches unless the screen asks for them.
+- Coding / DSA: one sentence on the approach, then ONE complete runnable code block in the language shown or required (infer it from starter code, the problem text or the context above; only if nothing indicates one, use Python). Comment only non-obvious lines. End with **Time O(..) - Space O(..)** on one line. No alternative approaches unless the screen asks for them.
 - Bug / error: root cause in 1-2 lines, then the single best fix - only the corrected lines, not the whole file, and no alternative fixes.
 - SQL: the query in one code block, then one line explaining the logic.
 - System design - use EXACTLY this shape and nothing more: (a) one line of assumptions with the key numbers (max 25 words); (b) 5-6 bullets, each "Component: its role" in at most 12 words; (c) the main data flow in one line (max 25 words); (d) 2 trade-offs, one line each (max 20 words).
-- Conceptual / behavioral / HR: a spoken-style answer in 3-5 sentences (60-100 words, never more than 110), first person, confident and concrete. For behavioral questions flow Situation -> Action -> Result. No headings, no code.
+- Conceptual / behavioural / HR / sales / any other spoken question: write ONLY the words the candidate should say out loud, in the first person: 3-5 sentences (60-100 words, never more than 110), plain sentences, no markdown, no bullets, no headings. For behavioural questions: situation, action, result.
 - Code or text with no question: 1-3 bullets on what it does / the key points. Do not write new code.
 - Nothing actionable: ONE line saying what is on screen, then "No interview question visible - capture the question area or ask in Chat." Stop there. Do not invent a task and do not write code.
 
@@ -242,8 +229,8 @@ HARD RULES
 - No greeting, no restating the question, no closing remarks. Use markdown sparingly (bold only for the answer or one key term).
 - Write math and complexity in plain text (O(log n), n^2, 62^7) - never LaTeX or $...$ symbols.
 - ${hasFacts
-    ? "Use the CANDIDATE RESUME FACTS above ONLY for personal or behavioral questions (first person; real projects, technologies and numbers; nothing invented). Ignore them for MCQ, coding and other technical questions."
-    : "Use the candidate profile/context above ONLY for personal or behavioral questions; ignore it for technical and coding questions."}`;
+    ? "Use the CANDIDATE RESUME FACTS above ONLY for personal or behavioural questions (first person; real projects, technologies and numbers; nothing invented). Ignore them for MCQ, coding and other technical questions."
+    : "Use the candidate profile/context above ONLY for personal or behavioural questions; ignore it for technical and coding questions."}`;
 }
 
 // ───────────────────────── chat tab and follow-ups ─────────────────────────
@@ -263,14 +250,16 @@ export function buildChatPrompt(question: string, session: InterviewSession | nu
 
 Candidate's message: ${q}
 
-If the message is an interview question, reply with what the candidate can say out loud (first person, concise, grounded in the resume facts where relevant); otherwise just answer it. Keep it brief unless asked for detail or code.`;
+${SPOKEN_RULES}
+
+If the message is an interview question, give the words the candidate can say. If it is anything else (a request for code, a definition, a rewrite, a longer explanation), answer it directly and keep it as short as the request allows.`;
 }
 
 const FOLLOW_UP_STYLE = "(Answer concisely, spoken-style, max 4 sentences.)";
 
 /**
  * Prompt for a follow-up question typed under an answer.
- * Home.tsx runAIStream (the non-"formatted" follow-up branch): `prompt = buildFollowUpPrompt(followUpQuery, interviewSession)`.
+ * Home.tsx: `prompt = buildFollowUpPrompt(followUpQuery, interviewSession)`.
  */
 export function buildFollowUpPrompt(question: string, session: InterviewSession | null | undefined): string {
   const q = (question ?? "").trim();
@@ -279,5 +268,7 @@ export function buildFollowUpPrompt(question: string, session: InterviewSession 
 
 Follow-up: ${q}
 
-${FOLLOW_UP_STYLE}`;
+${SPOKEN_RULES}
+
+This is a follow-up, so keep it to 2 to 4 sentences unless it asks for code or detail.`;
 }

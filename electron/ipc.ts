@@ -4,12 +4,10 @@ import { updateHotkeys, DEFAULT_SHORTCUTS, type ShortcutBindings } from "./hotke
 import Store from "electron-store";
 import https from "https";
 import http from "http";
-import os from "os";
-import crypto from "crypto";
 
 const store = new Store({
-  name: "ghostly-data",
-  encryptionKey: "ghostly-secure-key-v1",
+  name: "cloakiq-data",
+  encryptionKey: "cloakiq-secure-key-v1",
   defaults: {
     settings: {
       activeProvider: "gemini",
@@ -27,12 +25,22 @@ const store = new Store({
     },
     history: [],
     savedProfile: null,
-    user: null,
-    subscription: { plan: "free", status: "active", expires_at: null },
-    ads: [],
     shortcuts: DEFAULT_SHORTCUTS,
   },
 });
+
+/** The overlay size the user last chose, or null when there isn't a valid one. */
+export function getStoredWindowSize(): { width: number; height: number } | null {
+  const size = store.get("windowSize") as { width?: unknown; height?: unknown } | undefined;
+  if (size && Number.isFinite(size.width) && Number.isFinite(size.height)) {
+    return { width: Math.round(size.width as number), height: Math.round(size.height as number) };
+  }
+  return null;
+}
+
+export function setStoredWindowSize(size: { width: number; height: number }): void {
+  store.set("windowSize", { width: size.width, height: size.height });
+}
 
 export function getStoredShortcuts(): ShortcutBindings {
   // Merge over defaults so a store saved before a new action existed still
@@ -40,39 +48,9 @@ export function getStoredShortcuts(): ShortcutBindings {
   return { ...DEFAULT_SHORTCUTS, ...(store.get("shortcuts") as Partial<ShortcutBindings> | undefined) };
 }
 
-// A stable id for this PC, for the account backend's device rules (a paid plan works on 2 PCs; a PC's free minutes
-// can't be reused by a second account). Derived from the machine - not stored - so reinstalling the app or
-// clearing its data gives the same id. Only the hash leaves the PC, never the hostname/MACs themselves.
-function deviceInfo(): { id: string; label: string } {
-  const macs = Object.values(os.networkInterfaces())
-    .flat()
-    .filter((n): n is os.NetworkInterfaceInfo => !!n && !n.internal && !!n.mac && n.mac !== "00:00:00:00:00:00")
-    .map((n) => n.mac.toLowerCase());
-  const basis = [os.platform(), os.arch(), os.hostname(), os.userInfo().username, os.cpus()[0]?.model || "",
-                 ...Array.from(new Set(macs)).sort()].join("|");
-  const id = crypto.createHash("sha256").update(`ghostly-device:${basis}`).digest("hex").slice(0, 32);
-  return { id, label: `${os.hostname()} (${os.platform() === "win32" ? "Windows" : os.platform()})`.slice(0, 120) };
-}
-
-export type DataKind = "profile" | "settings" | "history";
-
-/** `onDataChanged` tells the window that settings / history / the profile were saved (the account sync listens). */
-export function registerIpcHandlers(onDataChanged: (kind: DataKind) => void = () => {}): void {
-  ipcMain.on("ghostly:get-device", (event) => { event.returnValue = deviceInfo(); });
-  // User / Auth
-  ipcMain.handle("get-user", () => store.get("user") || null);
-  ipcMain.handle("save-user", (_event, user: any) => { store.set("user", user); });
-  ipcMain.handle("logout-user", () => {
-    store.set("user", null);
-    store.set("ads", []);
-  });
-
-  // Ads
-  ipcMain.handle("get-ads", () => store.get("ads") || []);
-  ipcMain.handle("save-ads", (_event, ads: any[]) => { store.set("ads", ads); });
-
+export function registerIpcHandlers(): void {
   // Desktop sources for system audio capture
-  ipcMain.handle("ghostly:get-desktop-sources", async () => {
+  ipcMain.handle("cloakiq:get-desktop-sources", async () => {
     try {
       const sources = await desktopCapturer.getSources({
         types: ["screen"],
@@ -87,7 +65,7 @@ export function registerIpcHandlers(onDataChanged: (kind: DataKind) => void = ()
   });
 
   // Full-screen capture
-  ipcMain.handle("ghostly:capture-fullscreen", async () => {
+  ipcMain.handle("cloakiq:capture-fullscreen", async () => {
     try {
       return await captureFullScreen();
     } catch (error) {
@@ -97,19 +75,10 @@ export function registerIpcHandlers(onDataChanged: (kind: DataKind) => void = ()
   });
 
   // Legacy capture handlers (kept for compatibility)
-  ipcMain.handle("capture-screen", async () => {
-    try {
-      return await captureFullScreen();
-    } catch (error) {
-      console.error("Failed to capture screen:", error);
-      throw error;
-    }
-  });
-
   // Keyboard shortcuts
-  ipcMain.handle("ghostly:get-shortcuts", () => getStoredShortcuts());
+  ipcMain.handle("cloakiq:get-shortcuts", () => getStoredShortcuts());
 
-  ipcMain.handle("ghostly:update-shortcuts", (_event, bindings: ShortcutBindings) => {
+  ipcMain.handle("cloakiq:update-shortcuts", (_event, bindings: ShortcutBindings) => {
     if (!bindings || typeof bindings !== "object") return { ok: false, failed: [] };
     const merged = { ...DEFAULT_SHORTCUTS, ...bindings };
     const result = updateHotkeys(merged);
@@ -117,7 +86,7 @@ export function registerIpcHandlers(onDataChanged: (kind: DataKind) => void = ()
     return result;
   });
 
-  ipcMain.handle("ghostly:reset-shortcuts", () => {
+  ipcMain.handle("cloakiq:reset-shortcuts", () => {
     const result = updateHotkeys(DEFAULT_SHORTCUTS);
     store.set("shortcuts", DEFAULT_SHORTCUTS);
     return result;
@@ -133,7 +102,7 @@ export function registerIpcHandlers(onDataChanged: (kind: DataKind) => void = ()
   const DEAD_GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite"];
   // Groq shuts these two down 08/16/26 (console.groq.com/docs/deprecations).
   const DEAD_GROQ_MODELS = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"];
-  ipcMain.handle("get-settings", () => {
+  ipcMain.handle("cloakiq:get-settings", () => {
     const settings = store.get("settings") as any;
     if (settings?.activeProvider === "gemini" && DEAD_GEMINI_MODELS.includes(settings.activeModel)) {
       settings.activeModel = "gemini-3.5-flash";
@@ -146,42 +115,39 @@ export function registerIpcHandlers(onDataChanged: (kind: DataKind) => void = ()
     return settings;
   });
 
-  ipcMain.handle("save-settings", (_event, settings: any) => {
+  ipcMain.handle("cloakiq:save-settings", (_event, settings: any) => {
     // Fix #7: validate settings is a plain object before saving
     if (settings && typeof settings === "object" && !Array.isArray(settings)) {
       store.set("settings", settings);
-      onDataChanged("settings");
     }
   });
 
   // History
-  ipcMain.handle("get-history", () => {
+  ipcMain.handle("cloakiq:get-history", () => {
     return store.get("history") || [];
   });
 
-  ipcMain.handle("save-history", (_event, history: any[]) => {
+  ipcMain.handle("cloakiq:save-history", (_event, history: any[]) => {
     // Fix: validate history is an array and cap at 30 items to keep store JSON lightweight
     if (Array.isArray(history)) {
       store.set("history", history.slice(0, 30));
-      onDataChanged("history");
     }
   });
 
   // Saved Profile
-  ipcMain.handle("get-saved-profile", () => {
+  ipcMain.handle("cloakiq:get-saved-profile", () => {
     return store.get("savedProfile") || null;
   });
 
-  ipcMain.handle("save-profile", (_event, profile: any) => {
+  ipcMain.handle("cloakiq:save-profile", (_event, profile: any) => {
     // Fix: validate profile is object or null
     if (profile === null || (profile && typeof profile === "object" && !Array.isArray(profile))) {
       store.set("savedProfile", profile);
-      onDataChanged("profile");
     }
   });
 
   // NVIDIA API proxy - bypass CORS
-  ipcMain.handle("nvidia-api-call", async (_event, { apiKey, body }: { apiKey: string; body: any }) => {
+  ipcMain.handle("cloakiq:nvidia-api-call", async (_event, { apiKey, body }: { apiKey: string; body: any }) => {
     return new Promise((resolve, reject) => {
       const postData = JSON.stringify(body);
       const options = {
@@ -223,7 +189,7 @@ export function registerIpcHandlers(onDataChanged: (kind: DataKind) => void = ()
   });
 
   // NVIDIA key test — cheap GET, no completion tokens spent, same CORS bypass as above
-  ipcMain.handle("nvidia-test-key", async (_event, { apiKey }: { apiKey: string }) => {
+  ipcMain.handle("cloakiq:nvidia-test-key", async (_event, { apiKey }: { apiKey: string }) => {
     return new Promise((resolve, reject) => {
       const options = {
         hostname: "integrate.api.nvidia.com",
@@ -252,7 +218,7 @@ export function registerIpcHandlers(onDataChanged: (kind: DataKind) => void = ()
   });
 
   // Anthropic API proxy - bypass CORS
-  ipcMain.handle("anthropic-api-call", async (_event, { apiKey, body }: { apiKey: string; body: any }) => {
+  ipcMain.handle("cloakiq:anthropic-api-call", async (_event, { apiKey, body }: { apiKey: string; body: any }) => {
     return new Promise((resolve, reject) => {
       const postData = JSON.stringify(body);
       const options = {

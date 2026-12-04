@@ -7,18 +7,18 @@ const config: Config = {
     extend: {
       colors: {
         accent: "#00FF88",
-        ghostly: {
-          50: "#f0f4ff",
-          100: "#dbe4ff",
-          200: "#bac8ff",
-          300: "#91a7ff",
-          400: "#748ffc",
-          500: "#5c7cfa",
-          600: "#4c6ef5",
-          700: "#4263eb",
-          800: "#3b5bdb",
-          900: "#364fc7",
-          950: "#1e3a8a",
+        cloak: {
+          50: "#f3f1ff",
+          100: "#e9e5ff",
+          200: "#d5cdff",
+          300: "#b7a8ff",
+          400: "#967cff",
+          500: "#7c6cff",
+          600: "#5b4df0",
+          700: "#4a3fd0",
+          800: "#3d34a8",
+          900: "#342e85",
+          950: "#1f1b52",
         },
         dark: {
           50: "#f8fafc",

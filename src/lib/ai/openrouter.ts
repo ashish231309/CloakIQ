@@ -85,8 +85,8 @@ export class OpenRouterProvider implements AIProvider {
       headers: {
         Authorization: `Bearer ${apiKey.trim()}`,
         "Content-Type": "application/json",
-        "HTTP-Referer": "https://ghostly.ai",
-        "X-Title": "Ghostly AI",
+        "HTTP-Referer": "https://github.com/ashish231309/CloakIQ",
+        "X-Title": "CloakIQ",
       },
       body: JSON.stringify({
         model: safeModel,

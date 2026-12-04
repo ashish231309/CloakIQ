@@ -1,5 +1,5 @@
 /**
- * Image compressor utility for Ghostly AI.
+ * Image compressor utility for CloakIQ.
  * Downscales full-res screenshots and re-encodes them as JPEG so the AI Vision
  * call isn't sending a multi-megabyte PNG.
  *

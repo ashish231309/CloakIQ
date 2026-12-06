@@ -10,11 +10,14 @@ export interface ChatMessage {
 
 const rawChunkerCode = `
 class RawChunker extends AudioWorkletProcessor {
-  constructor() {
+  constructor(options) {
     super();
     this.batch = [];
     this.batchSize = 0;
-    this.TARGET_SAMPLES = 4800;
+    // Frames are sent once this many samples have accumulated. 160 samples at
+    // 16 kHz is a 10 ms frame — the size the speech model expects. The
+    // old path sent 4,800 samples (100 ms at 48 kHz).
+    this.TARGET_SAMPLES = (options && options.processorOptions && options.processorOptions.target) || 4800;
   }
   process(inputs) {
     const input = inputs[0];
@@ -65,6 +68,10 @@ export function useInterviewAudio() {
   const [logs, setLogs] = useState<string[]>([]);
   const [isModelReady, setIsModelReady] = useState(false);
   const [statusWarning, setStatusWarning] = useState("");
+  // Counts the engine's own "the speaker has stopped" signals
+  // (Deepgram's UtteranceEnd message and speech_final on a final result).
+  // Home.tsx watches this to start the answer instead of waiting on a timer.
+  const [endOfSpeech, setEndOfSpeech] = useState(0);
   const downloadProgress = null;
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -86,6 +93,9 @@ export function useInterviewAudio() {
     (s) => s.settings.deepgramApiKey ?? import.meta.env.VITE_DEEPGRAM_API_KEY ?? ""
   );
   const deepgramLanguage = useStore((s) => s.settings.deepgramLanguage ?? "");
+  // Capture at 16 kHz in 10 ms frames. Falls back to the old path
+  // automatically when the browser refuses a 16 kHz AudioContext.
+  const audio16k = useStore((s) => s.settings.audio16k ?? true);
 
   // Watches for total silence right after starting — the #1 hard-to-diagnose
   // complaint cluster is "mic/audio not working", and system-audio loopback
@@ -210,9 +220,30 @@ export function useInterviewAudio() {
       addLog(`✔ System audio captured — ${sanitizeText(audioTracks[0].label || "loopback")}`);
       addLog("Tip: keep Zoom/Meet/Teams output on the same Windows default speaker/headset.");
 
-      const audioCtx = new window.AudioContext();
+      let audioCtx: AudioContext;
+      let targetSamples = 4800;
+      if (audio16k) {
+        try {
+          audioCtx = new window.AudioContext({ sampleRate: 16000 });
+          if (audioCtx.sampleRate === 16000) {
+            targetSamples = 160;
+          } else {
+            // The browser ignored the requested rate: close it and use the
+            // default path rather than send audio labelled with the wrong rate.
+            addLog(`[WARNING] AudioContext ignored 16 kHz (got ${audioCtx.sampleRate} Hz) — using the default path.`);
+            try { await audioCtx.close(); } catch { /* ignore */ }
+            audioCtx = new window.AudioContext();
+          }
+        } catch {
+          addLog("[WARNING] 16 kHz AudioContext refused — using the default path.");
+          audioCtx = new window.AudioContext();
+        }
+      } else {
+        audioCtx = new window.AudioContext();
+      }
       audioCtxRef.current = audioCtx;
       if (audioCtx.state === "suspended") await audioCtx.resume();
+      addLog(`Audio: ${audioCtx.sampleRate} Hz in ${Math.round((targetSamples / audioCtx.sampleRate) * 1000)} ms frames`);
 
       const blob = new Blob([rawChunkerCode], { type: "application/javascript" });
       const workletUrl = URL.createObjectURL(blob);
@@ -228,7 +259,10 @@ export function useInterviewAudio() {
           sample_rate: String(audioCtx.sampleRate),
           channels: "1",
           interim_results: "true",
-          utterance_end_ms: "1500",
+          // Deepgram advises at least 1000 ms (interim results arrive about
+          // once a second); 1100 ms is the earliest value that does not cut
+          // off a speaker who pauses mid-question.
+          utterance_end_ms: "1100",
           endpointing: "300",
           vad_events: "true",
           no_delay: "true",
@@ -257,7 +291,11 @@ export function useInterviewAudio() {
           if (!isMountedRef.current) return;
           try {
             const data = JSON.parse(ev.data);
-            if (data.type === "UtteranceEnd") return;
+            if (data.type === "UtteranceEnd") {
+              // The engine's own end-of-speech signal — used to be ignored.
+              setEndOfSpeech((n) => n + 1);
+              return;
+            }
             const alt = data.channel?.alternatives?.[0];
             const rawTranscript = alt?.transcript;
             if (!rawTranscript?.trim()) return;
@@ -271,6 +309,9 @@ export function useInterviewAudio() {
             } else {
               setLiveText(acc + (acc ? " " : "") + transcript);
             }
+            // speech_final marks the end of an utterance as the engine sees it
+            // (it fires once endpointing has closed the final segment).
+            if (data.speech_final) setEndOfSpeech((n) => n + 1);
           } catch { /* malformed JSON — ignore */ }
         };
 
@@ -324,7 +365,9 @@ export function useInterviewAudio() {
       compressor.ratio.value = 8;
       compressor.attack.value = 0.003;
       compressor.release.value = 0.18;
-      const workletNode = new AudioWorkletNode(audioCtx, "raw-chunker");
+      const workletNode = new AudioWorkletNode(audioCtx, "raw-chunker", {
+        processorOptions: { target: targetSamples },
+      });
       const sink = audioCtx.createGain();
       sink.gain.value = 0;
       source.connect(voiceBoost);
@@ -362,6 +405,7 @@ export function useInterviewAudio() {
       isRecordingRef.current = false;
       const safeErr = err instanceof Error ? sanitizeText(err.message) : "Unknown error";
       addLog(`[ERROR] ${safeErr}`);
+      console.error("[CloakIQ audio] could not start listening:", err);
       if (isMountedRef.current) setIsRecording(false);
       performCleanup();
       return false;
@@ -374,6 +418,7 @@ export function useInterviewAudio() {
       setIsRecording(false);
       setLiveText("");
       setStatusWarning("");
+      setEndOfSpeech(0);
     }
     dgAccumulatedRef.current = "";
     addLog("Stopped.");
@@ -395,6 +440,7 @@ export function useInterviewAudio() {
     isModelReady,
     downloadProgress,
     statusWarning,
+    endOfSpeech,
     startInterview,
     stopInterview,
     clearMessages,

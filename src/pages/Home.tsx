@@ -1,7 +1,11 @@
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useStore } from "../store/useStore";
-import { streamWithFallback, warmProviderConnection, describeFailure, type ProviderName } from "../lib/ai";
+import { streamWithFallback, streamWithHedge, warmProviderConnection, describeFailure, type AttemptInfo, type FallbackEvent, type ProviderName } from "../lib/ai";
+import { isQuestion } from "../lib/questionDetector";
+import { finalizeLatency, latencyFooter, recordLatency } from "../lib/latency";
+import { canAutoJump } from "../lib/autoJump";
+import type { LatencyRecord, QAPair } from "../store/useStore";
 import { activeProviderKey, isProviderDisabled, usableApiKeys } from "../lib/providerState";
 import { buildPrompt, buildLiveInterviewPrompt, buildChatPrompt, buildFollowUpPrompt } from "../lib/prompts";
 import { v4 as uuidv4 } from "uuid";
@@ -41,6 +45,8 @@ type QaPage = {
   answer: string;
   streaming: boolean;
   kind: "live" | "screen" | "follow-up";
+  /** Filled in as the answer arrives; drives the footer line. */
+  latency?: LatencyRecord;
 };
 
 /** Spoken answers are plain sentences, so they are shown the way they will be
@@ -164,6 +170,30 @@ export const Home: React.FC = () => {
   const [pages, setPages] = useState<QaPage[]>([]);
   const [pageIndex, setPageIndex] = useState(0);
   const jumpToIdRef = useRef<string | null>(null);
+  // The view may only move to a new automatic answer when the user is on
+  // the newest page and has not touched anything for two seconds.
+  const lastInteractionRef = useRef<number>(Date.now());
+  const pagesLenRef = useRef(0);
+  const pageIndexRef = useRef(0);
+  const settingsOpenRef = useRef(false);
+  useEffect(() => {
+    const mark = () => { lastInteractionRef.current = Date.now(); };
+    const opts = { capture: true, passive: true };
+    window.addEventListener("wheel", mark, opts);
+    window.addEventListener("keydown", mark, opts);
+    window.addEventListener("pointerdown", mark, opts);
+    window.addEventListener("touchstart", mark, opts);
+    // Scroll events do not bubble, but they do travel down the capture phase,
+    // so this one listener covers the answer body and the settings panel.
+    window.addEventListener("scroll", mark, opts);
+    return () => {
+      window.removeEventListener("wheel", mark, opts);
+      window.removeEventListener("keydown", mark, opts);
+      window.removeEventListener("pointerdown", mark, opts);
+      window.removeEventListener("touchstart", mark, opts);
+      window.removeEventListener("scroll", mark, opts);
+    };
+  }, []);
   // While a drag handle is held the pointer can travel outside the window; the
   // window must not fall back to click-through underneath it.
   const resizingRef = useRef(false);
@@ -181,7 +211,7 @@ export const Home: React.FC = () => {
   // ── Session tracking ────────────────────────────────────────────────────────
   const sessionStartRef   = useRef<number>(Date.now());
   const featuresUsedRef   = useRef<Set<"ai-answer" | "screen" | "chat">>(new Set());
-  const sessionQARef      = useRef<{ question: string; answer: string; feature: "ai-answer" | "screen" | "chat" | "follow-up"; timestamp: number }[]>([]);
+  const sessionQARef      = useRef<QAPair[]>([]);
   // Chat state
   const [chatMessages, setChatMessages] = useState<{ role: "user" | "assistant"; text: string }[]>([]);
   const [chatInput, setChatInput] = useState("");
@@ -228,6 +258,10 @@ export const Home: React.FC = () => {
     prompt: string;
     screenshot?: string;
     maxTokens: number;
+    /** When the question was detected. */
+    detectedAt: number;
+    /** The user asked for this answer (Send, screenshot, follow-up) rather than it being picked up automatically. */
+    explicit: boolean;
   }) => {
     const providerName = settings.activeProvider;
     const activeKey = activeProviderKey(settings);
@@ -256,39 +290,90 @@ export const Home: React.FC = () => {
     setError(null);
     setIsStreaming(true);
 
+    // ── What actually happened, and how long each step took ──────────────────
+    const requestAt = Date.now();
+    let firstTokenAt: number | null = null;
+    let attempt: AttemptInfo = { provider: providerName as ProviderName, model: settings.activeModel, attempt: 0 };
+    let answeredBy: AttemptInfo | null = null;
+    let fallbackReason = "";
+    let hedged = false;
+    const onFallback = (event: FallbackEvent) => {
+      fallbackReason = event.reason;
+      setFallbackNotice(
+        event.reason === "vision"
+          ? `👁️ ${event.from} can't see screenshots — this answer used ${event.to} instead.`
+          : `⚠️ ${describeFailure(event)} — this answer used ${event.to} instead.`,
+      );
+    };
+    const makeRecord = (doneAt: number | null, reason: string): LatencyRecord => {
+      const who = answeredBy ?? attempt;
+      return finalizeLatency({
+        id: page.id,
+        kind: page.kind,
+        detectedAt: page.detectedAt,
+        requestAt,
+        firstTokenAt,
+        doneAt,
+        provider: who.provider,
+        model: who.model,
+        fallback: who.attempt > 0,
+        reason,
+        hedged,
+      });
+    };
+
     try {
       const historyContext = sessionMessages.slice(-4).map((m) => ({ role: m.role, content: m.content }));
 
-      const stream = streamWithFallback(
-        providerName as ProviderName,
-        {
-          base64Image: page.screenshot,
-          prompt: page.prompt,
-          messages: historyContext,
-          model: settings.activeModel,
-          apiKey: activeKey,
-          mimeType: page.screenshot?.includes("image/jpeg") ? "image/jpeg" : "image/png",
-          maxTokens: page.maxTokens,
-          // Previously this AbortController only got checked between chunks
-          // inside the loop below (`if (signal.aborted) break`) — it never
-          // actually reached the network call, so a request that simply never
-          // received a response (not aborted, just stalled) would hang the
-          // await forever. Composed with a 60s hard timeout — generous enough
-          // that a normal (even slow) streaming answer won't hit it — so a
-          // genuinely stalled connection eventually fails instead of hanging.
-          signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]),
-          // Lets the fallback chain tell "the user stopped this" (never retried
-          // elsewhere) from "the 60s timeout fired" (retried).
-          userSignal: signal,
-        },
-        usableApiKeys(settings),
-        settings.autoSwitchProvider ?? true,
-        (event) => setFallbackNotice(
-          event.reason === "vision"
-            ? `👁️ ${event.from} can't see screenshots — this answer used ${event.to} instead.`
-            : `⚠️ ${describeFailure(event)} — this answer used ${event.to} instead.`,
-        ),
-      );
+      const requestOptions = {
+        base64Image: page.screenshot,
+        prompt: page.prompt,
+        messages: historyContext,
+        model: settings.activeModel,
+        apiKey: activeKey,
+        mimeType: page.screenshot?.includes("image/jpeg") ? "image/jpeg" : "image/png",
+        maxTokens: page.maxTokens,
+        // Previously this AbortController only got checked between chunks
+        // inside the loop below (`if (signal.aborted) break`) — it never
+        // actually reached the network call, so a request that simply never
+        // received a response (not aborted, just stalled) would hang the
+        // await forever. Composed with a 60s hard timeout — generous enough
+        // that a normal (even slow) streaming answer won't hit it — so a
+        // genuinely stalled connection eventually fails instead of hanging.
+        signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]),
+        // Lets the fallback chain tell "the user stopped this" (never retried
+        // elsewhere) from "the 60s timeout fired" (retried).
+        userSignal: signal,
+        // Live answers and follow-ups skip the model's hidden reasoning;
+        // Screen Analysis keeps medium effort because depth matters there.
+        reasoningEffort: page.kind === "screen" ? ("medium" as const) : ("low" as const),
+      };
+
+      // Hedge slow live and screen answers; chat and follow-ups never do.
+      const hedge = (page.kind === "live" || page.kind === "screen") && (settings.hedgeAnswers ?? true);
+      const stream = hedge
+        ? streamWithHedge(
+            providerName as ProviderName,
+            requestOptions,
+            usableApiKeys(settings),
+            settings.autoSwitchProvider ?? true,
+            {
+              onFallback,
+              modelSpeed: settings.modelSpeed,
+              onAttempt: (info) => { attempt = info; },
+              onHedge: () => { hedged = true; },
+              onWinner: (info) => { answeredBy = info; },
+            },
+          )
+        : streamWithFallback(
+            providerName as ProviderName,
+            requestOptions,
+            usableApiKeys(settings),
+            settings.autoSwitchProvider ?? true,
+            onFallback,
+            settings.modelSpeed,
+            (info) => { attempt = info; },
+          );
 
       let full = "";
       let pending = "";
@@ -308,6 +393,17 @@ export const Home: React.FC = () => {
 
       for await (const chunk of stream) {
         if (signal.aborted) break;
+        if (firstTokenAt === null) {
+          firstTokenAt = Date.now();
+          // An answer the user asked for is shown at once. An automatic
+          // one takes the view only when the user is on the newest page and
+          // has not interacted for two seconds; otherwise it waits behind the
+          // "N new" badge.
+          const onNewest = !settingsOpenRef.current && pagesLenRef.current - 1 - pageIndexRef.current <= 1;
+          if (page.explicit || canAutoJump({ enabled: settings.autoJumpAnswers ?? true, onNewest, idleMs: Date.now() - lastInteractionRef.current })) {
+            jumpToIdRef.current = page.id;
+          }
+        }
         full += chunk;
         pending += chunk;
         if (!flushTimer) flushTimer = setTimeout(flush, 50);
@@ -316,7 +412,10 @@ export const Home: React.FC = () => {
 
       if (signal.aborted) { dropEmpty(); return; }
 
-      setPages(prev => prev.map(p => (p.id === page.id ? { ...p, streaming: false } : p)));
+      const doneAt = Date.now();
+      const record = makeRecord(doneAt, fallbackReason || (hedged ? "hedge" : "ok"));
+      recordLatency(record);
+      setPages(prev => prev.map(p => (p.id === page.id ? { ...p, streaming: false, latency: record } : p)));
 
       // Track feature used
       if (page.kind === "live") featuresUsedRef.current.add("ai-answer");
@@ -324,11 +423,12 @@ export const Home: React.FC = () => {
 
       // Save Q&A to session history
       const questionText = page.question || "Screen Analysis";
-      sessionQARef.current.push({ question: questionText, answer: full, feature: page.kind === "live" ? "ai-answer" : page.kind, timestamp: Date.now() });
+      sessionQARef.current.push({ question: questionText, answer: full, feature: page.kind === "live" ? "ai-answer" : page.kind, timestamp: Date.now(), latency: record });
       addSessionMessage({ id: uuidv4(), role: "user", content: questionText, screenshotBase64: page.screenshot });
       addSessionMessage({ id: uuidv4(), role: "assistant", content: full });
     } catch (err) {
       if (signal.aborted) { dropEmpty(); return; }
+      recordLatency(makeRecord(Date.now(), "failed"));
       setError(err instanceof Error ? err.message : "AI streaming failed");
       dropEmpty();
     } finally {
@@ -343,24 +443,48 @@ export const Home: React.FC = () => {
     kind: QaPage["kind"],
     question: string,
     prompt: string,
-    opts?: { screenshot?: string; maxTokens?: number; jump?: boolean },
+    opts?: { screenshot?: string; maxTokens?: number; jump?: boolean; detectedAt?: number },
   ) => {
     const id = uuidv4();
     if (opts?.jump) jumpToIdRef.current = id;
     setPages(prev => [...prev, { id, question, answer: "", streaming: true, kind }]);
-    void runAnswer({ id, kind, question, prompt, screenshot: opts?.screenshot, maxTokens: opts?.maxTokens ?? 800 });
+    void runAnswer({
+      id, kind, question, prompt,
+      screenshot: opts?.screenshot,
+      maxTokens: opts?.maxTokens ?? 800,
+      detectedAt: opts?.detectedAt ?? Date.now(),
+      explicit: !!opts?.jump,
+    });
   }, [runAnswer]);
 
   // Answer something the interviewer said. 600 tokens is far more than a spoken
   // answer needs and stops a runaway response from streaming forever.
-  const askLive = useCallback((question: string, jump: boolean) => {
-    addPage("live", question, buildLiveInterviewPrompt(question, interviewSession), { maxTokens: 600, jump });
+  // `detectedAt` is when the question was detected (the engine's end-of-speech
+  // or the last transcript change) so the latency log can show the real wait.
+  const askLive = useCallback((question: string, jump: boolean, detectedAt?: number) => {
+    addPage("live", question, buildLiveInterviewPrompt(question, interviewSession), { maxTokens: 600, jump, detectedAt });
   }, [addPage, interviewSession]);
 
-  // ── Auto AI: answer once the interviewer stops speaking ───────────────────
-  const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastLiveTextRef = useRef("");
-  // Stable refs so the timer below never sees a stale closure.
+  // ── Auto AI: answer once the interviewer stops speaking ─────────────────────
+  // Two triggers, both gated by the question detector:
+  //   • the engine's own end-of-speech (UtteranceEnd / speech_final), plus a
+  //     400 ms grace period — new words during the grace cancel it;
+  //   • a 3-second idle timer, re-armed on every transcript change, for when
+  //     the engine sends no end-of-speech at all.
+  const graceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const endPendingRef = useRef(false);
+  const lastEndRef = useRef(0);
+  const lastTextRef = useRef("");
+  const endAtRef = useRef(0);
+  const lastTextAtRef = useRef(0);
+  // What the interviewer said that was not a question. Kept (capped) so the
+  // next real question still has its context, and so Ctrl+0 can send it.
+  const contextRef = useRef("");
+  const END_GRACE_MS = 400;
+  const IDLE_FALLBACK_MS = 3000;
+  const CONTEXT_CHARS = 600;
+  // Stable refs so the timers never see a stale closure.
   const askLiveRef = useRef(askLive);
   useEffect(() => { askLiveRef.current = askLive; }, [askLive]);
   const liveActiveRef = useRef(liveActive);
@@ -368,39 +492,64 @@ export const Home: React.FC = () => {
   const isStreamingRef = useRef(isStreaming);
   useEffect(() => { isStreamingRef.current = isStreaming; }, [isStreaming]);
 
+  // The timers below must see the transcript as it is when they fire, not as
+  // it was when they were armed.
+  const liveTextRef = useRef("");
+  liveTextRef.current = audio.liveText;
+
   useEffect(() => {
-    if (!liveActive || !autoAI || isStreaming) return;
+    if (graceTimerRef.current) { clearTimeout(graceTimerRef.current); graceTimerRef.current = null; }
+    if (idleTimerRef.current) { clearTimeout(idleTimerRef.current); idleTimerRef.current = null; }
+
     const text = audio.liveText.trim();
-    if (!text || text === lastLiveTextRef.current) return;
-    lastLiveTextRef.current = text;
+    const textChanged = text !== lastTextRef.current;
+    const endEvent = audio.endOfSpeech !== lastEndRef.current;
+    if (textChanged) {
+      lastTextRef.current = text;
+      lastTextAtRef.current = Date.now();
+    }
+    if (endEvent) {
+      lastEndRef.current = audio.endOfSpeech;
+      endAtRef.current = Date.now();
+    }
+    // An end-of-speech is pending when one has just arrived (the engine's
+    // speech_final normally arrives together with the final words, so that
+    // counts), or when one arrived while an answer was still being written.
+    // Words that arrive afterwards cancel it: the speaker had not finished.
+    endPendingRef.current = endEvent || (endPendingRef.current && !textChanged && !!text);
 
-    if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-    const endsWithQuestion = text.includes("?");
-    const silenceDelay = endsWithQuestion ? 800 : 2200;
+    if (!liveActive || !autoAI || !text) return;
+    // An answer is still being written: leave the transcript alone. This
+    // effect re-runs when streaming ends and re-arms what is pending.
+    if (isStreaming) return;
 
-    silenceTimerRef.current = setTimeout(() => {
-      if (!liveActiveRef.current) return;
-      if (isStreamingRef.current) {
-        // An answer is still being written. Leave the transcript alone and let
-        // the effect re-arm as soon as streaming ends.
-        lastLiveTextRef.current = "";
+    const fire = (detectedAt: number) => {
+      if (!liveActiveRef.current || isStreamingRef.current) return;
+      const current = liveTextRef.current.trim();
+      if (!current) return;
+      audio.clearLiveText();
+      lastTextRef.current = "";
+      endPendingRef.current = false;
+      if (!isQuestion(current)) {
+        // Small talk or a statement — not worth a model call. Keep it as
+        // context for the next question (capped) and wait for more speech.
+        const kept = `${contextRef.current} ${current}`.trim();
+        contextRef.current = kept.length > CONTEXT_CHARS ? kept.slice(-CONTEXT_CHARS) : kept;
         return;
       }
-      const current = audio.liveText.trim();
-      if (!current) return;
+      const question = contextRef.current ? `${contextRef.current}\n${current}` : current;
+      contextRef.current = "";
+      // Not an explicit jump: the answer is generated in the background, and
+      // The auto-jump rule decides whether it takes the view.
+      askLiveRef.current(question, false, detectedAt);
+    };
 
-      // Filter out short filler interjections (< 4 words unless ends with ?)
-      const words = current.split(/\s+/).filter(Boolean);
-      if (words.length < 4 && !current.endsWith("?")) return;
-
-      audio.clearLiveText();
-      // Not a jump: the answer is generated in the background and the screen
-      // keeps showing whatever the user is reading until they press Ctrl+N.
-      askLiveRef.current(current, false);
-    }, silenceDelay);
-
-    return () => { if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current); };
-  }, [audio.liveText, liveActive, autoAI, isStreaming]);
+    if (endPendingRef.current) {
+      endPendingRef.current = false;
+      graceTimerRef.current = setTimeout(() => fire(endAtRef.current), END_GRACE_MS);
+    }
+    idleTimerRef.current = setTimeout(() => fire(lastTextAtRef.current), IDLE_FALLBACK_MS);
+  }, [audio.liveText, audio.endOfSpeech, liveActive, autoAI, isStreaming]);
 
   // ── Toggle Live Mode (AI Answer tab click) ──────────────────────────────────
   const handleToggleLive = useCallback(async () => {
@@ -416,7 +565,7 @@ export const Home: React.FC = () => {
       return;
     }
     // Answers already on screen stay where they are; the user may still be reading.
-    lastLiveTextRef.current = "";
+    contextRef.current = "";
     setLiveActive(true);
     // Used to fire-and-forget this — if capture genuinely failed to start
     // (getDisplayMedia rejected, zero audio tracks), liveActive stayed stuck
@@ -430,12 +579,16 @@ export const Home: React.FC = () => {
   }, [liveActive, audio, setError]);
 
   // ── Send to AI — answer what is being said right now, and show it ───────────
+  // Ctrl+0 always asks, whatever the question detector thought. When nothing
+  // is being said right now it sends what was last set aside as context.
   const handleManualSend = useCallback(() => {
-    const t = audio.liveText.trim();
+    const t = audio.liveText.trim() || contextRef.current;
     if (!t) return;
     audio.clearLiveText();
-    lastLiveTextRef.current = "";
-    askLive(t, true);
+    contextRef.current = "";
+    lastTextRef.current = "";
+    endPendingRef.current = false;
+    askLive(t, true, Date.now());
   }, [audio, askLive]);
 
   // ── Ctrl+N — go to the newest answer ────────────────────────────────────────
@@ -447,6 +600,7 @@ export const Home: React.FC = () => {
 
   // ── Screen Analysis ─────────────────────────────────────────────────────────
   const handleScreenAnalysis = useCallback(async () => {
+    const detectedAt = Date.now();
     try {
       // A screenshot request takes over from whatever is being generated.
       if (abortControllerRef.current) {
@@ -467,7 +621,7 @@ export const Home: React.FC = () => {
       // description / profile — this used to be omitted here, so Screen
       // Analysis silently ignored any custom instructions the user set in
       // Interview Setup (only the live "AI Answer" path included them).
-      addPage("screen", "", buildPrompt(interviewSession), { screenshot: compressedB64, maxTokens: 1400, jump: true });
+      addPage("screen", "", buildPrompt(interviewSession), { screenshot: compressedB64, maxTokens: 1400, jump: true, detectedAt });
     } catch { setError("Failed to capture screen."); }
   }, [addPage, setError, liveActive, audio, setIsStreaming, interviewSession]);
 
@@ -498,6 +652,9 @@ export const Home: React.FC = () => {
   const totalPages = pages.length;
   // Clamp so a removed page can never leave the view on a blank screen.
   const safePageIndex = Math.min(pageIndex, Math.max(0, totalPages - 1));
+  pagesLenRef.current = totalPages;
+  pageIndexRef.current = safePageIndex;
+  settingsOpenRef.current = settingsOpen;
   const activePage = pages[safePageIndex] ?? null;
   // Answers that arrived after the one on screen — the "N new" badge.
   const newerCount = totalPages - 1 - safePageIndex;
@@ -534,7 +691,7 @@ export const Home: React.FC = () => {
     const q = text.trim();
     if (!q) return;
     setFollowUpText("");
-    addPage("follow-up", q, buildFollowUpPrompt(q, interviewSession), { maxTokens: 700, jump: true });
+    addPage("follow-up", q, buildFollowUpPrompt(q, interviewSession), { maxTokens: 700, jump: true, detectedAt: Date.now() });
   }, [addPage, interviewSession]);
 
   const saveSessionToHistory = useCallback(async () => {
@@ -573,8 +730,11 @@ export const Home: React.FC = () => {
     abortControllerRef.current?.abort();
     // Fix: null out ref after abort to prevent double-abort
     abortControllerRef.current = null;
-    if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-    lastLiveTextRef.current = "";
+    if (graceTimerRef.current) clearTimeout(graceTimerRef.current);
+    if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+    endPendingRef.current = false;
+    lastTextRef.current = "";
+    contextRef.current = "";
     setIsStreaming(false);
     resetSession();
     audio.stopInterview();
@@ -598,6 +758,7 @@ export const Home: React.FC = () => {
   const handleChatSend = useCallback(async (text: string) => {
     if (!text.trim() || chatStreaming) return;
     featuresUsedRef.current.add("chat");
+    const detectedAt = Date.now();
     const userMsg = { role: "user" as const, text: text.trim() };
     setChatMessages(prev => [...prev, userMsg]);
     setChatInput("");
@@ -615,6 +776,25 @@ export const Home: React.FC = () => {
       return;
     }
 
+    // Chat answers are timed too (they are never hedged).
+    const requestAt = Date.now();
+    let firstTokenAt: number | null = null;
+    let attempt: AttemptInfo = { provider: settings.activeProvider as ProviderName, model: settings.activeModel, attempt: 0 };
+    let fallbackReason = "";
+    const chatRecord = (doneAt: number | null, reason: string): LatencyRecord => finalizeLatency({
+      id: uuidv4(),
+      kind: "chat",
+      detectedAt,
+      requestAt,
+      firstTokenAt,
+      doneAt,
+      provider: attempt.provider,
+      model: attempt.model,
+      fallback: attempt.attempt > 0,
+      reason,
+      hedged: false,
+    });
+
     try {
       const history = chatMessages.slice(-8).map(m => ({ role: m.role, content: m.text }));
       const stream = streamWithFallback(
@@ -625,14 +805,22 @@ export const Home: React.FC = () => {
           // main AI-answer path — chat has no cancel button, so this timeout
           // is its only way out of a dead request.
           signal: AbortSignal.timeout(60000),
+          // Chat keeps medium reasoning effort: depth matters more than
+          // the first word here.
+          reasoningEffort: "medium",
         },
         usableApiKeys(settings),
         settings.autoSwitchProvider ?? true,
-        (event) => setFallbackNotice(
-          event.reason === "vision"
-            ? `👁️ ${event.from} can't see screenshots — this answer used ${event.to} instead.`
-            : `⚠️ ${describeFailure(event)} — this answer used ${event.to} instead.`,
-        ),
+        (event) => {
+          fallbackReason = event.reason;
+          setFallbackNotice(
+            event.reason === "vision"
+              ? `👁️ ${event.from} can't see screenshots — this answer used ${event.to} instead.`
+              : `⚠️ ${describeFailure(event)} — this answer used ${event.to} instead.`,
+          );
+        },
+        settings.modelSpeed,
+        (info) => { attempt = info; },
       );
 
       let full = "";
@@ -650,6 +838,7 @@ export const Home: React.FC = () => {
       };
       setChatMessages(prev => [...prev, { role: "assistant", text: "" }]);
       for await (const chunk of stream) {
+        if (firstTokenAt === null) firstTokenAt = Date.now();
         full += chunk;
         pending += chunk;
         if (!flushTimer) flushTimer = setTimeout(flush, 50);
@@ -660,8 +849,11 @@ export const Home: React.FC = () => {
         { role: "assistant", text: full },
       ]);
       // Save chat Q&A to session history
-      sessionQARef.current.push({ question: text.trim(), answer: full, feature: "chat", timestamp: Date.now() });
+      const record = chatRecord(Date.now(), fallbackReason || "ok");
+      recordLatency(record);
+      sessionQARef.current.push({ question: text.trim(), answer: full, feature: "chat", timestamp: Date.now(), latency: record });
     } catch (err) {
+      recordLatency(chatRecord(Date.now(), "failed"));
       setChatMessages(prev => [...prev, { role: "assistant", text: `Error: ${err instanceof Error ? err.message : "AI failed"}` }]);
     } finally {
       setChatStreaming(false);
@@ -721,7 +913,7 @@ export const Home: React.FC = () => {
       const shots = pendingShotsRef.current;
       if (shots.length > 0) {
         pendingShotsRef.current = [];
-        addPage("screen", "", buildPrompt(interviewSession), { screenshot: shots[shots.length - 1], maxTokens: 1400, jump: true });
+        addPage("screen", "", buildPrompt(interviewSession), { screenshot: shots[shots.length - 1], maxTokens: 1400, jump: true, detectedAt: Date.now() });
         return;
       }
       const said = audio.liveText.trim();
@@ -1079,6 +1271,12 @@ export const Home: React.FC = () => {
                           )}
                         </div>
                         <div ref={answerEndRef} />
+                        {/* How long this answer took: "0.9 s · groq". */}
+                        {activePage?.latency && !activePage.streaming && (
+                          <p className="mt-2 text-[9.5px] font-mono text-white/25" title={`${activePage.latency.model} · ${activePage.latency.reason}`}>
+                            {latencyFooter(activePage.latency)}
+                          </p>
+                        )}
                       </div>
                     </motion.div>
                   )}

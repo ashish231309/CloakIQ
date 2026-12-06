@@ -1,11 +1,37 @@
 import { create } from "zustand";
 import type { ProviderName } from "../lib/ai";
 
+/** How long each step of one answer took (see lib/latency.ts). */
+export interface LatencyRecord {
+  id: string;
+  kind: "live" | "screen" | "follow-up" | "chat";
+  /** When the question was detected (live: the engine's end-of-speech; screen: the capture; chat/follow-up: the send). */
+  detectedAt: number;
+  /** When the request was handed to the provider. */
+  requestAt: number;
+  /** When the first token reached the screen; null when no token ever arrived. */
+  firstTokenAt: number | null;
+  doneAt: number | null;
+  provider: string;
+  model: string;
+  /** A different provider than the chosen one answered. */
+  fallback: boolean;
+  /** "ok", or why it switched: "quota" | "error" | "vision" | "hedge" | "failed". */
+  reason: string;
+  /** A second, parallel request was started because the first was slow. */
+  hedged: boolean;
+  // Derived, filled by finalizeLatency().
+  firstTokenMs: number | null;
+  totalMs: number | null;
+  detectToRequestMs: number;
+}
+
 export interface QAPair {
   question: string;
   answer: string;
   feature: "ai-answer" | "screen" | "chat" | "follow-up";
   timestamp: number;
+  latency?: LatencyRecord;
 }
 
 export interface Solution {
@@ -84,6 +110,23 @@ export interface Settings {
   opacity?: number;
   autoAI?: boolean;
   autoScroll?: boolean;
+  // Move to a new automatic answer when the user is on the newest page and
+  // has not touched anything for two seconds. Off = the old behaviour (the
+  // answer waits behind the "N new" badge until Ctrl+N).
+  autoJumpAnswers?: boolean;
+  // Start a second request when the first has shown nothing after three
+  // seconds, and keep whichever answers first. Live and screen answers only.
+  hedgeAnswers?: boolean;
+  // Capture at 16 kHz in 10 ms frames (the rate the speech model expects)
+  // instead of the context rate in 100 ms frames. Falls back automatically if
+  // the browser refuses a 16 kHz context.
+  audio16k?: boolean;
+  // Measured time to first token in ms per model, keyed "provider:model"
+  // (see lib/ai/speed.ts). Filled in when a key is tested.
+  modelSpeed?: Record<string, number>;
+  // Providers whose model the user picked by hand. The "fastest good"
+  // default only applies to the others.
+  modelChosen?: Record<string, boolean>;
 }
 
 interface CloakStore {
@@ -151,6 +194,10 @@ export const useStore = create<CloakStore>((set) => ({
     opacity: 1,
     autoAI: true,
     autoScroll: true,
+    autoJumpAnswers: true,
+    hedgeAnswers: true,
+    audio16k: true,
+    modelSpeed: {},
   },
 
   setAppScreen: (appScreen) => set({ appScreen }),

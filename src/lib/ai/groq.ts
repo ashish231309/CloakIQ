@@ -21,7 +21,7 @@ export class GroqProvider implements AIProvider {
   }
 
   async *streamSolution(options: AIRequestOptions): AsyncGenerator<string> {
-    const { base64Image, prompt, messages = [], model, apiKey, maxTokens = 4096, signal } = options;
+    const { base64Image, prompt, messages = [], model, apiKey, maxTokens = 4096, signal, reasoningEffort } = options;
 
     const apiMessages: any[] = messages.map((m) => ({
       role: m.role,
@@ -57,6 +57,12 @@ export class GroqProvider implements AIProvider {
             temperature: 0.5,
             stream: true,
             messages: apiMessages,
+            // gpt-oss models think before they answer, and that hidden
+            // reasoning delays the first word and eats into the answer budget.
+            // They accept "low", "medium" or "high" and reject anything else
+            // with a 400, so it is only ever sent to them. Live answers ask for
+            // "low"; Screen Analysis and Chat keep "medium".
+            ...(reasoningEffort && model.includes("gpt-oss") ? { reasoning_effort: reasoningEffort } : {}),
           }),
           signal,
         },

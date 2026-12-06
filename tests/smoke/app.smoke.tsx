@@ -62,8 +62,11 @@ class NoopObserver {
 }
 g.ResizeObserver = window.ResizeObserver = NoopObserver as any;
 g.IntersectionObserver = window.IntersectionObserver = NoopObserver as any;
-(window as any).URL.createObjectURL = () => "blob:stub";
-(window as any).URL.revokeObjectURL = () => {};
+// The audio hook uses the bare `URL` global (Node's), not window.URL.
+for (const url of [(window as any).URL, g.URL]) {
+  url.createObjectURL = () => "blob:stub";
+  url.revokeObjectURL = () => {};
+}
 
 // ── Electron bridge stub ─────────────────────────────────────────────────────
 type Listener = (...args: any[]) => void;
@@ -125,8 +128,91 @@ const bridge: Record<string, any> = {
 };
 (window as any).cloakiq = bridge;
 
+// ── Audio / WebSocket stubs (live transcription) ─────────────────────────────
+// jsdom has no media stack. These stand in for getDisplayMedia, the
+// AudioContext + worklet and the Deepgram socket so the live path — the
+// engine's end-of-speech trigger, the question detector, auto-jump and the
+// 16 kHz capture — runs for real against the bundled app.
+const sockets: FakeSocket[] = [];
+const contexts: FakeAudioContext[] = [];
+const workletOptions: any[] = [];
+let refuse16k = false;
+
+class FakeSocket {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSING = 2;
+  static CLOSED = 3;
+  readyState = 0;
+  url: string;
+  protocols: unknown;
+  onopen: ((ev: unknown) => void) | null = null;
+  onmessage: ((ev: { data: string }) => void) | null = null;
+  onerror: ((ev: unknown) => void) | null = null;
+  onclose: ((ev: unknown) => void) | null = null;
+  sent: unknown[] = [];
+  constructor(url: string, protocols: unknown) {
+    this.url = url;
+    this.protocols = protocols;
+    sockets.push(this);
+    setTimeout(() => { this.readyState = FakeSocket.OPEN; this.onopen?.({}); }, 0);
+  }
+  send(data: unknown) { this.sent.push(data); }
+  close() { this.readyState = FakeSocket.CLOSED; }
+}
+g.WebSocket = (window as any).WebSocket = FakeSocket;
+
+const fakeNode = () => ({
+  gain: { value: 1 }, threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 },
+  attack: { value: 0 }, release: { value: 0 },
+  connect() {}, disconnect() {},
+});
+class FakeAudioContext {
+  sampleRate: number;
+  state = "running";
+  destination = {};
+  audioWorklet = { addModule: async () => {} };
+  constructor(opts?: { sampleRate?: number }) {
+    if (opts?.sampleRate && refuse16k) throw new Error("NotSupportedError: 16 kHz refused");
+    this.sampleRate = opts?.sampleRate ?? 48000;
+    contexts.push(this);
+  }
+  async resume() {}
+  async close() { this.state = "closed"; }
+  createMediaStreamSource() { return fakeNode(); }
+  createGain() { return fakeNode(); }
+  createDynamicsCompressor() { return fakeNode(); }
+}
+g.AudioContext = (window as any).AudioContext = FakeAudioContext;
+class FakeAudioWorkletNode {
+  port = { onmessage: null as ((e: { data: { type: string; buffer: ArrayBuffer } }) => void) | null, postMessage() {} };
+  constructor(_ctx: unknown, _name: string, options: any) { workletOptions.push(options); }
+  connect() {}
+}
+g.AudioWorkletNode = (window as any).AudioWorkletNode = FakeAudioWorkletNode;
+class FakeMediaStream {
+  tracks: any[];
+  constructor(tracks: any[]) { this.tracks = tracks; }
+  getTracks() { return this.tracks; }
+  getAudioTracks() { return this.tracks; }
+  getVideoTracks() { return []; }
+}
+g.MediaStream = (window as any).MediaStream = FakeMediaStream;
+const loopbackTrack = { label: "loopback", stop() {} };
+Object.defineProperty(g.navigator, "mediaDevices", {
+  configurable: true,
+  value: {
+    getDisplayMedia: async () => ({
+      getVideoTracks: () => [{ stop() {} }],
+      getAudioTracks: () => [loopbackTrack],
+      getTracks: () => [loopbackTrack],
+    }),
+  },
+});
+
 // ── Network stub ─────────────────────────────────────────────────────────────
 const fetched: string[] = [];
+const bodies: { url: string; body: string }[] = [];
 type Reply = { status?: number; chunks?: string[]; body?: string; delayMs?: number };
 let nextReplies: Reply[] = [];
 
@@ -141,6 +227,7 @@ function sse(chunks: string[]): string {
 g.fetch = window.fetch = async (input: any, init: any = {}) => {
   const url = typeof input === "string" ? input : String(input?.url ?? input);
   fetched.push(url);
+  if (typeof init?.body === "string") bodies.push({ url, body: init.body });
   if (init?.method === "HEAD") return new Response("", { status: 200 });
   if (url.includes("api.groq.com")) {
     const reply = nextReplies.shift() ?? { chunks: ["ok"] };
@@ -289,6 +376,92 @@ check("a 500 on the chosen provider falls back to the next one", await waitFor("
 check("the switch notice says which provider failed and why", /Groq error 500 — this answer used gemini instead/.test(text()));
 check("the failed provider's own error is not shown as a failure", !text().includes("server on fire"));
 
+// 5c. Live mode. The engine's end-of-speech starts the answer, small talk
+//     is ignored, a new automatic answer takes the view when the user is
+//     idle on the newest page, audio is captured at 16 kHz in 10 ms
+//     frames and live answers ask for low reasoning.
+const say = async (transcript: string, opts: { speechFinal?: boolean; final?: boolean } = {}) => {
+  const socket = sockets[sockets.length - 1];
+  await act(async () => {
+    socket.onmessage?.({
+      data: JSON.stringify({
+        channel: { alternatives: [{ transcript }] },
+        is_final: opts.final ?? true,
+        speech_final: !!opts.speechFinal,
+      }),
+    });
+  });
+};
+const utteranceEnd = async () => {
+  const socket = sockets[sockets.length - 1];
+  await act(async () => { socket.onmessage?.({ data: JSON.stringify({ type: "UtteranceEnd" }) }); });
+};
+const lastGroqBody = () => bodies.filter((b) => b.url.includes("api.groq.com")).at(-1)?.body ?? "";
+
+await click(byTitle("AI Answer"));
+check("live mode starts listening", await waitFor("Listening for interviewer", () => text().includes("Listening for interviewer")));
+check("the transcription socket opened", await waitFor("socket open", () => sockets.length > 0 && sockets[0].readyState === FakeSocket.OPEN));
+check("audio is captured at 16 kHz in 10 ms frames", contexts[0]?.sampleRate === 16000 && workletOptions[0]?.processorOptions?.target === 160);
+check("the socket is told the real sample rate and a 1100 ms utterance end", /sample_rate=16000/.test(sockets[0]?.url ?? "") && /utterance_end_ms=1100/.test(sockets[0]?.url ?? ""));
+
+// Small talk: the detector rejects it, so no model call is made.
+{
+  const before = fetched.length;
+  await say("okay thanks", { speechFinal: true });
+  await act(async () => { await sleep(700); });
+  check("small talk does not trigger a request", fetched.length === before);
+}
+
+// A real question, closed by the engine's own speech_final. The user has been
+// idle for two seconds, so the answer takes the view.
+await act(async () => { await sleep(2100); });
+nextReplies = [{ chunks: ["A ", "live ", "answer"] }];
+await say("what is a closure", { speechFinal: true });
+check("the engine's end-of-speech starts the answer", await waitFor("A live answer", () => text().includes("A live answer")));
+check("the new automatic answer takes the view", text().includes("4 / 4"));
+check("the answer footer shows the time and provider", /\d\.\d s · groq/.test(text()));
+check("live answers ask for low reasoning", lastGroqBody().includes('"reasoning_effort":"low"'));
+
+// While the user is interacting the answer waits behind the "N new" badge.
+await act(async () => { window.dispatchEvent(new window.WheelEvent("wheel", { bubbles: true })); });
+nextReplies = [{ chunks: ["Second ", "live ", "answer"] }];
+await say("why do we need indexes", { speechFinal: true });
+check("an answer that arrives mid-interaction waits behind the badge", await waitFor("1 new", () => text().includes("1 new")));
+check("the pager stays on the page being read", text().includes("4 / 5"));
+await act(async () => { emit("next-question"); });
+check("Ctrl+N goes to the newest answer", await waitFor("Second live answer", () => text().includes("Second live answer")));
+
+// The UtteranceEnd message (no speech_final) is the second end-of-speech
+// signal. The user has been idle for two seconds again, so the answer takes
+// the view.
+await act(async () => { await sleep(2100); });
+nextReplies = [{ chunks: ["Third ", "live ", "answer"] }];
+await say("how does garbage collection work", { final: true });
+await utteranceEnd();
+check("an UtteranceEnd message starts the answer too", await waitFor("Third live answer", () => text().includes("Third live answer")));
+check("the pager shows the newest answer", text().includes("6 / 6"));
+
+// Nothing from the engine: the 3-second idle timer still fires.
+nextReplies = [{ chunks: ["Fourth ", "live ", "answer"] }];
+await say("tell me about your last project", { final: false });
+check("the idle timer answers when the engine sends nothing", await waitFor("Fourth live answer", () => text().includes("Fourth live answer"), 6000));
+
+// Audio fallbacks: the setting off, and a browser that refuses a 16 kHz context.
+await click(byTitle("AI Answer"));
+check("live mode stops", await waitFor("Stop gone", () => !byText("button", "Stop")));
+await act(async () => { useStore.getState().updateSettings({ audio16k: false }); });
+await click(byTitle("AI Answer"));
+check("with the setting off the old capture path is used", await waitFor("second socket", () => sockets.length > 1) && contexts.at(-1)?.sampleRate === 48000 && workletOptions.at(-1)?.processorOptions?.target === 4800 && /sample_rate=48000/.test(sockets.at(-1)?.url ?? ""));
+await click(byTitle("AI Answer"));
+check("live mode stops again", await waitFor("Stop gone", () => !byText("button", "Stop")));
+refuse16k = true;
+await act(async () => { useStore.getState().updateSettings({ audio16k: true }); });
+await click(byTitle("AI Answer"));
+check("a refused 16 kHz context falls back automatically", await waitFor("third socket", () => sockets.length > 2) && contexts.at(-1)?.sampleRate === 48000 && workletOptions.at(-1)?.processorOptions?.target === 4800);
+refuse16k = false;
+await click(byTitle("AI Answer"));
+check("live mode stops for good", await waitFor("Stop gone", () => !byText("button", "Stop")));
+
 // 6. Chat tab keeps its own thread.
 await click(byTitle("Chat"));
 check("chat panel opens", await waitFor("Chat with CloakIQ", () => text().includes("Chat with CloakIQ")));
@@ -297,6 +470,7 @@ await type(byPlaceholder("Ask CloakIQ anything"), "hello chat");
 await submit(byPlaceholder("Ask CloakIQ anything"));
 check("chat answer appears", await waitFor("Chat reply", () => text().includes("Chat reply")));
 check("chat echoes the question", text().includes("hello chat"));
+check("chat keeps medium reasoning", lastGroqBody().includes('"reasoning_effort":"medium"'));
 
 // 7. Settings open over the interview without unmounting it.
 await click(byTitle("Settings"));
@@ -305,6 +479,10 @@ await click(byText("button", "More"));
 check("settings show the app version", await waitFor("Version 3.5.2", () => text().includes("Version 3.5.2")));
 
 // 8. No update UI and no request to a release host.
+// 8. The speed log lists the calls made so far, with a median.
+check("settings show the speed log", text().includes("Speed log") && /Median first word \d/.test(text()));
+check("settings show the speed toggles", ["Show new answers automatically", "Hedge slow answers", "16 kHz audio capture"].every((t) => text().includes(t)));
+
 const body = text();
 check("no update banner", !/Update Available|Downloading Update|Restart & Install|Checking for updates/i.test(body));
 check("no start-up request to GitHub", !fetched.some((u) => /github\.com|githubusercontent/.test(u)));

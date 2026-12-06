@@ -8,6 +8,7 @@ import { GrokProvider } from "./grok";
 import type { AIProvider, AIRequestOptions, ProviderName } from "./types";
 import { isRateLimitError, apiErrorStatus } from "./types";
 import { failureFingerprint, isStickyStatus, isUnhealthy, markUnhealthy } from "./health";
+import { providerSpeed, type ModelSpeed } from "./speed";
 
 export type { ProviderName } from "./types";
 
@@ -44,6 +45,14 @@ const FALLBACK_ORDER: ProviderName[] = ["gemini", "groq", "openrouter", "nvidia"
 // request that carries an image, every provider that CAN see it is tried
 // before any that cannot.
 const VISION_INCAPABLE: ReadonlySet<ProviderName> = new Set(["groq", "nvidia"]);
+
+/** Which provider and model a request was actually handed to. */
+export interface AttemptInfo {
+  provider: ProviderName;
+  model: string;
+  /** 0 for the chosen provider, 1+ for each stand-in after it. */
+  attempt: number;
+}
 
 export interface FallbackEvent {
   from: ProviderName;
@@ -127,20 +136,22 @@ export function describeFailure(event: FallbackEvent): string {
  * ten minutes (see health.ts) and sorted behind the healthy ones, so later
  * answers go straight to a provider that works.
  */
-export async function* streamWithFallback(
+/**
+ * The order providers are tried in for one request: the chosen provider first,
+ * then — if auto-switch is on — every other configured provider, with a
+ * screenshot-capable provider always ahead of a blind one and a provider that
+ * recently failed with a sticky status (401/403/404) moved to the back.
+ */
+export function candidateOrder(
   primaryName: ProviderName,
   options: AIRequestOptions,
   apiKeys: Record<string, string>,
   enabled: boolean,
-  onFallback?: (event: FallbackEvent) => void,
-  /** Measured first-token time per provider in ms. Providers
-   *  without a measurement keep the default order. */
-  modelSpeed?: Record<string, number>,
-): AsyncGenerator<string> {
+  modelSpeed?: ModelSpeed,
+): ProviderName[] {
   const hasImage = !!options.base64Image;
   const isConfigured = (name: ProviderName) => !!apiKeys[name]?.trim();
 
-  // ── Candidates ────────────────────────────────────────────────────────────
   // The chosen provider first; then, if auto-switch is on, every other
   // configured provider. With auto-switch off the only exception is the
   // vision rescue below.
@@ -148,7 +159,8 @@ export async function* streamWithFallback(
   // Measured first-token time decides the order among the stand-ins; a
   // provider without a measurement goes after the measured ones.
   if (modelSpeed) {
-    others.sort((a, b) => (modelSpeed[a] ?? Number.MAX_SAFE_INTEGER) - (modelSpeed[b] ?? Number.MAX_SAFE_INTEGER));
+    const speedOf = (name: ProviderName) => providerSpeed(modelSpeed, name) ?? Number.MAX_SAFE_INTEGER;
+    others.sort((a, b) => speedOf(a) - speedOf(b));
   }
   let candidates: ProviderName[] = [primaryName];
   if (enabled) {
@@ -176,7 +188,23 @@ export async function* streamWithFallback(
     const sick = candidates.filter((name) => isUnhealthy(name, fingerprint(name)));
     candidates = [...healthy, ...sick];
   }
+  return candidates;
+}
 
+export async function* streamWithFallback(
+  primaryName: ProviderName,
+  options: AIRequestOptions,
+  apiKeys: Record<string, string>,
+  enabled: boolean,
+  onFallback?: (event: FallbackEvent) => void,
+  /** Measured first-token time per model in ms, keyed "provider:model"
+   * Stand-ins without a measurement keep the default order. */
+  modelSpeed?: ModelSpeed,
+  /** Called for every provider a request is handed to, before it is sent. */
+  onAttempt?: (info: AttemptInfo) => void,
+): AsyncGenerator<string> {
+  const hasImage = !!options.base64Image;
+  const candidates = candidateOrder(primaryName, options, apiKeys, enabled, modelSpeed);
   const configuredCount = candidates.length;
 
   // A vision reroute is announced before the first request goes out.
@@ -197,6 +225,7 @@ export async function* streamWithFallback(
     const isPrimary = name === primaryName;
     const model = isPrimary ? options.model : provider.listModels()[0];
     let yieldedAny = false;
+    onAttempt?.({ provider: name, model, attempt: i });
     try {
       const stream = provider.streamSolution({ ...options, apiKey: apiKeys[name], model });
       for await (const chunk of stream) {
@@ -230,6 +259,180 @@ export async function* streamWithFallback(
         status,
       });
     }
+  }
+}
+
+export interface HedgeOptions {
+  onFallback?: (event: FallbackEvent) => void;
+  modelSpeed?: ModelSpeed;
+  onAttempt?: (info: AttemptInfo) => void;
+  /** Start a second request when no first token has arrived after this many
+   *  milliseconds. Default 3000. */
+  hedgeAfterMs?: number;
+  /** A second request was started. */
+  onHedge?: (info: AttemptInfo) => void;
+  /** The request that produced the first token won; the other was aborted. */
+  onWinner?: (info: AttemptInfo & { hedged: boolean }) => void;
+}
+
+type RaceItem = { racer: 0 | 1; value?: string; error?: unknown; done?: boolean };
+
+function combineSignals(a: AbortSignal | undefined, b: AbortSignal): AbortSignal {
+  return a ? AbortSignal.any([a, b]) : b;
+}
+
+/**
+ * Caps the wait when the chosen provider is slow.
+ *
+ * The normal request goes out through streamWithFallback. If no first token
+ * has arrived after `hedgeAfterMs` (3 s by default), a second, identical
+ * request is started — to the next provider in the candidate order when one is
+ * configured, otherwise to the same provider — and whichever produces a token
+ * first wins; the other is aborted at that moment. Text from the loser is
+ * never shown, so an answer can never contain two interleaved texts.
+ *
+ * A failure is not hedged: once the first request has failed, the fallback
+ * chain is already doing the retrying and a second racer would only double the
+ * load. Only the caller decides where hedging applies (live and screen
+ * answers, never chat or follow-ups).
+ */
+export async function* streamWithHedge(
+  primaryName: ProviderName,
+  options: AIRequestOptions,
+  apiKeys: Record<string, string>,
+  enabled: boolean,
+  cfg: HedgeOptions = {},
+): AsyncGenerator<string> {
+  const hedgeAfterMs = cfg.hedgeAfterMs ?? 3000;
+  const order = candidateOrder(primaryName, options, apiKeys, enabled, cfg.modelSpeed);
+  // The next provider that can actually take this request — a screenshot is
+  // never hedged to a provider that cannot see it. When nothing else qualifies
+  // the hedge repeats whatever the first request is using.
+  const canTake = (name: ProviderName) => !options.base64Image || !VISION_INCAPABLE.has(name);
+  const hedgeName: ProviderName = order.slice(1).find(canTake) ?? order[0] ?? primaryName;
+  const hedgeModel = hedgeName === primaryName ? options.model : getProvider(hedgeName).listModels()[0];
+
+  const ctrlA = new AbortController();
+  const ctrlB = new AbortController();
+
+  const queue: RaceItem[] = [];
+  let wake: (() => void) | null = null;
+  const push = (item: RaceItem) => {
+    queue.push(item);
+    const w = wake;
+    wake = null;
+    w?.();
+  };
+
+  let winner: -1 | 0 | 1 = -1;
+  const finished: [boolean, boolean] = [false, false];
+  let startedB = false;
+  let firstError: unknown = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  // The latest attempt of racer A, so the winner report knows what A was on.
+  let attemptA: AttemptInfo = { provider: primaryName, model: options.model, attempt: 0 };
+
+  const stopTimer = () => {
+    if (timer) { clearTimeout(timer); timer = null; }
+  };
+
+  const startB = () => {
+    if (startedB || finished[0] || winner !== -1) return;
+    startedB = true;
+    const info: AttemptInfo = { provider: hedgeName, model: hedgeModel, attempt: 1 };
+    cfg.onHedge?.(info);
+    void pump(1);
+  };
+
+  const pump = (r: 0 | 1): Promise<void> => {
+    const stream = r === 0
+      ? streamWithFallback(
+          primaryName,
+          {
+            ...options,
+            signal: combineSignals(options.signal, ctrlA.signal),
+            // Aborting the loser must not make its chain fall back elsewhere.
+            userSignal: combineSignals(options.userSignal, ctrlA.signal),
+          },
+          apiKeys,
+          enabled,
+          (event) => {
+            // A failure is a fallback, not a hedge. (A vision reroute is not a
+            // failure — it happens before anything is sent.)
+            if (event.reason !== "vision") stopTimer();
+            cfg.onFallback?.(event);
+          },
+          cfg.modelSpeed,
+          (info) => { attemptA = info; cfg.onAttempt?.(info); },
+        )
+      : getProvider(hedgeName).streamSolution({
+          ...options,
+          apiKey: apiKeys[hedgeName],
+          model: hedgeModel,
+          signal: combineSignals(options.signal, ctrlB.signal),
+        });
+    return (async () => {
+      try {
+        for await (const chunk of stream) push({ racer: r, value: chunk });
+        finished[r] = true;
+        push({ racer: r, done: true });
+      } catch (err) {
+        finished[r] = true;
+        push({ racer: r, error: err });
+      }
+    })();
+  };
+
+  timer = setTimeout(startB, hedgeAfterMs);
+  void pump(0);
+
+  try {
+    for (;;) {
+      while (queue.length === 0) {
+        await new Promise<void>((resolve) => { wake = resolve; });
+      }
+      const item = queue.shift()!;
+      const r = item.racer;
+      // Once one racer has won, anything from the other is discarded.
+      if (winner !== -1 && r !== winner) continue;
+
+      if (item.error !== undefined) {
+        // The racer that was already answering failed: that is the real error,
+        // and nothing else may take over an answer that has started.
+        if (winner === r) throw item.error;
+        if (r === 0 && firstError === null) firstError = item.error;
+        if (!startedB) {
+          // Failed before any token and before the hedge: the fallback chain
+          // has already exhausted its options, so this is the real error.
+          stopTimer();
+          throw item.error;
+        }
+        if (finished[0] && finished[1]) throw firstError ?? item.error;
+        continue;
+      }
+
+      if (item.done) {
+        if (winner === r) return;
+        // A racer that ends without a token: the other one may still answer.
+        if (!startedB || (finished[0] && finished[1])) {
+          if (firstError !== null) throw firstError;
+          return;
+        }
+        continue;
+      }
+
+      if (winner === -1) {
+        winner = r;
+        stopTimer();
+        (r === 0 ? ctrlB : ctrlA).abort();
+        cfg.onWinner?.(r === 0 ? { ...attemptA, hedged: startedB } : { provider: hedgeName, model: hedgeModel, attempt: 1, hedged: true });
+      }
+      yield item.value!;
+    }
+  } finally {
+    stopTimer();
+    ctrlA.abort();
+    ctrlB.abort();
   }
 }
 

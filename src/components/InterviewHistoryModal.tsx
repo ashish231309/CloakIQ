@@ -1,11 +1,15 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { formatSeconds, medianFirstToken } from "../lib/latency";
+import type { LatencyRecord } from "../store/useStore";
 
 interface QAPair {
   question: string;
   answer: string;
   feature: "ai-answer" | "screen" | "chat" | "follow-up";
   timestamp: number;
+  // Measured timings for this exchange (absent on older saved sessions).
+  latency?: LatencyRecord;
 }
 
 interface InterviewRecord {
@@ -477,6 +481,8 @@ const DetailView: React.FC<{
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const tone = typeStyle(record.interviewType);
   const qaCount = record.qaHistory?.length || 0;
+  // Median time from request to first word across this session.
+  const medianFirstWord = medianFirstToken((record.qaHistory || []).map((qa) => qa.latency).filter((l): l is LatencyRecord => !!l));
 
   const copyText = async (text: string, idx: number) => {
     try {
@@ -498,10 +504,11 @@ const DetailView: React.FC<{
     <div className="p-4 flex flex-col gap-4">
       {/* ── Session summary ── */}
       <div className="rounded-[20px] p-3.5 flex flex-col gap-3.5" style={{ background: SURFACE, border: `1px solid ${BORDER}` }}>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 gap-2">
           <StatTile icon="⏱" label="Duration" value={formatDuration(record.durationSeconds) || "—"} />
           <StatTile icon="💬" label="Exchanges" value={qaCount} />
           <StatTile icon="📂" label="Type" value={tone.label} valueColor={tone.color} />
+          <StatTile icon="⚡" label="Median first word" value={formatSeconds(medianFirstWord)} />
         </div>
 
         <div className="grid grid-cols-2 gap-x-6 gap-y-3 pt-3" style={{ borderTop: `1px solid ${BORDER}` }}>

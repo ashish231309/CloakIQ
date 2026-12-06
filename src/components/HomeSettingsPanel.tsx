@@ -6,6 +6,9 @@ import { REMAPPABLE_SHORTCUTS, formatAccelerator, keyEventToAccelerator } from "
 import { isProviderDisabled, withoutDisabled } from "../lib/providerState";
 import { AudioDiagnostics } from "./AudioDiagnostics";
 import { CloakLogo } from "./CloakLogo";
+import { SpeedLog } from "./SpeedLog";
+import { getModelSpeed, pickFastestGood, speedBand, speedLabel } from "../lib/ai/speed";
+import { applyFastestDefault, markModelChosen, timeProviderModels } from "../lib/modelTiming";
 
 // Light-theme Settings reachable straight from HomePage — API Keys (with a
 // per-provider Active switch), Keyboard Shortcuts, and app info in one place a
@@ -189,9 +192,22 @@ function ResultLine({ test, okHint }: { test: TestState; okHint?: string }) {
 
 // Inline (not a native <select>): a native popup is a separate OS widget, which
 // fights with this window's click-through toggling when the pointer moves onto it.
-function ModelPicker({ provider, value, onChange }: { provider: AIProviderConfig; value: string; onChange: (m: string) => void }) {
+function ModelPicker({ provider, value, onChange, speed }: {
+  provider: AIProviderConfig;
+  value: string;
+  onChange: (m: string) => void;
+  speed?: Record<string, number>;
+}) {
   const [open, setOpen] = useState(false);
   const label = provider.modelLabels[value] || value;
+  const currentMs = getModelSpeed(speed, provider.id, value);
+  const fastest = pickFastestGood(provider.id, provider.models, speed, provider.modelQuality);
+  const fastestMs = fastest ? getModelSpeed(speed, provider.id, fastest) : null;
+  const canGoFaster = !!fastest && fastest !== value && fastestMs !== null && (currentMs === null || fastestMs < currentMs);
+  const bandColor = (ms: number | null) => {
+    const band = speedBand(ms);
+    return band === "fast" ? GREEN : band === "balanced" ? AMBER : band === "slow" ? RED : FAINT;
+  };
   return (
     <div>
       <button
@@ -201,7 +217,10 @@ function ModelPicker({ provider, value, onChange }: { provider: AIProviderConfig
         style={{ background: "#fff", border: `1px solid ${open ? ACCENT_BORDER : BORDER}`, color: INK }}
       >
         <span className="truncate text-left"><span style={{ color: FAINT }}>Model · </span>{label}</span>
-        <span style={{ color: FAINT }}><Chevron open={open} /></span>
+        <span className="shrink-0 flex items-center gap-1.5">
+          {currentMs !== null && <span className="text-[9px] font-bold" style={{ color: bandColor(currentMs) }}>{speedLabel(currentMs)}</span>}
+          <span style={{ color: FAINT }}><Chevron open={open} /></span>
+        </span>
       </button>
       <AnimatePresence initial={false}>
         {open && (
@@ -210,9 +229,10 @@ function ModelPicker({ provider, value, onChange }: { provider: AIProviderConfig
             transition={{ duration: 0.18, ease: "easeInOut" }}
             className="overflow-hidden"
           >
-            <div className="mt-1.5 rounded-xl p-1 max-h-[148px] overflow-y-auto" style={{ background: "#fff", border: `1px solid ${BORDER}`, scrollbarWidth: "thin" }}>
+            <div className="mt-1.5 rounded-xl p-1 max-h-[168px] overflow-y-auto" style={{ background: "#fff", border: `1px solid ${BORDER}`, scrollbarWidth: "thin" }}>
               {provider.models.map((m) => {
                 const sel = m === value;
+                const ms = getModelSpeed(speed, provider.id, m);
                 return (
                   <button
                     key={m}
@@ -221,7 +241,11 @@ function ModelPicker({ provider, value, onChange }: { provider: AIProviderConfig
                     style={{ color: sel ? ACCENT : INK, background: sel ? ACCENT_BG : undefined }}
                   >
                     <span className="truncate">{provider.modelLabels[m] || m}</span>
-                    {sel && <span className="shrink-0">✓</span>}
+                    <span className="shrink-0 flex items-center gap-1.5">
+                      {/* The measured first-token time, never a guess. */}
+                      <span className="text-[9px] font-bold" style={{ color: bandColor(ms) }}>{speedLabel(ms)}</span>
+                      {sel && <span>✓</span>}
+                    </span>
                   </button>
                 );
               })}
@@ -229,6 +253,15 @@ function ModelPicker({ provider, value, onChange }: { provider: AIProviderConfig
           </motion.div>
         )}
       </AnimatePresence>
+      {canGoFaster && (
+        <button
+          onClick={() => onChange(fastest!)}
+          className="mt-1.5 text-[9.5px] font-bold hover:underline"
+          style={{ color: ACCENT }}
+        >
+          Use fastest: {provider.modelLabels[fastest!] || fastest} · {speedLabel(fastestMs)}
+        </button>
+      )}
     </div>
   );
 }
@@ -246,6 +279,8 @@ interface ProviderCardProps {
   onKeyChange: (v: string) => void;
   model: string;
   onModelChange: (m: string) => void;
+  speed?: Record<string, number>;
+  timing?: string;
   test: TestState;
   onTest: () => void;
   onActivate: () => void;
@@ -253,7 +288,7 @@ interface ProviderCardProps {
 }
 
 const ProviderCard: React.FC<ProviderCardProps> = ({
-  p, state, isOpen, onToggle, apiKey, showKey, onToggleShow, onKeyChange, model, onModelChange, test, onTest, onActivate, onDeactivate,
+  p, state, isOpen, onToggle, apiKey, showKey, onToggleShow, onKeyChange, model, onModelChange, speed, timing, test, onTest, onActivate, onDeactivate,
 }) => {
   const hasKey = state !== "empty";
   const [nudge, setNudge] = useState(false);
@@ -385,10 +420,15 @@ const ProviderCard: React.FC<ProviderCardProps> = ({
               </div>
 
               <ResultLine test={test} okHint={state === "active" ? undefined : "press Activate to use it"} />
+              {timing && (
+                <p className="text-[9.5px] font-bold flex items-center gap-1.5" style={{ color: SUBTLE }}>
+                  <Spinner size={9} /> {timing}
+                </p>
+              )}
 
               <p className="text-[9.5px] font-semibold leading-snug px-0.5 transition-colors" style={{ color: hint.color }}>{hint.text}</p>
 
-              {hasKey && <ModelPicker provider={p} value={model} onChange={onModelChange} />}
+              {hasKey && <ModelPicker provider={p} value={model} onChange={onModelChange} speed={speed} />}
             </div>
           </motion.div>
         )}
@@ -458,6 +498,8 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
   const [showKeys, setShowKeys] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
   const [testStatus, setTestStatus] = useState<Record<string, TestState>>({});
+  // Progress of the model timing that follows a successful key test.
+  const [timing, setTiming] = useState<Record<string, string>>({});
   const runTest = async (providerId: string, apiKey: string) => {
     if (!apiKey.trim()) {
       setTestStatus((prev) => ({ ...prev, [providerId]: { status: "invalid", message: "Enter an API key first" } }));
@@ -466,6 +508,18 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
     setTestStatus((prev) => ({ ...prev, [providerId]: { status: "testing" } }));
     const result = await testApiKey(providerId, apiKey, selModel[providerId]);
     setTestStatus((prev) => ({ ...prev, [providerId]: result }));
+    const p = AI_PROVIDERS.find((x) => x.id === providerId);
+    if (result.status === "valid" && p) {
+      // Time a tiny prompt against every model of this provider so the picker
+      // can label them by measured speed, then make the fastest good one the
+      // live default unless a model was chosen by hand.
+      const speed = await timeProviderModels(p, apiKey, (text) =>
+        setTiming((prev) => ({ ...prev, [providerId]: text })),
+      );
+      const switched = applyFastestDefault(p, speed);
+      if (switched) setSelModel((prev) => ({ ...prev, [providerId]: switched }));
+      persist();
+    }
   };
 
   const onDeepgramChange = (v: string) => {
@@ -513,6 +567,9 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
 
   const onModelChange = (id: string, m: string) => {
     setSelModel((prev) => ({ ...prev, [id]: m }));
+    const p = AI_PROVIDERS.find((x) => x.id === id);
+    // A model picked by hand is never replaced by the fastest-good default.
+    if (p) markModelChosen(p);
     if (id === useStore.getState().settings.activeProvider) updateSettings({ activeModel: m });
     persist();
   };
@@ -778,6 +835,8 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                       onKeyChange={(v) => onKeyChange(p.id, v)}
                       model={selModel[p.id] || p.models[0]}
                       onModelChange={(m) => onModelChange(p.id, m)}
+                      speed={settings.modelSpeed}
+                      timing={timing[p.id]}
                       test={testStatus[p.id] || { status: "idle" }}
                       onTest={() => runTest(p.id, aiKeys[p.id] || "")}
                       onActivate={() => activate(p.id)}
@@ -890,6 +949,43 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                     style={{ accentColor: ACCENT }}
                   />
                 </div>
+
+                {/* Speed settings — every one of these can be turned off without a rebuild. */}
+                <div className="flex flex-col gap-2">
+                  <SectionLabel>⚡ Answer speed</SectionLabel>
+                  {([
+                    {
+                      key: "autoJumpAnswers" as const,
+                      title: "Show new answers automatically",
+                      text: "When an answer picked up from the conversation arrives, move to it if you are on the newest answer and have not touched anything for 2 seconds. Off: it waits behind the “N new” badge until Ctrl+N.",
+                    },
+                    {
+                      key: "hedgeAnswers" as const,
+                      title: "Hedge slow answers",
+                      text: "If a live or screen answer has shown nothing after 3 seconds, a second request starts and whichever answers first wins. Uses more tokens on slow answers.",
+                    },
+                    {
+                      key: "audio16k" as const,
+                      title: "16 kHz audio capture",
+                      text: "Send speech at the rate the speech model expects, in 10 ms frames, so transcripts finalise sooner. Falls back to the previous path automatically if the device refuses.",
+                    },
+                  ]).map((item) => (
+                    <div key={item.key} className="rounded-2xl px-3.5 py-3 flex items-center gap-3" style={{ background: PANEL_BG, border: `1px solid ${BORDER}` }}>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-bold" style={{ color: INK }}>{item.title}</p>
+                        <p className="text-[9.5px] font-medium leading-snug mt-0.5" style={{ color: FAINT }}>{item.text}</p>
+                      </div>
+                      <Switch
+                        on={settings[item.key] ?? true}
+                        label={item.title}
+                        onChange={(v) => { updateSettings({ [item.key]: v }); persist(); }}
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                {/* The last 50 answer calls with their measured timings. */}
+                <SpeedLog />
 
                 <button
                   onClick={() => setShowDiagnostics(true)}

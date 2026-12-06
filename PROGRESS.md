@@ -128,3 +128,68 @@ failure before the first token, not only on HTTP 429.
 | Smoke tests | 25 pass, 0 fail (adds: 500 falls back and says why; all-fail shows the first cause and lists the rest) |
 | Bundle | pass |
 | Stealth guard | pass |
+
+## Faster live answers
+
+Every step is covered by a test.
+
+- **Per-answer latency log.** `src/lib/latency.ts` (new) keeps a rolling
+  log of the last 50 calls (`detectedAt`, `requestAt`, `firstTokenAt`,
+  `doneAt`, provider, model, `fallback`, `reason`, `hedged`) with derived
+  `firstTokenMs`, `totalMs`, `detectToRequestMs`, a median and the footer text.
+  `src/store/useStore.ts` gains `LatencyRecord`; each `QAPair` in the session
+  list and in history carries its record. The answer card shows “0.9 s · groq”;
+  `src/components/SpeedLog.tsx` (new) lists the last 50 calls with the median
+  in Settings → More; the history session summary shows “Median first word”.
+  Chat answers are recorded too.
+- **No hidden reasoning on the default path.** `src/lib/ai/groq.ts` sends
+  `reasoning_effort` to gpt-oss models only (anything else is a 400). Live
+  answers and follow-ups send `low`; Screen Analysis and Chat keep `medium`.
+- **React to the engine's end-of-speech.** `useInterviewAudio` now counts
+  Deepgram's `UtteranceEnd` and `speech_final` (`endOfSpeech`) and
+  `utterance_end_ms` is 1100. `Home.tsx` starts the answer 400 ms after
+  end-of-speech when the text passes the detector; new words during the grace
+  period cancel it; a 3-second idle timer, re-armed on every transcript
+  change, still fires when the engine sends nothing.
+- **Question detector.** `src/lib/questionDetector.ts` (new): question
+  mark or question opener (English and Hinglish), task prompts, at least four
+  words, fillers rejected, statements that merely contain “question” rejected,
+  conversational lead-ins stripped. 66 sample sentences in
+  `tests/questionDetector.test.ts`. Non-questions are kept (capped at 600
+  characters) as context for the next question and for Ctrl+0.
+- **Show the answer when it arrives.** Setting `autoJumpAnswers` (default
+  on): a new automatic answer takes the view when the user is on the newest
+  page and has not scrolled or interacted for 2 s; otherwise it waits behind
+  the “N new” badge. Rule in `src/lib/autoJump.ts` (new).
+- **A fast default with speed labels.** `src/lib/ai/speed.ts` and
+  `src/lib/ai/measure.ts` (new): after a key is tested, a tiny prompt is timed
+  against every model of that provider and the first-token time is stored in
+  `settings.modelSpeed` (keyed `provider:model`). Labels: Fast < 800 ms,
+  Balanced 800–1600 ms, Slow > 1600 ms, with the measured value. Unless a
+  model was chosen by hand (`settings.modelChosen`), the live default becomes
+  the fastest measured standard-quality model; Settings offers “Use fastest”.
+- **16 kHz audio in 10 ms frames.** The AudioContext is created at
+  16 kHz and the worklet target is 160 samples (was 4,800); Deepgram is told
+  the real context rate. Setting `audio16k` (default on). If the browser
+  refuses or ignores 16 kHz, the previous path is used automatically.
+- **Hedge slow answers.** `streamWithHedge` in `src/lib/ai/index.ts`:
+  after 3 s without a first token a second identical request starts (next
+  configured provider that can take the request, otherwise the same one);
+  the first token wins and the loser is aborted, so two texts can never
+  interleave. Never after a failure; live and screen answers only; setting
+  `hedgeAnswers` (default on).
+- `streamWithFallback` now reports every attempt (`onAttempt`) and orders
+  stand-ins by measured speed; `candidateOrder` is shared with the hedge.
+
+| Check | Result |
+| --- | --- |
+| Type-check | pass |
+| Unit tests | 66 pass, 0 fail (23 fallback incl. the health memory, 8 stealth, 11 hedge, 5 detector, 8 speed, 6 latency, 5 auto-jump) |
+| Smoke tests | 48 pass, 0 fail (adds the live path: end-of-speech trigger, small talk ignored, auto-jump and badge, UtteranceEnd, idle timer, 16 kHz and its two fallbacks, reasoning effort, footer, speed log) |
+| Bundle | pass |
+| Stealth guard | pass (4 markers, no updater, no native dialogs) |
+
+Not measurable in this environment (no access to the model providers): how
+much sooner the first token arrives with low reasoning, and the ten-question
+blind comparison that confirms the default model. Both need a real key on a
+Windows machine.

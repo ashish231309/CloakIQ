@@ -210,8 +210,20 @@ Object.defineProperty(g.navigator, "mediaDevices", {
   },
 });
 
+// The hook schedules its keepalive with setInterval; record the timers so
+// the test can fire one without waiting ten seconds.
+const intervals: { fn: () => void; ms: number }[] = [];
+{
+  const original = g.setInterval.bind(g);
+  g.setInterval = (window as any).setInterval = (fn: () => void, ms?: number, ...rest: any[]) => {
+    intervals.push({ fn, ms: ms ?? 0 });
+    return original(fn, ms, ...rest);
+  };
+}
+
 // ── Network stub ─────────────────────────────────────────────────────────────
 const fetched: string[] = [];
+const heads: string[] = [];
 const bodies: { url: string; body: string }[] = [];
 type Reply = { status?: number; chunks?: string[]; body?: string; delayMs?: number };
 let nextReplies: Reply[] = [];
@@ -228,9 +240,13 @@ g.fetch = window.fetch = async (input: any, init: any = {}) => {
   const url = typeof input === "string" ? input : String(input?.url ?? input);
   fetched.push(url);
   if (typeof init?.body === "string") bodies.push({ url, body: init.body });
-  if (init?.method === "HEAD") return new Response("", { status: 200 });
+  if (init?.method === "HEAD") {
+    heads.push(url);
+    return new Response("", { status: 200 });
+  }
   if (url.includes("api.groq.com")) {
     const reply = nextReplies.shift() ?? { chunks: ["ok"] };
+    if (reply.delayMs) await sleep(reply.delayMs);
     const text = reply.body ?? sse(reply.chunks ?? ["ok"]);
     return new Response(text, {
       status: reply.status ?? 200,
@@ -329,11 +345,16 @@ console.log("CloakIQ smoke suite");
 // 1. The splash screen hands over to the home screen.
 check("home screen appears after the splash", await waitFor("Start Interview", () => text().includes("Start Interview")));
 check("home screen needs no account", text().includes("No account needed"));
+check("nothing is contacted before an interview starts", fetched.length === 0);
 
 // 2. Entering the interview shows the ready state.
 await act(async () => { useStore.getState().setAppScreen("interview"); });
 check("interview screen shows the ready state", await waitFor("CloakIQ is ready", () => text().includes("CloakIQ is ready")));
 check("pager is empty before any answer", text().includes("—"));
+check(
+  "entering an interview warms every configured provider",
+  heads.some((u) => u.includes("api.groq.com")) && heads.some((u) => u.includes("generativelanguage.googleapis.com")),
+);
 
 // 3. A follow-up question streams an answer into page 1.
 nextReplies = [{ chunks: ["Hello ", "streaming ", "world"] }];
@@ -370,9 +391,16 @@ nextReplies = [
   { status: 500, body: JSON.stringify({ error: { message: "server on fire" } }) },
   { chunks: ["Gemini ", "saved ", "the answer"] },
 ];
-await type(byPlaceholder("Ask AI anything"), "what happens when groq fails");
-await submit(byPlaceholder("Ask AI anything"));
-check("a 500 on the chosen provider falls back to the next one", await waitFor("Gemini saved the answer", () => text().includes("Gemini saved the answer")));
+{
+  const warmBefore = heads.filter((u) => u.includes("generativelanguage")).length;
+  await type(byPlaceholder("Ask AI anything"), "what happens when groq fails");
+  await submit(byPlaceholder("Ask AI anything"));
+  check("a 500 on the chosen provider falls back to the next one", await waitFor("Gemini saved the answer", () => text().includes("Gemini saved the answer")));
+  check(
+    "the fallback warms the provider that is about to answer",
+    heads.filter((u) => u.includes("generativelanguage")).length === warmBefore + 1,
+  );
+}
 check("the switch notice says which provider failed and why", /Groq error 500 — this answer used gemini instead/.test(text()));
 check("the failed provider's own error is not shown as a failure", !text().includes("server on fire"));
 
@@ -397,6 +425,11 @@ const utteranceEnd = async () => {
   await act(async () => { socket.onmessage?.({ data: JSON.stringify({ type: "UtteranceEnd" }) }); });
 };
 const lastGroqBody = () => bodies.filter((b) => b.url.includes("api.groq.com")).at(-1)?.body ?? "";
+const chip = () => document.querySelector('[data-testid="live-state-chip"]')?.textContent?.trim() ?? "";
+const strip = () => document.querySelector('[data-testid="live-transcript"]')?.textContent ?? "";
+const countIn = (needle: string) => strip().split(needle).length - 1;
+const marker = () => document.querySelector<HTMLElement>('[data-testid="live-question-marker"]');
+const forming = () => document.querySelector('[data-testid="forming-label"]');
 
 await click(byTitle("AI Answer"));
 check("live mode starts listening", await waitFor("Listening for interviewer", () => text().includes("Listening for interviewer")));
@@ -404,12 +437,26 @@ check("the transcription socket opened", await waitFor("socket open", () => sock
 check("audio is captured at 16 kHz in 10 ms frames", contexts[0]?.sampleRate === 16000 && workletOptions[0]?.processorOptions?.target === 160);
 check("the socket is told the real sample rate and a 1100 ms utterance end", /sample_rate=16000/.test(sockets[0]?.url ?? "") && /utterance_end_ms=1100/.test(sockets[0]?.url ?? ""));
 
+// The live bar says what it is doing.
+check("the live bar says listening", chip() === "Listening");
+
+// A keepalive goes out every ten seconds.
+{
+  const keepalive = intervals.find((i) => i.ms === 10000);
+  check("a keepalive is scheduled every ten seconds", !!keepalive);
+  const before = sockets[0].sent.length;
+  await act(async () => { keepalive?.fn(); });
+  check("the keepalive is sent on the socket", sockets[0].sent.slice(before).some((m) => String(m).includes('"KeepAlive"')));
+}
+
 // Small talk: the detector rejects it, so no model call is made.
 {
   const before = fetched.length;
   await say("okay thanks", { speechFinal: true });
   await act(async () => { await sleep(700); });
   check("small talk does not trigger a request", fetched.length === before);
+  // Only a detected question carries the accent marker.
+  check("small talk carries no question marker", !marker());
 }
 
 // A real question, closed by the engine's own speech_final. The user has been
@@ -417,8 +464,19 @@ check("the socket is told the real sample rate and a 1100 ms utterance end", /sa
 await act(async () => { await sleep(2100); });
 nextReplies = [{ chunks: ["A ", "live ", "answer"] }];
 await say("what is a closure", { speechFinal: true });
+// The detected question is marked with the accent colour.
+check("a detected question is marked with the accent colour", marker()?.textContent === "Q" && marker()?.style.color === "rgb(167, 139, 250)");
+// The question was shown on its own page while it was being formed.
+check("the question already has its page before the answer", text().includes("4 / 4") && chip() === "Forming question");
 check("the engine's end-of-speech starts the answer", await waitFor("A live answer", () => text().includes("A live answer")));
 check("the new automatic answer takes the view", text().includes("4 / 4"));
+check("the answer replaces the forming label", !forming());
+// The live prompt is the trimmed one.
+check(
+  "the live prompt is trimmed",
+  !lastGroqBody().includes("HOW TO USE THE RESUME FACTS") && !lastGroqBody().includes("INTERVIEW CONTEXT") && lastGroqBody().length < 4800,
+  `length ${lastGroqBody().length}`,
+);
 check("the answer footer shows the time and provider", /\d\.\d s · groq/.test(text()));
 check("live answers ask for low reasoning", lastGroqBody().includes('"reasoning_effort":"low"'));
 
@@ -435,16 +493,101 @@ check("Ctrl+N goes to the newest answer", await waitFor("Second live answer", ()
 // signal. The user has been idle for two seconds again, so the answer takes
 // the view.
 await act(async () => { await sleep(2100); });
-nextReplies = [{ chunks: ["Third ", "live ", "answer"] }];
+nextReplies = [{ chunks: ["Third ", "live ", "answer"], delayMs: 500 }];
 await say("how does garbage collection work", { final: true });
+// While the question is being formed its words sit on a page of their own.
+check("a question being formed gets its own page", await waitFor("forming page", () => !!forming()));
+check("the forming page shows the words so far", text().includes("how does garbage collection work"));
+check("the live bar says forming question", chip() === "Forming question");
 await utteranceEnd();
+// The bar says "answering" while the answer is being written.
+check("the live bar says answering", await waitFor("answering chip", () => chip() === "Answering"));
 check("an UtteranceEnd message starts the answer too", await waitFor("Third live answer", () => text().includes("Third live answer")));
 check("the pager shows the newest answer", text().includes("6 / 6"));
 
+// Words still being spoken are shown, lighter, and never start an answer.
+{
+  const before = fetched.length;
+  await say("tell me about your", { final: false });
+  const partial = document.querySelector<HTMLElement>('[data-testid="live-partial"]');
+  const final = document.querySelector('[data-testid="live-final"]');
+  check("interim words are shown while the speaker is talking", partial?.textContent === "tell me about your");
+  check("interim words are styled lighter than final ones", (partial?.style.color ?? "").includes("0.36"));
+  check("interim words are not treated as final", !(final?.textContent ?? "").trim());
+  await act(async () => { await sleep(3400); });
+  check("interim words alone never start an answer", fetched.length === before);
+}
+
 // Nothing from the engine: the 3-second idle timer still fires.
 nextReplies = [{ chunks: ["Fourth ", "live ", "answer"] }];
-await say("tell me about your last project", { final: false });
+await say("tell me about your last project", { final: true });
 check("the idle timer answers when the engine sends nothing", await waitFor("Fourth live answer", () => text().includes("Fourth live answer"), 6000));
+
+// Ctrl+0 asks the engine to finalise first, so the last words are included.
+{
+  nextReplies = [{ chunks: ["Manual ", "answer"] }];
+  const socket = sockets[sockets.length - 1];
+  const sentBefore = socket.sent.length;
+  await say("what is the difference between a stack", { final: true });
+  await say("and a queue", { final: false });
+  await act(async () => { emit("manual-send"); });
+  check("manual send asks the engine to finalise", socket.sent.slice(sentBefore).some((m) => String(m).includes('"Finalize"')));
+  await say("and a queue", { final: true });
+  check(
+    "the last words before Ctrl+0 are in the question",
+    (await waitFor("Manual answer", () => text().includes("Manual answer"))) &&
+      lastGroqBody().includes("what is the difference between a stack and a queue"),
+  );
+  check("the answer landed on the page the question was forming on", text().includes("8 / 8"));
+}
+
+// Without a final result the send still goes ahead after half a second, with
+// the words that were on screen.
+{
+  nextReplies = [{ chunks: ["Timed ", "answer"] }];
+  await say("what is a mutex", { final: true });
+  await say("in", { final: false });
+  const started = Date.now();
+  await act(async () => { emit("manual-send"); });
+  check(
+    "manual send waits at most half a second",
+    (await waitFor("Timed answer", () => text().includes("Timed answer"), 4000)) && Date.now() - started < 2500,
+  );
+  check("without a final result the words on screen are sent", lastGroqBody().includes("what is a mutex in"));
+}
+
+// A coding answer arrives in three labelled, collapsible sections.
+{
+  nextReplies = [{
+    chunks: ["## Key steps\n- Use a hash map\n- One pass\n\n## Code\n```python\ndef two_sum(nums, target):\n    return {}\n```\n\n## Explanation\nTime O(n), space O(n)."],
+  }];
+  await say("write a function to find two numbers that sum to a target", { final: true, speechFinal: true });
+  await waitFor("three sections", () => all('[data-testid="answer-section"]').length === 3);
+  const sections = all('[data-testid="answer-section"]');
+  check(
+    "a coding answer shows three labelled sections",
+    sections.length === 3 && ["Key steps", "Code", "Explanation"].every((t, i) => (sections[i].textContent ?? "").includes(t)),
+  );
+  check("the code is shown", text().includes("def two_sum"));
+  await click(sections[1].querySelector('[data-testid="answer-section-toggle"]') ?? undefined);
+  check("a section collapses", !text().includes("def two_sum") && (sections[1].textContent ?? "").includes("Code"));
+  await click(sections[1].querySelector('[data-testid="answer-section-toggle"]') ?? undefined);
+  check("and opens again", text().includes("def two_sum"));
+}
+
+// A dropped connection is visible, recovers, and duplicates nothing.
+{
+  const first = sockets[sockets.length - 1];
+  await say("okay thanks", { final: false });
+  check("words are on screen before the drop", countIn("okay thanks") === 1);
+  await act(async () => { first.onclose?.({ wasClean: false }); });
+  check("a dropped connection is visible", text().includes("Reconnecting…") && chip() === "Reconnecting…");
+  check("the reconnect opens a new socket", await waitFor("second socket", () => sockets.length === 2 && sockets[1].readyState === FakeSocket.OPEN, 9000));
+  check("the bar leaves the reconnecting state", !text().includes("Reconnecting…") && chip() === "Listening");
+  check("the old words are cleared", strip().includes("Listening for interviewer"));
+  await say("okay thanks", { final: true });
+  check("nothing is duplicated after the reconnect", countIn("okay thanks") === 1);
+}
 
 // Audio fallbacks: the setting off, and a browser that refuses a 16 kHz context.
 await click(byTitle("AI Answer"));
@@ -471,6 +614,21 @@ await submit(byPlaceholder("Ask CloakIQ anything"));
 check("chat answer appears", await waitFor("Chat reply", () => text().includes("Chat reply")));
 check("chat echoes the question", text().includes("hello chat"));
 check("chat keeps medium reasoning", lastGroqBody().includes('"reasoning_effort":"medium"'));
+
+// Chat sends only the last four messages.
+for (const q of ["chat two", "chat three", "chat four", "chat five"]) {
+  nextReplies = [{ chunks: ["reply"] }];
+  await type(byPlaceholder("Ask CloakIQ anything"), q);
+  await submit(byPlaceholder("Ask CloakIQ anything"));
+  await waitFor(q, () => text().includes(q));
+}
+{
+  const sent = JSON.parse(lastGroqBody()).messages as { role: string; content: string }[];
+  check(
+    "chat sends only the last four messages",
+    sent.length === 5 && sent[0].content.includes("chat three") && !lastGroqBody().includes("hello chat"),
+  );
+}
 
 // 7. Settings open over the interview without unmounting it.
 await click(byTitle("Settings"));

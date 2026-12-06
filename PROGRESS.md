@@ -193,3 +193,80 @@ Not measurable in this environment (no access to the model providers): how
 much sooner the first token arrives with low reasoning, and the ten-question
 blind comparison that confirms the default model. Both need a real key on a
 Windows machine.
+
+## A smaller live prompt, warm connections and a visible question
+
+Each item has a test.
+
+- **Pre-open the connection.** The interview screen now warms every
+  configured provider (not only the chosen one) when a session starts, and
+  refreshes them every four minutes; a fallback warms the provider that is
+  about to answer before its request goes out. Nothing is contacted at app
+  start — only once the user enters an interview.
+- **Trim the prompt.** `buildLiveInterviewPrompt` uses a compact context:
+  the job description is capped at 350 characters, the resume facts at
+  220/200/450/450/150/120 characters (summary, skills, experience, projects,
+  education, certifications) with contact fields left out, and a technical
+  question gets only the working facts plus a one-line facts rule. Rules that
+  were stated twice are stated once and the spoken rules are condensed; chat
+  sends the last four messages. Screen Analysis, Chat and follow-ups keep the
+  full context. Measured with the 3.5.2 prompt on the same inputs (tokens =
+  characters / 4):
+
+  | Input | 3.5.2 | 4.0.0 |
+  | --- | --- | --- |
+  | Typical resume, technical question | 1,092 | 751 (−31 %) |
+  | Typical resume, personal question | 1,101 | 816 (−26 %) |
+  | Maximum-size resume, technical question | 2,823 | 926 (−67 %) |
+  | Maximum-size resume, personal question | 2,832 | 1,053 (−63 %) |
+  | No session | 493 | 407 (−17 %) |
+
+  Every live prompt is at or below 1,200 tokens; the rules that shape a spoken
+  answer are unchanged (checked in `tests/prompts.test.ts`).
+- **Show partial words.** The hook keeps finalised and interim words
+  apart (`liveFinal` / `livePartial`); the live bar shows interim words in
+  lighter italics, and the automatic trigger refuses to fire until at least
+  one word has been finalised. Ctrl+0 still sends what is on screen.
+- **Reconnect visibly.** A dropped socket shows “Reconnecting…” in the
+  live bar, the accumulator and the buffered audio are cleared when the new
+  socket opens (nothing is transcribed twice), and a `KeepAlive` message goes
+  out every 10 s so an idle stream is not closed. Any close that is not the
+  hook's own is treated as a drop.
+- **Labelled sections.** Coding answers are asked for “## Key steps”,
+  “## Code” and “## Explanation” (live and screen paths). `src/lib/answerSections.ts`
+  (new) splits such an answer and `src/components/AnswerSections.tsx` (new)
+  renders each section as a collapsible block; an answer without headings is
+  rendered exactly as before.
+- **Finalize on Ctrl+0.** Manual send sends `{"type":"Finalize"}` and
+  waits up to 500 ms for the final result, so the last words before the key
+  press are part of the question; without a result in time it sends the words
+  that were on screen.
+- **Stream the question.** As soon as the finalised words look like a
+  question they appear on a page of their own with a “Forming question” label
+  and are updated as more words arrive; the answer fills in on that same page.
+  A page is taken down again when the words stop looking like a question, when
+  live mode stops, or when the connection drops.
+- **Fastest healthy provider first.** `candidateOrder` orders the
+  stand-ins by measured first-token time — of the model the stand-in would
+  actually use, then of the provider's fastest measured model — with
+  unmeasured providers after the measured ones in the default order. Health,
+  vision capability and the user's chosen provider still come first.
+- **Pending marker.** The chip in the live bar reads “Listening”,
+  “Forming question” or “Answering” (and “Reconnecting…” while the socket is
+  down).
+- **Question markers.** A detected question in the live transcript
+  carries a “Q” marker and is tinted with the accent colour; small talk stays
+  neutral. The accent is a single constant (`src/lib/theme.ts`), which the new
+  look changes in one place.
+
+| Check | Result |
+| --- | --- |
+| Type-check | pass |
+| Unit tests | 83 pass, 0 fail (adds 8 prompt, 9 fallback-order) |
+| Smoke tests | 83 pass, 0 fail (adds warm-up, keepalive, reconnect, partial words, Finalize, forming page, sections, live-state chip, question marker, trimmed prompt, last four chat messages) |
+| Bundle | pass |
+| Stealth guard | pass (4 markers, no updater, no native dialogs) |
+
+Not measurable in this environment: the effect of the shorter prompt and the
+warm-up on real first-token time, and the 500 ms Finalize window against a
+live Deepgram stream. Both need a real key on a Windows machine.

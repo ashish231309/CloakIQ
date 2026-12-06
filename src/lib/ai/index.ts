@@ -8,7 +8,7 @@ import { GrokProvider } from "./grok";
 import type { AIProvider, AIRequestOptions, ProviderName } from "./types";
 import { isRateLimitError, apiErrorStatus } from "./types";
 import { failureFingerprint, isStickyStatus, isUnhealthy, markUnhealthy } from "./health";
-import { providerSpeed, type ModelSpeed } from "./speed";
+import { getModelSpeed, providerSpeed, type ModelSpeed } from "./speed";
 
 export type { ProviderName } from "./types";
 
@@ -141,6 +141,14 @@ export function describeFailure(event: FallbackEvent): string {
  * then — if auto-switch is on — every other configured provider, with a
  * screenshot-capable provider always ahead of a blind one and a provider that
  * recently failed with a sticky status (401/403/404) moved to the back.
+ *
+ * Among the stand-ins, the measured first-token time decides the order:
+ * the fastest configured provider answers first. The number used is the one
+ * measured for the model the stand-in would actually use (its first listed
+ * model), then — if that model has not been measured — the provider's fastest
+ * measured model; a provider with no measurement at all goes after the
+ * measured ones and keeps the default order. Speed never overrides health,
+ * vision or the user's own choice of provider.
  */
 export function candidateOrder(
   primaryName: ProviderName,
@@ -157,9 +165,13 @@ export function candidateOrder(
   // vision rescue below.
   const others = FALLBACK_ORDER.filter((name) => name !== primaryName && isConfigured(name));
   // Measured first-token time decides the order among the stand-ins; a
-  // provider without a measurement goes after the measured ones.
+  // provider without a measurement goes after the measured ones. The sort is
+  // stable, so equal (or missing) times keep the default order.
   if (modelSpeed) {
-    const speedOf = (name: ProviderName) => providerSpeed(modelSpeed, name) ?? Number.MAX_SAFE_INTEGER;
+    const speedOf = (name: ProviderName) =>
+      getModelSpeed(modelSpeed, name, getProvider(name).listModels()[0])
+      ?? providerSpeed(modelSpeed, name)
+      ?? Number.MAX_SAFE_INTEGER;
     others.sort((a, b) => speedOf(a) - speedOf(b));
   }
   let candidates: ProviderName[] = [primaryName];

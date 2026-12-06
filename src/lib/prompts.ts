@@ -34,6 +34,50 @@ function squeeze(raw: string | undefined, max: number): string {
   return head.slice(0, at).trimEnd() + "…";
 }
 
+/** Roughly how many tokens a string is (about four characters per token). */
+export function estimateTokens(text: string): number {
+  return Math.ceil((text ?? "").length / 4);
+}
+
+export interface ContextOptions {
+  /**
+   * The latency-critical live path: tighter caps on the job description
+   * and the resume facts, and contact-style fields left out. Screen Analysis,
+   * Chat and follow-ups keep the full context, where depth matters more than
+   * the first word.
+   */
+  compact?: boolean;
+  /**
+   * The question is about the candidate personally. On the compact path this
+   * decides how much of the facts is sent: a technical question gets the
+   * working facts (summary, skills, experience, projects) and a one-line rule;
+   * a personal one gets every compact field and the personal rule.
+   */
+  personal?: boolean;
+}
+
+// Caps for the compact (live) path. A spoken answer never needs the full
+// resume: these hold the facts that actually come up in an interview and keep
+// the whole live prompt inside ~1,200 tokens. 0 = field left out.
+const COMPACT_LIMITS: Record<keyof typeof PROFILE_LIMITS, number> = {
+  fullName: 80,
+  email: 0,
+  phone: 0,
+  location: 0,
+  summary: 220,
+  skills: 200,
+  experience: 450,
+  projects: 450,
+  education: 150,
+  certifications: 120,
+  linkedin: 0,
+  github: 0,
+};
+// On the compact path a technical question does not need the candidate's name,
+// education or certifications — only a personal question can ask about them.
+const TECHNICAL_FIELDS = new Set(["summary", "skills", "experience", "projects"]);
+const COMPACT_DESCRIPTION_CHARS = 350;
+
 /** True when the profile has any content a model could actually use (contact details alone do not count). */
 export function hasResumeFacts(p: CandidateProfile | null | undefined): p is CandidateProfile {
   return !!p && [p.fullName, p.summary, p.skills, p.experience, p.projects, p.education, p.certifications]
@@ -41,50 +85,63 @@ export function hasResumeFacts(p: CandidateProfile | null | undefined): p is Can
 }
 
 /** The "CANDIDATE RESUME FACTS" block ("" when the session has no usable profile). */
-export function buildResumeFacts(session: InterviewSession | null | undefined): string {
+export function buildResumeFacts(session: InterviewSession | null | undefined, opts: ContextOptions = {}): string {
   const p = session?.profile;
   if (!hasResumeFacts(p)) return "";
-  const L = PROFILE_LIMITS;
+  const full = PROFILE_LIMITS;
+  const limit = (field: keyof typeof PROFILE_LIMITS) => (opts.compact ? COMPACT_LIMITS[field] : full[field]);
+  const skip = (field: keyof typeof PROFILE_LIMITS) =>
+    opts.compact && (COMPACT_LIMITS[field] === 0 || (!opts.personal && !TECHNICAL_FIELDS.has(field)));
   const lines: string[] = [
-    `${FACTS_HEADER} (the candidate's real background - the ONLY source for claims about their own past):`,
+    opts.compact
+      ? `${FACTS_HEADER}:`
+      : `${FACTS_HEADER} (the candidate's real background - the ONLY source for claims about their own past):`,
   ];
-  const add = (label: string, value: string | undefined, max: number) => {
+  const add = (label: string, value: string | undefined, max: number, field: keyof typeof PROFILE_LIMITS) => {
+    if (skip(field)) return;
     const v = squeeze(value, max);
     if (!v) return;
     lines.push(v.includes("\n") ? `- ${label}:\n${v}` : `- ${label}: ${v}`);
   };
-  add("Name", p.fullName, L.fullName);
-  add("Location", p.location, L.location);
-  add("Summary", p.summary, L.summary);
-  add("Skills", p.skills, L.skills);
-  add("Experience", p.experience, L.experience);
-  add("Projects", p.projects, L.projects);
-  add("Education", p.education, L.education);
-  add("Certifications", p.certifications, L.certifications);
-  add("GitHub", p.github, L.github);
-  add("LinkedIn", p.linkedin, L.linkedin);
+  add("Name", p.fullName, limit("fullName"), "fullName");
+  add("Location", p.location, limit("location"), "location");
+  add("Summary", p.summary, limit("summary"), "summary");
+  add("Skills", p.skills, limit("skills"), "skills");
+  add("Experience", p.experience, limit("experience"), "experience");
+  add("Projects", p.projects, limit("projects"), "projects");
+  add("Education", p.education, limit("education"), "education");
+  add("Certifications", p.certifications, limit("certifications"), "certifications");
+  add("GitHub", p.github, limit("github"), "github");
+  add("LinkedIn", p.linkedin, limit("linkedin"), "linkedin");
   return lines.join("\n");
 }
 
+// Every rule that used to be stated twice (here and in the spoken rules)
+// is stated once, in fewer words.
 const FACTS_RULES = `HOW TO USE THE RESUME FACTS
-- Questions about the candidate personally (background, experience, projects, skills, strengths, "why this role/company", "tell me about..."): answer in the FIRST PERSON as the candidate, using the facts above - real projects, technologies, employers, numbers.
-- Technical or coding questions: answer on the merits; mention a real project or technology from the facts only where it genuinely fits, in one short clause.
-- Tailor what you emphasise to the company and the position above.
-- NEVER invent or stretch employers, job titles, dates, degrees, metrics, project names or skills that are not in the facts. If the facts don't cover the question, answer in general terms without claiming experience you cannot back up.`;
+- Personal questions (background, experience, projects, skills, strengths, "why this role/company", "tell me about..."): answer in the FIRST PERSON from the facts above - real projects, technologies, employers, numbers.
+- Technical or coding questions: answer on the merits; mention something from the facts only where it genuinely fits, in one short clause.
+- Never invent or stretch employers, titles, dates, degrees, metrics, projects or skills. If the facts do not cover it, answer in general terms without claiming experience.`;
 
-export function buildSessionContext(session: InterviewSession | null | undefined): string {
+// The compact path states the facts rule in one line per question type instead
+// of sending the full rule set on every live answer.
+const FACTS_RULE_TECHNICAL = "FACTS RULE: never invent employers, titles, dates, degrees, metrics, projects or skills; mention something from the facts only where it genuinely fits, in one short clause.";
+const FACTS_RULE_PERSONAL = "FACTS RULE: this question is about the candidate - answer in the FIRST PERSON from the facts above (real projects, technologies, employers, numbers). Never invent or stretch employers, titles, dates, degrees, metrics, projects or skills; if the facts do not cover it, answer in general terms without claiming experience.";
+
+export function buildSessionContext(session: InterviewSession | null | undefined, opts: ContextOptions = {}): string {
   if (!session) return "";
 
   let ctx = `\n\n---\nINTERVIEW CONTEXT:\n- Company: ${session.companyName}\n- Position: ${session.position}\n- Interview Language: ${session.language}`;
 
   if (session.description) {
-    ctx += `\n- Job Description / Custom Instructions: ${session.description}`;
+    const description = opts.compact ? squeeze(session.description, COMPACT_DESCRIPTION_CHARS) : session.description;
+    ctx += `\n- Job Description / Custom Instructions: ${description}`;
   }
 
-  const facts = buildResumeFacts(session);
+  const facts = buildResumeFacts(session, opts);
   if (facts) ctx += `\n\n${facts}`;
   ctx += "\n---";
-  if (facts) ctx += `\n\n${FACTS_RULES}`;
+  if (facts) ctx += `\n\n${opts.compact ? (opts.personal ? FACTS_RULE_PERSONAL : FACTS_RULE_TECHNICAL) : FACTS_RULES}`;
   return ctx;
 }
 
@@ -144,38 +201,37 @@ export function isPersonalQuestion(text: string): boolean {
 // The type list is deliberately broad: CloakIQ is used for technical, behavioural,
 // HR, sales and other non-technical interviews, so the model is told to match the
 // question instead of forcing a technical framing or code onto it.
-const SPOKEN_RULES = `OUTPUT FORMAT - the candidate reads this aloud, so write ONLY the words they should say, in the first person ("I", "my"):
-- 3 to 6 sentences, 60 to 120 words. Stop as soon as the point is made.
-- Plain sentences only: no markdown, no bold, no bullet points, no headings, no emoji, no labels, no stage directions.
-- No preamble and no sign-off. Never write "Great question", "Sure", "Here is what I would say" or "Let me know if you need more".
-- Start with the answer itself, then the reason or one concrete example.
-- Sound like a person talking: contractions, everyday words, one idea per sentence.
-- Be specific: name real tools, numbers and trade-offs instead of generalities.
+// Condensed in place: every rule kept, none repeated. A coding
+// answer comes back as three labelled sections (Key steps / Code /
+// Explanation) that the answer panel renders as collapsible sections.
+export const SPOKEN_RULES = `OUTPUT FORMAT - the candidate reads this aloud, so write ONLY the words they should say, in the first person ("I", "my"):
+- 3 to 6 sentences, 60 to 120 words, then stop. Plain sentences only: no markdown, bold, bullets, headings, emoji, labels or stage directions.
+- No preamble or sign-off. Start with the answer itself, then the reason or one concrete example. Sound like a person talking: contractions, everyday words, one idea per sentence. Be specific: real tools, numbers, trade-offs.
 
-MATCH THE QUESTION TYPE - do not turn a non-technical question into a technical one, and never add code unless the question asks for code:
-- Technical or conceptual: the direct answer first, then why, then one example or trade-off.
-- Coding or DSA: one sentence on the approach, then the complete solution in a single code block, then one sentence on time and space complexity. Nothing else.
-- System design: the main requirements in a clause, the components in the order data flows through them, then the one trade-off that matters most.
-- Behavioural or personal: situation, action, result, using real details from the candidate's background where they exist.
-- HR, sales, case study, situational, logistics (salary, notice period, relocation) or any other non-technical question: answer it the way a strong candidate would, in the same spoken style.
-- If the question is unclear, garbled or cut off, answer the most likely version of it and say which version you are answering in the first few words.`;
+MATCH THE QUESTION TYPE - never turn a non-technical question into a technical one, and add code only when the question asks for code:
+- Technical or conceptual: the direct answer, then why, then one example or trade-off.
+- Coding or DSA: exactly three sections with these headings and nothing else - "## Key steps" (2 to 4 short bullets), "## Code" (one complete code block), "## Explanation" (1 to 2 sentences, including time and space complexity).
+- System design: requirements in a clause, components in data-flow order, then the main trade-off.
+- Behavioural or personal: situation, action, result, with real details from the candidate's background.
+- HR, sales, case, situational, logistics or any other question: answer as a strong candidate would, in the same spoken style.
+- Unclear, garbled or cut off: answer the most likely version and say which one in the first few words.`;
 
 export function buildLiveInterviewPrompt(transcript: string, session: InterviewSession | null): string {
-  const ctx = buildSessionContext(session);
+  // Compact context, and the company/position are not repeated here
+  // (the context block already names them).
   const hasFacts = hasResumeFacts(session?.profile);
   const isPersonal = isPersonalQuestion(transcript);
+  const ctx = buildSessionContext(session, { compact: true, personal: isPersonal });
 
-  const grounding = !hasFacts
-    ? isPersonal
-      ? "No resume was provided: answer credibly in the first person, but do not invent employers, dates, titles or numbers."
-      : ""
-    : isPersonal
-      ? "This question is about the candidate: answer from the CANDIDATE RESUME FACTS above (real projects, technologies, employers, numbers). If a detail is not there, leave it out."
-      : "If a project or technology from the CANDIDATE RESUME FACTS genuinely fits, mention it in one short clause.";
+  // With facts, the one-line facts rule in the context block already says
+  // what to do with them — repeating it here would only cost tokens.
+  const grounding = !hasFacts && isPersonal
+    ? "No resume was provided: answer credibly in the first person, but do not invent employers, dates, titles or numbers."
+    : "";
 
-  return `You are the candidate in a live interview at ${session?.companyName || "a company"} for ${session?.position || "a role"}.${ctx}
+  return `You are the candidate in a live interview.${ctx}
 
-The interviewer just asked (live speech-to-text, so expect no punctuation and the odd misheard word):
+The interviewer just asked (live speech-to-text: no punctuation, the odd misheard word):
 "${transcript}"
 
 ${SPOKEN_RULES}
@@ -215,7 +271,7 @@ STEP 2 - REPLY IN THE ONE MATCHING FORMAT
 Line 1, always: **Detected:** <type> - <what it is, max 10 words>
 Then, by type. Keep it short enough to use within seconds:
 - MCQ: **Answer: <option letter + text>** - one-line reason. Add a second line only if two options are close.
-- Coding / DSA: one sentence on the approach, then ONE complete runnable code block in the language shown or required (infer it from starter code, the problem text or the context above; only if nothing indicates one, use Python). Comment only non-obvious lines. End with **Time O(..) - Space O(..)** on one line. No alternative approaches unless the screen asks for them.
+- Coding / DSA: exactly three sections with these headings and nothing else - "## Key steps" (2 to 4 short bullets on the approach), "## Code" (ONE complete runnable code block in the language shown or required; infer it from starter code, the problem text or the context above; only if nothing indicates one, use Python; comment only non-obvious lines), "## Explanation" (1 to 2 sentences, ending with time and space complexity in plain text). No alternative approaches unless the screen asks for them.
 - Bug / error: root cause in 1-2 lines, then the single best fix - only the corrected lines, not the whole file, and no alternative fixes.
 - SQL: the query in one code block, then one line explaining the logic.
 - System design - use EXACTLY this shape and nothing more: (a) one line of assumptions with the key numbers (max 25 words); (b) 5-6 bullets, each "Component: its role" in at most 12 words; (c) the main data flow in one line (max 25 words); (d) 2 trade-offs, one line each (max 20 words).

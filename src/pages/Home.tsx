@@ -3,6 +3,8 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useStore } from "../store/useStore";
 import { streamWithFallback, streamWithHedge, warmProviderConnection, describeFailure, type AttemptInfo, type FallbackEvent, type ProviderName } from "../lib/ai";
 import { isQuestion } from "../lib/questionDetector";
+import { parseAnswerSections } from "../lib/answerSections";
+import { AnswerSections } from "../components/AnswerSections";
 import { finalizeLatency, latencyFooter, recordLatency } from "../lib/latency";
 import { canAutoJump } from "../lib/autoJump";
 import type { LatencyRecord, QAPair } from "../store/useStore";
@@ -47,6 +49,8 @@ type QaPage = {
   kind: "live" | "screen" | "follow-up";
   /** Filled in as the answer arrives; drives the footer line. */
   latency?: LatencyRecord;
+  /** The question is still being formed; no answer has been requested yet. */
+  pending?: boolean;
 };
 
 /** Spoken answers are plain sentences, so they are shown the way they will be
@@ -236,15 +240,18 @@ export const Home: React.FC = () => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chatMessages, chatStreaming]);
 
-  // Keep the answering provider's connection warm for the whole interview, so the
-  // first Screen/AI answer doesn't spend its first ~0.2s+ on DNS/TCP/TLS. Idle
-  // connections get dropped after a few minutes, hence the periodic refresh.
+  // Keep the connection to every configured provider warm for the whole
+  // interview, so neither the first answer nor the first answer after a
+  // fallback spends its first ~0.2s+ on DNS/TCP/TLS. Idle connections get
+  // dropped after a few minutes, hence the periodic refresh. This only runs on
+  // the interview screen (the user started a session), never at app start.
+  const warmTargets = Object.keys(usableApiKeys(settings)).join(",");
   useEffect(() => {
-    const name = settings.activeProvider as ProviderName;
-    warmProviderConnection(name);
-    const t = window.setInterval(() => warmProviderConnection(name), 4 * 60 * 1000);
+    const names = warmTargets ? (warmTargets.split(",") as ProviderName[]) : [];
+    names.forEach(warmProviderConnection);
+    const t = window.setInterval(() => names.forEach(warmProviderConnection), 4 * 60 * 1000);
     return () => window.clearInterval(t);
-  }, [settings.activeProvider]);
+  }, [warmTargets]);
 
   // ── Core AI Stream ──────────────────────────────────────────────────────────
   // One request writes into one page. The page already exists when the first
@@ -299,6 +306,9 @@ export const Home: React.FC = () => {
     let hedged = false;
     const onFallback = (event: FallbackEvent) => {
       fallbackReason = event.reason;
+      // The provider that is about to answer has its connection opened
+      // before its request goes out.
+      warmProviderConnection(event.to);
       setFallbackNotice(
         event.reason === "vision"
           ? `👁️ ${event.from} can't see screenshots — this answer used ${event.to} instead.`
@@ -443,11 +453,18 @@ export const Home: React.FC = () => {
     kind: QaPage["kind"],
     question: string,
     prompt: string,
-    opts?: { screenshot?: string; maxTokens?: number; jump?: boolean; detectedAt?: number },
+    opts?: { screenshot?: string; maxTokens?: number; jump?: boolean; detectedAt?: number; reuseId?: string },
   ) => {
-    const id = uuidv4();
+    // A question that was already shown as "forming" keeps its page; the
+    // answer fills in on the page the user is already looking at.
+    const id = opts?.reuseId ?? uuidv4();
     if (opts?.jump) jumpToIdRef.current = id;
-    setPages(prev => [...prev, { id, question, answer: "", streaming: true, kind }]);
+    setPages(prev => {
+      const page: QaPage = { id, question, answer: "", streaming: true, kind };
+      return opts?.reuseId && prev.some((p) => p.id === id)
+        ? prev.map((p) => (p.id === id ? page : p))
+        : [...prev, page];
+    });
     void runAnswer({
       id, kind, question, prompt,
       screenshot: opts?.screenshot,
@@ -461,8 +478,8 @@ export const Home: React.FC = () => {
   // answer needs and stops a runaway response from streaming forever.
   // `detectedAt` is when the question was detected (the engine's end-of-speech
   // or the last transcript change) so the latency log can show the real wait.
-  const askLive = useCallback((question: string, jump: boolean, detectedAt?: number) => {
-    addPage("live", question, buildLiveInterviewPrompt(question, interviewSession), { maxTokens: 600, jump, detectedAt });
+  const askLive = useCallback((question: string, jump: boolean, detectedAt?: number, reuseId?: string) => {
+    addPage("live", question, buildLiveInterviewPrompt(question, interviewSession), { maxTokens: 600, jump, detectedAt, reuseId });
   }, [addPage, interviewSession]);
 
   // ── Auto AI: answer once the interviewer stops speaking ─────────────────────
@@ -484,6 +501,19 @@ export const Home: React.FC = () => {
   const END_GRACE_MS = 400;
   const IDLE_FALLBACK_MS = 3000;
   const CONTEXT_CHARS = 600;
+  // The page that shows a question while it is still being formed.
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const pendingIdRef = useRef<string | null>(null);
+  const setPending = useCallback((id: string | null) => {
+    pendingIdRef.current = id;
+    setPendingId(id);
+  }, []);
+  const dropPendingPage = useCallback(() => {
+    const id = pendingIdRef.current;
+    if (!id) return;
+    setPending(null);
+    setPages(prev => prev.filter(p => p.id !== id));
+  }, [setPending]);
   // Stable refs so the timers never see a stale closure.
   const askLiveRef = useRef(askLive);
   useEffect(() => { askLiveRef.current = askLive; }, [askLive]);
@@ -522,6 +552,25 @@ export const Home: React.FC = () => {
     // An answer is still being written: leave the transcript alone. This
     // effect re-runs when streaming ends and re-arms what is pending.
     if (isStreaming) return;
+    // Never act on words the engine has not finalised yet.
+    if (!audio.liveFinal.trim()) return;
+
+    // The moment the words look like a question, show them on a page of
+    // their own ("forming question") and keep it up to date as they arrive.
+    if (!pendingIdRef.current) {
+      if (isQuestion(text)) {
+        const id = uuidv4();
+        setPending(id);
+        const onNewest = !settingsOpenRef.current && pagesLenRef.current - 1 - pageIndexRef.current <= 0;
+        if (canAutoJump({ enabled: settings.autoJumpAnswers ?? true, onNewest, idleMs: Date.now() - lastInteractionRef.current })) {
+          jumpToIdRef.current = id;
+        }
+        setPages(prev => [...prev, { id, question: text, answer: "", streaming: true, kind: "live", pending: true }]);
+      }
+    } else {
+      const id = pendingIdRef.current;
+      setPages(prev => prev.map(p => (p.id === id ? { ...p, question: text } : p)));
+    }
 
     const fire = (detectedAt: number) => {
       if (!liveActiveRef.current || isStreamingRef.current) return;
@@ -530,7 +579,11 @@ export const Home: React.FC = () => {
       audio.clearLiveText();
       lastTextRef.current = "";
       endPendingRef.current = false;
+      const reuseId = pendingIdRef.current ?? undefined;
+      setPending(null);
       if (!isQuestion(current)) {
+        // It stopped looking like a question: take the page down again.
+        if (reuseId) setPages(prev => prev.filter(p => p.id !== reuseId));
         // Small talk or a statement — not worth a model call. Keep it as
         // context for the next question (capped) and wait for more speech.
         const kept = `${contextRef.current} ${current}`.trim();
@@ -541,7 +594,7 @@ export const Home: React.FC = () => {
       contextRef.current = "";
       // Not an explicit jump: the answer is generated in the background, and
       // The auto-jump rule decides whether it takes the view.
-      askLiveRef.current(question, false, detectedAt);
+      askLiveRef.current(question, false, detectedAt, reuseId);
     };
 
     if (endPendingRef.current) {
@@ -549,12 +602,20 @@ export const Home: React.FC = () => {
       graceTimerRef.current = setTimeout(() => fire(endAtRef.current), END_GRACE_MS);
     }
     idleTimerRef.current = setTimeout(() => fire(lastTextAtRef.current), IDLE_FALLBACK_MS);
-  }, [audio.liveText, audio.endOfSpeech, liveActive, autoAI, isStreaming]);
+  }, [audio.liveText, audio.liveFinal, audio.endOfSpeech, liveActive, autoAI, isStreaming, settings.autoJumpAnswers, setPending]);
+
+  // A dropped connection loses the words a pending question was made of,
+  // so that page goes with them instead of waiting for speech that may never
+  // be finalised.
+  useEffect(() => {
+    if (audio.reconnecting) dropPendingPage();
+  }, [audio.reconnecting, dropPendingPage]);
 
   // ── Toggle Live Mode (AI Answer tab click) ──────────────────────────────────
   const handleToggleLive = useCallback(async () => {
     if (liveActive) {
       audio.stopInterview();
+      dropPendingPage();
       setLiveActive(false);
       return;
     }
@@ -573,23 +634,28 @@ export const Home: React.FC = () => {
     // no error and no way to tell it apart from real silence.
     const started = await audio.startInterview();
     if (!started) {
+      dropPendingPage();
       setLiveActive(false);
       setError("Couldn't start listening — check Windows Sound Settings for a working default playback device, then try again.");
     }
-  }, [liveActive, audio, setError]);
+  }, [liveActive, audio, setError, dropPendingPage]);
 
   // ── Send to AI — answer what is being said right now, and show it ───────────
   // Ctrl+0 always asks, whatever the question detector thought. When nothing
   // is being said right now it sends what was last set aside as context.
-  const handleManualSend = useCallback(() => {
-    const t = audio.liveText.trim() || contextRef.current;
+  const handleManualSend = useCallback(async () => {
+    // Ask the engine to finalise what it has heard (and wait up to 500 ms
+    // for the result) so the last words before Ctrl+0 are part of the question.
+    const t = (await audio.finalize()).trim() || contextRef.current;
     if (!t) return;
+    const reuseId = pendingIdRef.current ?? undefined;
+    setPending(null);
     audio.clearLiveText();
     contextRef.current = "";
     lastTextRef.current = "";
     endPendingRef.current = false;
-    askLive(t, true, Date.now());
-  }, [audio, askLive]);
+    askLive(t, true, Date.now(), reuseId);
+  }, [audio, askLive, setPending]);
 
   // ── Ctrl+N — go to the newest answer ────────────────────────────────────────
   // A new answer never replaces the one on screen by itself, so this is how the
@@ -637,6 +703,7 @@ export const Home: React.FC = () => {
     // Stop live audio listening when switching away from AI Answer tab
     if (tab !== "ai" && liveActive) {
       audio.stopInterview();
+      dropPendingPage();
       setLiveActive(false);
     }
 
@@ -646,7 +713,7 @@ export const Home: React.FC = () => {
     // function used to ALSO trigger handleScreenAnalysis() here, so every single
     // click fired two full capture+AI cycles back to back, racing each other and
     // causing the just-shown answer to get wiped and replaced mid-flight.
-  }, [liveActive, audio, setIsStreaming]);
+  }, [liveActive, audio, setIsStreaming, dropPendingPage]);
 
   // ── Page navigation ─────────────────────────────────────────────────────────
   const totalPages = pages.length;
@@ -658,6 +725,7 @@ export const Home: React.FC = () => {
   const activePage = pages[safePageIndex] ?? null;
   // Answers that arrived after the one on screen — the "N new" badge.
   const newerCount = totalPages - 1 - safePageIndex;
+  const sectioned = activePage?.answer ? parseAnswerSections(activePage.answer) : null;
 
   // An answer the user explicitly asked for is shown as soon as it starts.
   useEffect(() => {
@@ -735,6 +803,7 @@ export const Home: React.FC = () => {
     endPendingRef.current = false;
     lastTextRef.current = "";
     contextRef.current = "";
+    setPending(null);
     setIsStreaming(false);
     resetSession();
     audio.stopInterview();
@@ -747,7 +816,7 @@ export const Home: React.FC = () => {
     sessionStartRef.current = Date.now();
     featuresUsedRef.current = new Set();
     sessionQARef.current = [];
-  }, [resetSession, setIsStreaming, audio]);
+  }, [resetSession, setIsStreaming, audio, setPending]);
 
   const goHome = useCallback(() => {
     useStore.getState().setAppScreen("home");
@@ -796,7 +865,8 @@ export const Home: React.FC = () => {
     });
 
     try {
-      const history = chatMessages.slice(-8).map(m => ({ role: m.role, content: m.text }));
+      // The last four messages are enough context for a chat reply.
+      const history = chatMessages.slice(-4).map(m => ({ role: m.role, content: m.text }));
       const stream = streamWithFallback(
         settings.activeProvider as ProviderName,
         {
@@ -935,7 +1005,7 @@ export const Home: React.FC = () => {
 
     // Ctrl+0 — Send to AI (skip waiting for silence detection)
     const offManualSend = window.cloakiq.onManualSend(() => {
-      if (liveActive) handleManualSend();
+      if (liveActive) void handleManualSend();
     });
 
     // Ctrl+8 — previous answer
@@ -982,7 +1052,11 @@ export const Home: React.FC = () => {
           onToggleLive={handleToggleLive}
           onScreenAnalysis={handleScreenAnalysis}
           liveText={audio.liveText}
-          onMicSend={handleManualSend}
+          liveFinal={audio.liveFinal}
+          livePartial={audio.livePartial}
+          liveState={isStreaming ? "answering" : pendingId ? "forming" : "listening"}
+          reconnecting={audio.reconnecting}
+          onMicSend={() => { void handleManualSend(); }}
           onNextQuestion={handleNextQuestion}
           showNext={liveActive && newerCount > 0}
           activeTab={activeTab}
@@ -1080,6 +1154,7 @@ export const Home: React.FC = () => {
                           <button key={p.id} onClick={() => setPageIndex(idx)}
                             className={`rounded-full transition-all ${
                               on ? "w-5 h-1.5 bg-violet-400" :
+                              unread && p.pending ? "w-1.5 h-1.5 bg-amber-400 animate-pulse" :
                               unread && p.streaming ? "w-1.5 h-1.5 bg-green-400 animate-pulse" :
                               unread ? "w-1.5 h-1.5 bg-violet-400/70" :
                               "w-1.5 h-1.5 bg-white/20 hover:bg-white/40"
@@ -1228,6 +1303,11 @@ export const Home: React.FC = () => {
                             <div className="flex items-center gap-1.5">
                               <span className="text-[10px] font-bold text-yellow-400/60 uppercase tracking-widest">🎙️ Interviewer</span>
                               <span className="text-[9px] text-white/20 font-mono">Q{safePageIndex + 1}</span>
+                              {activePage?.pending && (
+                                <span data-testid="forming-label" className="flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[8.5px] font-bold uppercase tracking-wider bg-amber-400/10 text-amber-300/90 border border-amber-400/25">
+                                  <span className="w-1 h-1 rounded-full bg-amber-400 animate-pulse" /> Forming question
+                                </span>
+                              )}
                             </div>
                             <CopyButton text={activePage.question} />
                           </div>
@@ -1253,7 +1333,11 @@ export const Home: React.FC = () => {
                         <div className="rounded-xl overflow-hidden border border-violet-500/15 shadow-2xl"
                           style={{ background: "rgba(10,10,14,0.75)" }}>
                           {activePage?.answer ? (
-                            activePage.kind !== "screen" && !activePage.answer.includes("```") ? (
+                            /* Key steps / Code / Explanation render as
+                               collapsible sections; everything else as before. */
+                            sectioned ? (
+                              <AnswerSections parsed={sectioned} isStreaming={!!activePage.streaming} />
+                            ) : activePage.kind !== "screen" && !activePage.answer.includes("```") ? (
                               <SpokenAnswer text={activePage.answer} streaming={!!activePage.streaming} />
                             ) : (
                               <SolutionCard
@@ -1261,6 +1345,12 @@ export const Home: React.FC = () => {
                                 isStreaming={!!activePage.streaming}
                               />
                             )
+                          ) : activePage?.pending ? (
+                            /* The question is still being formed */
+                            <div className="flex items-center gap-2 px-5 py-4 text-amber-200/70 text-[12px] font-sans">
+                              <span className="w-1.5 h-1.5 bg-amber-400 rounded-full animate-pulse" />
+                              Forming question…
+                            </div>
                           ) : (
                             /* First token has not arrived yet */
                             <div className="flex items-center gap-2 px-5 py-4 text-white/30 text-[12px] font-sans">

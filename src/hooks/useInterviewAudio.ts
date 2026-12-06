@@ -64,6 +64,13 @@ function sanitizeText(text: string): string {
 export function useInterviewAudio() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [liveText, setLiveText] = useState("");
+  // The finalised words and the words still being spoken are kept apart so
+  // the transcript can show partials lighter, and so the auto-answer trigger
+  // can refuse to fire on partial-only text.
+  const [liveFinal, setLiveFinal] = useState("");
+  const [livePartial, setLivePartial] = useState("");
+  // The socket dropped and a reconnect is in progress.
+  const [reconnecting, setReconnecting] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
   const [isModelReady, setIsModelReady] = useState(false);
@@ -88,6 +95,16 @@ export function useInterviewAudio() {
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectAttemptsRef = useRef(0);
   const MAX_RECONNECT_ATTEMPTS = 6;
+  // Deepgram closes a stream that carries no audio for about ten seconds,
+  // so a keepalive goes out every ten seconds while the socket is open.
+  const keepaliveTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Resolves when the final result after a Finalize message arrives.
+  const finalizeWaiterRef = useRef<(() => void) | null>(null);
+  // The words the engine has not finalised yet (the latest interim result).
+  const dgPartialRef = useRef("");
+  // Set while the hook itself is closing the socket, so onclose does not treat
+  // that as a dropped connection.
+  const closingRef = useRef(false);
 
   const deepgramApiKey = useStore(
     (s) => s.settings.deepgramApiKey ?? import.meta.env.VITE_DEEPGRAM_API_KEY ?? ""
@@ -137,6 +154,13 @@ export function useInterviewAudio() {
     }
   }, [deepgramApiKey, addLog]);
 
+  const stopKeepalive = () => {
+    if (keepaliveTimerRef.current) {
+      clearInterval(keepaliveTimerRef.current);
+      keepaliveTimerRef.current = null;
+    }
+  };
+
   const performCleanup = () => {
     if (silenceWatchdogRef.current) {
       clearTimeout(silenceWatchdogRef.current);
@@ -146,9 +170,11 @@ export function useInterviewAudio() {
       clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
+    stopKeepalive();
     reconnectAttemptsRef.current = 0;
     // Close WebSocket cleanly
     if (wsRef.current) {
+      closingRef.current = true;
       wsRef.current.onmessage = null;
       wsRef.current.onerror = null;
       wsRef.current.onclose = null;
@@ -159,6 +185,7 @@ export function useInterviewAudio() {
         wsRef.current.close();
       }
       wsRef.current = null;
+      closingRef.current = false;
     }
     // Stop all media tracks
     streamsRef.current.forEach((s) => {
@@ -252,6 +279,10 @@ export function useInterviewAudio() {
 
       const connectWebSocket = () => {
         if (!isMountedRef.current || !isRecordingRef.current) return;
+        // A reconnect starts a fresh stream: any attempt number above zero is
+        // a retry, and the first connection of a session must not reset
+        // anything the user is already looking at.
+        const isRetry = reconnectAttemptsRef.current > 0;
         const paramsObj: Record<string, string> = {
           model: "nova-2",
           smart_format: "true",
@@ -282,9 +313,25 @@ export function useInterviewAudio() {
         ws.onopen = () => {
           if (!isMountedRef.current || !isRecordingRef.current) { ws.close(); return; }
           reconnectAttemptsRef.current = 0;
-          addLog("Deepgram WebSocket connected ✔");
+          setReconnecting(false);
+          addLog(isRetry ? "Deepgram WebSocket reconnected ✔" : "Deepgram WebSocket connected ✔");
+          if (isRetry) {
+            // Audio buffered for the dead socket would be transcribed a
+            // second time by the new one, and words already on screen would
+            // be duplicated. Start from a clean accumulator.
+            dgAccumulatedRef.current = "";
+            dgPartialRef.current = "";
+            dgPendingRef.current = [];
+            setLiveText("");
+            setLiveFinal("");
+            setLivePartial("");
+          }
           for (const c of dgPendingRef.current) ws.send(c);
           dgPendingRef.current = [];
+          stopKeepalive();
+          keepaliveTimerRef.current = setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "KeepAlive" }));
+          }, 10000);
         };
 
         ws.onmessage = (ev) => {
@@ -305,8 +352,15 @@ export function useInterviewAudio() {
             if (data.is_final) {
               const newAcc = acc + (acc ? " " : "") + transcript;
               dgAccumulatedRef.current = newAcc;
+              dgPartialRef.current = "";
+              setLiveFinal(newAcc);
+              setLivePartial("");
               setLiveText(newAcc);
+              // The final result a Finalize message asked for.
+              finalizeWaiterRef.current?.();
             } else {
+              dgPartialRef.current = transcript;
+              setLivePartial(transcript);
               setLiveText(acc + (acc ? " " : "") + transcript);
             }
             // speech_final marks the end of an utterance as the engine sees it
@@ -321,13 +375,18 @@ export function useInterviewAudio() {
           }
         };
 
-        ws.onclose = (ev) => {
-          if (!isMountedRef.current || !isRecordingRef.current || ev.wasClean) return;
+        ws.onclose = () => {
+          stopKeepalive();
+          // Any close that is not the hook's own means the connection is gone
+          // (the server can close a stream cleanly too, for instance when it
+          // has been idle), so it is treated as a drop and re-opened.
+          if (!isMountedRef.current || !isRecordingRef.current || closingRef.current) return;
           reconnectAttemptsRef.current += 1;
+          setReconnecting(true);
           if (reconnectAttemptsRef.current > MAX_RECONNECT_ATTEMPTS) {
             addLog(`[ERROR] Deepgram connection lost after ${MAX_RECONNECT_ATTEMPTS} retries. Stopping — check your network/API key and press Start again.`);
             isRecordingRef.current = false;
-            if (isMountedRef.current) setIsRecording(false);
+            if (isMountedRef.current) { setIsRecording(false); setReconnecting(false); }
             return;
           }
           // Capped exponential backoff (3s, 6s, 12s... up to 30s) instead of a
@@ -417,10 +476,15 @@ export function useInterviewAudio() {
     if (isMountedRef.current) {
       setIsRecording(false);
       setLiveText("");
+      setLiveFinal("");
+      setLivePartial("");
       setStatusWarning("");
       setEndOfSpeech(0);
+      setReconnecting(false);
     }
     dgAccumulatedRef.current = "";
+    dgPartialRef.current = "";
+    finalizeWaiterRef.current = null;
     addLog("Stopped.");
     performCleanup();
   };
@@ -429,12 +493,52 @@ export function useInterviewAudio() {
   const clearLogs = useCallback(() => setLogs([]), []);
   const clearLiveText = useCallback(() => {
     setLiveText("");
+    setLiveFinal("");
+    setLivePartial("");
     dgAccumulatedRef.current = "";
+    dgPartialRef.current = "";
+  }, []);
+
+  // Asks the engine to finalise what it has heard so far, so the last
+  // words before a manual send are included. Resolves with the text to send as
+  // soon as the final result arrives, or after 500 ms at the latest — and in
+  // that case with the words on screen (final plus interim), which is what the
+  // user saw when they pressed the key. A KeepAlive right after the Finalize
+  // keeps the stream open afterwards.
+  const finalize = useCallback(async (): Promise<string> => {
+    const visible = () => {
+      const acc = dgAccumulatedRef.current;
+      const partial = dgPartialRef.current;
+      return partial ? `${acc}${acc ? " " : ""}${partial}` : acc;
+    };
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return visible();
+    return new Promise<string>((resolve) => {
+      let settled = false;
+      const done = (finalized: boolean) => {
+        if (settled) return;
+        settled = true;
+        finalizeWaiterRef.current = null;
+        clearTimeout(timer);
+        resolve(finalized ? dgAccumulatedRef.current : visible());
+      };
+      const timer = setTimeout(() => done(false), 500);
+      finalizeWaiterRef.current = () => done(true);
+      try {
+        ws.send(JSON.stringify({ type: "Finalize" }));
+        ws.send(JSON.stringify({ type: "KeepAlive" }));
+      } catch {
+        done(false);
+      }
+    });
   }, []);
 
   return {
     messages,
     liveText,
+    liveFinal,
+    livePartial,
+    reconnecting,
     isRecording,
     logs,
     isModelReady,
@@ -443,6 +547,7 @@ export function useInterviewAudio() {
     endOfSpeech,
     startInterview,
     stopInterview,
+    finalize,
     clearMessages,
     clearLogs,
     clearLiveText,

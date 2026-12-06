@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useRef } from "react";
 import { motion } from "framer-motion";
 import { CloakLogo } from "./CloakLogo";
+import { isQuestion } from "../lib/questionDetector";
+import { ACCENT, ACCENT_BORDER, ACCENT_SOFT } from "../lib/theme";
+
+/** What the live bar is doing right now. */
+export type LiveState = "listening" | "forming" | "answering";
 
 export type InterviewTab = "ai" | "screen" | "chat";
 
@@ -11,6 +16,13 @@ interface TopBarProps {
   onToggleLive: () => void;
   onScreenAnalysis: () => void;
   liveText?: string;
+  /** Finalised words and words still being spoken. */
+  liveFinal?: string;
+  livePartial?: string;
+  /** Listening / forming question / answering. */
+  liveState?: LiveState;
+  /** The transcription socket dropped and is being re-opened. */
+  reconnecting?: boolean;
   onMicSend?: () => void;
   onNextQuestion?: () => void;
   showNext?: boolean;
@@ -59,7 +71,8 @@ const TABS = [
 
 export const TopBar: React.FC<TopBarProps> = ({
   onOpenSettings, settingsOpen, isLiveActive, onToggleLive, onScreenAnalysis,
-  liveText = "", onMicSend, onNextQuestion, showNext = false,
+  liveText = "", liveFinal, livePartial = "", liveState = "listening", reconnecting = false,
+  onMicSend, onNextQuestion, showNext = false,
   activeTab, onTabChange, onStop, autoAI, onToggleAutoAI, onMinimize,
 }) => {
   const [timer, setTimer] = useState(0);
@@ -74,6 +87,39 @@ export const TopBar: React.FC<TopBarProps> = ({
     const el = transcriptScrollRef.current;
     if (el && liveText) el.scrollTo({ left: el.scrollWidth, behavior: "smooth" });
   }, [liveText]);
+
+  // When the hook does not provide the split (older callers), treat the
+  // whole text as final.
+  const finalText = (liveFinal ?? liveText).trim();
+  const partialText = liveFinal === undefined ? "" : livePartial.trim();
+  // A detected question is marked with the accent colour so it stands
+  // out from small talk.
+  const questionDetected = finalText.length > 0 && isQuestion(finalText);
+
+  const stateChip = reconnecting
+    ? { label: "Reconnecting…", color: "#fbbf24", dot: "#fbbf24" }
+    : liveState === "answering"
+      ? { label: "Answering", color: ACCENT, dot: ACCENT }
+      : liveState === "forming"
+        ? { label: "Forming question", color: "#fbbf24", dot: "#fbbf24" }
+        : { label: "Listening", color: "rgba(74,222,128,0.8)", dot: "#22c55e" };
+
+  const renderWords = (text: string, keyPrefix: string) =>
+    text.split(" ").map((word, i) => {
+      const clean = word.toLowerCase().replace(/[^a-z0-9()^.]/g, "");
+      // Exact match, not substring — `.includes()` here used to highlight
+      // ordinary words that merely *contain* a keyword ("interesting" has
+      // "rest", "rapid"/"capital" have "api", "flaws"/"draws" have "aws"),
+      // which made random conversational words light up as fake tech terms.
+      const isKey = ["array", "string", "tree", "binary", "graph", "hashmap", "queue", "stack", "heap", "dp", "recursion", "complexity", "o(n)", "o(1)", "o(log", "n)", "react", "python", "javascript", "typescript", "sql", "postgresql", "mongodb", "database", "api", "rest", "graphql", "docker", "redis", "kafka", "aws"].includes(clean);
+      return isKey ? (
+        <span key={`${keyPrefix}-${i}`} className="px-1 py-0.5 rounded text-[11px] font-extrabold mx-0.5" style={{ color: "#fbbf24", background: "rgba(251,191,36,0.12)", border: "1px solid rgba(251,191,36,0.3)" }}>
+          {word}{" "}
+        </span>
+      ) : (
+        <React.Fragment key={`${keyPrefix}-${i}`}>{word} </React.Fragment>
+      );
+    });
 
   const fmt = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, "0")}`;
 
@@ -305,17 +351,17 @@ export const TopBar: React.FC<TopBarProps> = ({
               boxShadow: "0 8px 24px rgba(0,0,0,0.35)",
             }}
           >
-            {/* Live indicator */}
-            <div className="flex items-center gap-1.5 shrink-0">
+            {/* Live state chip: listening / forming question / answering */}
+            <div className="flex items-center gap-1.5 shrink-0" data-testid="live-state-chip">
               <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inset-0 rounded-full bg-green-400 opacity-50" />
-                <span className="relative rounded-full h-2 w-2 bg-green-500" />
+                <span className="animate-ping absolute inset-0 rounded-full opacity-50" style={{ background: stateChip.dot }} />
+                <span className="relative rounded-full h-2 w-2" style={{ background: stateChip.dot }} />
               </span>
               <span
-                className="text-[8px] font-black uppercase tracking-[0.15em]"
-                style={{ color: "rgba(74,222,128,0.75)" }}
+                className="text-[8px] font-black uppercase tracking-[0.15em] whitespace-nowrap"
+                style={{ color: stateChip.color }}
               >
-                Live
+                {stateChip.label}
               </span>
             </div>
 
@@ -324,26 +370,32 @@ export const TopBar: React.FC<TopBarProps> = ({
             {/* Transcript text */}
             <div
               ref={transcriptScrollRef}
+              data-testid="live-transcript"
               className="flex-1 min-w-0"
               style={{ overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none", msOverflowStyle: "none" } as React.CSSProperties}
             >
-              {liveText ? (
+              {reconnecting ? (
+                <span className="text-[11px] font-sans whitespace-nowrap italic" style={{ color: "rgba(251,191,36,0.8)" }}>
+                  Reconnecting…
+                </span>
+              ) : finalText || partialText ? (
                 <span className="text-[11.5px] font-sans whitespace-nowrap" style={{ color: "rgba(255,255,255,0.85)" }}>
-                  {liveText.split(" ").map((word, i) => {
-                    const clean = word.toLowerCase().replace(/[^a-z0-9()^.]/g, "");
-                    // Exact match, not substring — `.includes()` here used to highlight
-                    // ordinary words that merely *contain* a keyword ("interesting" has
-                    // "rest", "rapid"/"capital" have "api", "flaws"/"draws" have "aws"),
-                    // which made random conversational words light up as fake tech terms.
-                    const isKey = ["array", "string", "tree", "binary", "graph", "hashmap", "queue", "stack", "heap", "dp", "recursion", "complexity", "o(n)", "o(1)", "o(log", "n)", "react", "python", "javascript", "typescript", "sql", "postgresql", "mongodb", "database", "api", "rest", "graphql", "docker", "redis", "kafka", "aws"].includes(clean);
-                    return isKey ? (
-                      <span key={i} className="px-1 py-0.5 rounded text-[11px] font-extrabold mx-0.5" style={{ color: "#fbbf24", background: "rgba(251,191,36,0.12)", border: "1px solid rgba(251,191,36,0.3)" }}>
-                        {word}{" "}
-                      </span>
-                    ) : (
-                      word + " "
-                    );
-                  })}
+                  {/* A detected question carries an accent marker and
+                      is tinted with the accent; small talk stays neutral. */}
+                  {questionDetected && (
+                    <span
+                      data-testid="live-question-marker"
+                      className="inline-block mr-1.5 px-1 py-0.5 rounded text-[9px] font-black uppercase tracking-wider align-middle"
+                      style={{ color: ACCENT, background: ACCENT_SOFT, border: `1px solid ${ACCENT_BORDER}` }}
+                    >
+                      Q
+                    </span>
+                  )}
+                  <span data-testid="live-final" style={questionDetected ? { color: ACCENT } : undefined}>{renderWords(finalText, "f")}</span>
+                  {/* Words still being spoken are shown lighter */}
+                  {partialText && (
+                    <span data-testid="live-partial" className="italic" style={{ color: "rgba(255,255,255,0.36)" }}>{partialText}</span>
+                  )}
                 </span>
               ) : (
                 <span className="text-[11px] font-sans whitespace-nowrap italic" style={{ color: "rgba(255,255,255,0.2)" }}>

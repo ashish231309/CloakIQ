@@ -422,14 +422,7 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
     return () => window.clearTimeout(t);
   }, [closing, onClose]);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
-  const [checkStatus, setCheckStatus] = useState<"idle" | "checking" | "latest">("idle");
   const version = window.cloakiq.getVersion();
-
-  const handleCheckUpdate = () => {
-    setCheckStatus("checking");
-    window.cloakiq.checkForUpdates();
-    setTimeout(() => setCheckStatus((s) => (s === "checking" ? "latest" : s)), 8000);
-  };
 
   // Debounced save (the old panel saved on every keystroke); a pending save is
   // flushed when the panel closes so nothing typed is ever lost.
@@ -877,19 +870,6 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                     <p className="text-[14px] font-extrabold" style={{ color: INK }}>CloakIQ</p>
                     <p className="text-[10.5px] font-semibold mt-0.5" style={{ color: SUBTLE }}>Version {version}</p>
                   </div>
-                  <motion.button
-                    whileTap={{ scale: 0.97 }}
-                    onClick={handleCheckUpdate}
-                    disabled={checkStatus === "checking"}
-                    className="h-9 px-3.5 rounded-xl text-[10.5px] font-extrabold flex items-center gap-1.5 shrink-0 transition-colors"
-                    style={
-                      checkStatus === "latest"
-                        ? { background: GREEN_BG, border: `1px solid ${GREEN_BORDER}`, color: GREEN }
-                        : { background: INK, border: `1px solid ${INK}`, color: "#fff" }
-                    }
-                  >
-                    {checkStatus === "checking" ? <><Spinner size={11} color="#fff" /> Checking</> : checkStatus === "latest" ? "✓ Up to date" : "Check for updates"}
-                  </motion.button>
                 </div>
 
                 <div className="rounded-2xl px-3.5 py-3" style={{ background: PANEL_BG, border: `1px solid ${BORDER}` }}>

@@ -50,3 +50,43 @@ The 4.0.0 work started with the tests the later features are checked against.
 
 The stealth guard's “no updater” half fails at this point by design: the
 updater is removed next.
+
+## Remove the updater
+
+Removed every update screen and all update code.
+
+- `electron/main.ts`: the `electron-updater` import and the whole Auto Updater
+  block at the end of `app.whenReady` (logger, six event handlers, three IPC
+  handlers, the 3-second start-up check). Nothing before it was reordered. The
+  main bundle shrank from 33,951 B to 31,280 B.
+- `electron/preload.ts`: the eight updater bridge methods; the unused
+  `getDesktopSources` bridge method.
+- `electron/ipc.ts`: the unused `cloakiq:get-desktop-sources` handler and its
+  `desktopCapturer` import (no capture call without a user).
+- `src/App.tsx`: the update banner, the full-screen animation wrappers, the
+  event subscriptions and the five update state values.
+- `src/components/UpdateAnimation.tsx`: deleted.
+- `src/components/HomeSettingsPanel.tsx`: the “Check for updates” button and
+  its state; the version label stays.
+- `src/env.d.ts`: the eight update typings and `getDesktopSources`.
+- `package.json` / `package-lock.json`: `electron-updater` and `electron-log`
+  removed (10 packages fewer).
+- `electron-builder.yml`: the `publish` block removed.
+- `README.md`, `SECURITY.md`, `.github/workflows/build.yml`: reworded for
+  manual installs; no `latest.yml` or blockmap uploads.
+
+Searches afterwards: `electron-updater`, `electron-log`, `autoUpdater`,
+`quitAndInstall`, `checkForUpdates`, `UpdateAnimation`, `update-available`,
+`update-progress`, `update-downloaded`, `update-error`, `download-update`,
+`install-update`, `check-update` — zero hits in `electron/`, `src/`,
+`package.json` and `electron-builder.yml`. The only remaining “update” names
+are `update-shortcuts`, `updateSettings`, `updateShortcuts`, `updateHotkeys`
+and local variables.
+
+| Check | Result |
+| --- | --- |
+| Type-check | pass |
+| Unit tests | 21 pass, 1 todo, 0 fail |
+| Smoke tests | 21 pass, 0 fail (includes “no update bridge method was called”) |
+| Bundle | pass (main 31,280 B, preload 4,530 B) |
+| Stealth guard | pass — 4 markers present, no updater, no native dialogs |

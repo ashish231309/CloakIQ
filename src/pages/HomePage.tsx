@@ -10,7 +10,7 @@ import { CloakLogo } from "../components/CloakLogo";
 
 // Light palette shared by every setup screen. Layout: greeting + readiness chips,
 // the one primary action (Start Interview), History, then a small tools grid
-// (audio test, settings). API keys, shortcuts and updates stay in Settings.
+// (audio test, settings). API keys and shortcuts stay in Settings.
 // Nothing here needs an account: the app opens straight into this screen.
 const INK = "#15162b";
 const SUBTLE = "#6b7280";

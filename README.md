@@ -75,7 +75,7 @@ CloakIQ has no backend and no telemetry.
 - **Sent to your AI provider:** the question, your profile context and, for screen
   analysis, the compressed screenshot.
 - **Sent to Deepgram:** the interview audio, when live answers are running.
-- **Sent to GitHub:** a version check for app updates, which you can ignore.
+- **Sent to GitHub:** nothing. CloakIQ never contacts GitHub or any update server.
 
 See [SECURITY.md](SECURITY.md) for the details.
 
@@ -94,29 +94,11 @@ npm run package    # build a Windows installer into dist/
 
 ## Releases
 
-Pushing a tag that matches the version in `package.json` builds the Windows
-installer on GitHub Actions and publishes it as a GitHub release, which is where
-the app's built-in updater looks for new versions.
+CloakIQ has no built-in updater. A tagged build (`v4.0.0`) publishes the Windows
+installer as a GitHub release; install a newer version by downloading the new
+installer and running it over the old one.
 
 ```bash
-npm version 3.6.0      # bumps package.json and tags v3.6.0
+npm version 4.0.1      # bumps package.json and tags v4.0.1
 git push --follow-tags
 ```
-
-Every other push and pull request is type-checked and bundled. A manual run from
-the Actions tab builds the installer without publishing it.
-
-## Project layout
-
-```
-electron/     main process: window, stealth, hotkeys, screen capture, tray
-src/          renderer: pages, components, AI providers, audio, resume import
-public/       static assets
-```
-
-## License
-
-[MIT](LICENSE) © Ashish Kumar
-
-CloakIQ is a tool, not a guarantee: use it in line with the rules of whatever
-interview or assessment you are taking.

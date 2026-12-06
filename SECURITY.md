@@ -16,8 +16,9 @@ CloakIQ is a local desktop app. It has no backend, no user accounts and no telem
    images, for scans) is sent only to the provider you picked, to fill in your profile.
 4. **Screen capture.** Screenshots are taken locally and compressed before being sent
    to your provider for analysis. They are not stored anywhere else.
-5. **Updates.** The app checks GitHub Releases for a newer version. That is the only
-   network request CloakIQ makes on its own.
+5. **No auto-update.** CloakIQ contains no updater and makes no network request of its
+   own: no version check, no download, no telemetry. New versions are installed manually
+   from the installer on the GitHub release page.
 6. **Stealth.** On Windows the overlay is marked `WDA_EXCLUDEFROMCAPTURE` so that
    screen-sharing and recording software cannot see it. This is an OS-level display
    flag, not a security boundary.

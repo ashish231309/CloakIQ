@@ -115,16 +115,7 @@ const bridge: Record<string, any> = {
   onManualSend: on("manual-send"),
   onPrevQuestion: on("prev-question"),
   onNextQuestionPage: on("next-question-page"),
-  // Baseline (3.5.2) still has the updater bridge; removing the updater deletes these lines,
-  // after which the app crashing on them is the regression signal.
-  onUpdateAvailable: on("update-available"),
-  onUpdateProgress: on("update-progress"),
-  onUpdateDownloaded: on("update-downloaded"),
-  onUpdateNotAvailable: on("update-not-available"),
-  onUpdateError: on("update-error"),
-  downloadUpdate: () => { calls.push("downloadUpdate"); },
-  installUpdate: () => { calls.push("installUpdate"); },
-  checkForUpdates: () => { calls.push("checkForUpdates"); },
+  // No updater methods here on purpose: the app must not call any.
   nvidiaApiCall: () => Promise.resolve({ ok: true, status: 200, data: "{}" }),
   nvidiaTestKey: () => Promise.resolve({ ok: true, status: 200, data: "{}" }),
   anthropicApiCall: () => Promise.resolve({ ok: true, status: 200, data: "{}" }),
@@ -289,6 +280,7 @@ check("settings show the app version", await waitFor("Version 3.5.2", () => text
 const body = text();
 check("no update banner", !/Update Available|Downloading Update|Restart & Install|Checking for updates/i.test(body));
 check("no start-up request to GitHub", !fetched.some((u) => /github\.com|githubusercontent/.test(u)));
+check("no update bridge method was called", !calls.some((c) => /Update/.test(c)));
 check("only the chosen provider was contacted", fetched.filter((u) => u.includes("/chat/completions")).every((u) => u.includes("api.groq.com")));
 
 // ── Report ───────────────────────────────────────────────────────────────────

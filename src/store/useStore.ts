@@ -34,6 +34,23 @@ export interface TranscriptSegment {
 
 export type AnswerVote = "up" | "down";
 
+/** The state of the AI notes for the call that just ended. */
+export type NotesStatus = "idle" | "generating" | "ready" | "error" | "skipped";
+
+export interface NotesState {
+  status: NotesStatus;
+  text: string;
+  error: string;
+  /** The transcript the notes were (or are being) written from. */
+  transcript: TranscriptSegment[];
+  /** Which template the notes use. */
+  mode: "interview" | "call";
+  /** Session start time of the history entry the notes belong to, when there is one. */
+  timestamp: number | null;
+}
+
+export const EMPTY_NOTES: NotesState = { status: "idle", text: "", error: "", transcript: [], mode: "interview", timestamp: null };
+
 /** The four answer text sizes. */
 export type AnswerFontSize = 12 | 16 | 20 | 24;
 export const ANSWER_FONT_SIZES: AnswerFontSize[] = [12, 16, 20, 24];
@@ -99,6 +116,8 @@ export interface CandidateProfile {
 }
 
 export interface InterviewSession {
+  /** A job interview (default) or a regular call. */
+  mode?: "interview" | "call";
   companyName: string;
   position: string;
   language: string;
@@ -165,6 +184,8 @@ interface CloakStore {
   mouseEnabled: boolean;
   /** How many answers of the current session were voted up and down. */
   voteCount: { up: number; down: number };
+  /** The AI notes for the call that just ended. */
+  notes: NotesState;
 
   setAppScreen: (screen: "home" | "interview-setup" | "api-setup" | "audio-setup" | "interview") => void;
   setInterviewSession: (session: InterviewSession) => void;
@@ -184,6 +205,7 @@ interface CloakStore {
   setApiKey: (provider: string, key: string) => void;
   setSettings: (settings: Settings) => void;
   setVoteCount: (count: { up: number; down: number }) => void;
+  setNotes: (patch: Partial<NotesState>) => void;
 }
 
 const ENV = {
@@ -228,6 +250,7 @@ export const useStore = create<CloakStore>((set) => ({
     answerFontSize: 16,
   },
   voteCount: { up: 0, down: 0 },
+  notes: EMPTY_NOTES,
 
   setAppScreen: (appScreen) => set({ appScreen }),
   setInterviewSession: (session) => set({ interviewSession: session }),
@@ -248,4 +271,5 @@ export const useStore = create<CloakStore>((set) => ({
   })),
   setSettings: (settings) => set({ settings }),
   setVoteCount: (voteCount) => set({ voteCount }),
+  setNotes: (patch) => set((s) => ({ notes: { ...s.notes, ...patch } })),
 }));

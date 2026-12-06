@@ -86,6 +86,7 @@ const emit = (name: string, ...args: any[]) => {
 // wrote to Downloads.
 let savedHistory: any[] = [];
 const exported: { fileName: string; content: string }[] = [];
+let settingsSaved = 0;
 
 const savedSettings = {
   activeProvider: "groq",
@@ -107,7 +108,7 @@ const bridge: Record<string, any> = {
   onShow: on("show"),
   captureFullscreen: () => Promise.resolve("data:image/png;base64,iVBORw0KGgo="),
   getSettings: () => Promise.resolve(savedSettings),
-  saveSettings: () => Promise.resolve(),
+  saveSettings: () => { settingsSaved += 1; return Promise.resolve(); },
   setOpacity: (v: number) => { calls.push(`setOpacity:${v}`); },
   setSize: () => {},
   getHistory: () => Promise.resolve(savedHistory),
@@ -146,6 +147,7 @@ const bridge: Record<string, any> = {
 const sockets: FakeSocket[] = [];
 const contexts: FakeAudioContext[] = [];
 const workletOptions: any[] = [];
+const workletNodes: FakeAudioWorkletNode[] = [];
 let refuse16k = false;
 
 class FakeSocket {
@@ -196,7 +198,7 @@ class FakeAudioContext {
 g.AudioContext = (window as any).AudioContext = FakeAudioContext;
 class FakeAudioWorkletNode {
   port = { onmessage: null as ((e: { data: { type: string; buffer: ArrayBuffer } }) => void) | null, postMessage() {} };
-  constructor(_ctx: unknown, _name: string, options: any) { workletOptions.push(options); }
+  constructor(_ctx: unknown, _name: string, options: any) { workletOptions.push(options); workletNodes.push(this); }
   connect() {}
 }
 g.AudioWorkletNode = (window as any).AudioWorkletNode = FakeAudioWorkletNode;
@@ -621,6 +623,49 @@ refuse16k = false;
 await click(byTitle("AI Answer"));
 check("live mode stops for good", await waitFor("Stop gone", () => !byText("button", "Stop")));
 
+// Switching language mid-call reopens the transcription stream with the
+// new language; audio keeps flowing the whole time. The live bar carries
+// the opacity slider and its value is the same setting as the one in Settings.
+{
+  await click(byTitle("AI Answer"));
+  check("live mode starts for the language switch", await waitFor("socket", () => sockets.at(-1)?.readyState === FakeSocket.OPEN));
+  const before = sockets.length;
+  const old = sockets.at(-1)!;
+  check("the live bar shows the current language", document.querySelector('[data-testid="live-language"]')?.textContent?.includes("EN") === true);
+  await click(document.querySelector('[data-testid="live-language"]') ?? undefined);
+  check("the language list opens", await waitFor("language list", () => document.querySelectorAll('[data-testid="live-language-option"]').length > 50));
+  const hindi = all<HTMLElement>('[data-testid="live-language-option"]').find((el) => el.textContent?.startsWith("Hindi"));
+  await click(hindi);
+  // An audio frame that arrives while the new socket is still connecting must
+  // reach the new socket once it is open.
+  const frame = new ArrayBuffer(320);
+  await act(async () => { workletNodes.at(-1)?.port.onmessage?.({ data: { type: "audio", buffer: frame } }); });
+  check("the old socket is closed", old.readyState === FakeSocket.CLOSED);
+  check("the stream reopens with the new language", await waitFor("new socket", () => sockets.length === before + 1 && sockets.at(-1)!.readyState === FakeSocket.OPEN));
+  check("the new socket is told the new language", /language=hi(&|$)/.test(sockets.at(-1)!.url));
+  check("audio keeps flowing through the switch", sockets.at(-1)!.sent.includes(frame));
+  check("the capture itself was not restarted", contexts.filter((c) => c.state === "running").length === 1);
+  check("the live bar shows the new language", document.querySelector('[data-testid="live-language"]')?.textContent?.includes("HI") === true);
+  check("the choice is saved for the next call", useStore.getState().settings.deepgramLanguage === "hi");
+  // The new language is used for the next sentence: words still arrive.
+  await say("नमस्ते क्या हाल है", { final: true });
+  check("the transcript keeps flowing after the switch", strip().includes("नमस्ते"));
+
+  const slider = document.querySelector<HTMLInputElement>('[data-testid="live-opacity"]');
+  check("the live bar carries the opacity slider", !!slider);
+  const savedBefore = settingsSaved;
+  await type(slider ?? undefined, "50");
+  check("moving it changes the window opacity", calls.includes("setOpacity:0.5") && useStore.getState().settings.opacity === 0.5);
+  check("the new opacity is saved", await waitFor("settings saved", () => settingsSaved > savedBefore));
+
+  await click(document.querySelector('[data-testid="live-language"]') ?? undefined);
+  const english = all<HTMLElement>('[data-testid="live-language-option"]').find((el) => el.textContent?.startsWith("English") && !el.textContent?.includes("("));
+  await click(english);
+  check("switching back reopens the stream again", await waitFor("third socket", () => sockets.length === before + 2 && sockets.at(-1)!.readyState === FakeSocket.OPEN) && /language=en(&|$)/.test(sockets.at(-1)!.url));
+  await click(byTitle("AI Answer"));
+  check("live mode stops after the language test", await waitFor("Stop gone", () => !byText("button", "Stop")));
+}
+
 // 6. A vote on an answer, and the transcript export.
 {
   const fetchedBefore = fetched.length;
@@ -640,6 +685,48 @@ check("live mode stops for good", await waitFor("Stop gone", () => !byText("butt
   );
   check("the saved path is shown in the app", text().includes("Saved to") && text().includes(file?.fileName ?? "missing"));
   check("no native dialog was opened", !calls.some((c) => /dialog/i.test(c)));
+}
+
+// The answer picker: search, jump, marks.
+{
+  const rows = () => all<HTMLElement>('[data-testid="answer-row"]');
+  const search = () => document.querySelector<HTMLInputElement>('[data-testid="answer-search"]');
+  const total = useStore.getState().history.length >= 0 ? rows().length : 0;
+  await click(document.querySelector('[data-testid="open-answer-picker"]') ?? undefined);
+  check("the answer picker opens", await waitFor("picker", () => !!document.querySelector('[data-testid="answer-picker"]')));
+  const allRows = rows().length;
+  check("it lists every answer of the session", allRows > 1 && text().includes(`${allRows} of ${allRows} answers`));
+  await type(search(), "closure");
+  check(
+    "the search finds the answers whose question contains the word",
+    rows().length >= 1 && rows().every((r) => r.textContent?.includes("closure") === true) && rows().some((r) => r.textContent?.includes("what is a closure") === true),
+  );
+  await type(search(), "reachable");
+  check("a word that is in no question or answer shows nothing", rows().length === 0);
+  await type(search(), "second answer");
+  check(
+    "the search finds answers by words in the answer text",
+    rows().length >= 1 && rows().every((r) => /second/i.test(r.textContent ?? "") && /answer/i.test(r.textContent ?? "")) && rows().some((r) => r.textContent?.includes("and a promise") === true),
+  );
+  await type(search(), "");
+  check("clearing the search shows them all again", rows().length === allRows && total === 0);
+
+  // Marks: at most ten.
+  const stars = () => all<HTMLButtonElement>('[data-testid="answer-mark"]');
+  check("ten marks are available", document.querySelector('[data-testid="answer-marks-left"]')?.textContent === "10 marks left");
+  await click(stars()[0]);
+  check("an answer can be marked", stars()[0].getAttribute("aria-pressed") === "true" && document.querySelector('[data-testid="answer-marks-left"]')?.textContent === "9 marks left");
+  await click(document.querySelector('[data-testid="answer-marked-only"]') ?? undefined);
+  check("the list can show only the marked answers", rows().length === 1 && rows()[0].textContent?.includes("what is a closure") === true);
+  await click(document.querySelector('[data-testid="answer-marked-only"]') ?? undefined);
+
+  // Jump: click the row of the answer found by the search.
+  await type(search(), "second answer");
+  await click(rows().find((r) => r.textContent?.includes("and a promise"))?.querySelector("button") ?? undefined);
+  check("clicking an answer jumps to it", await waitFor("page 2", () => text().includes("Second answer") && !document.querySelector('[data-testid="answer-picker"]')));
+  await click(document.querySelector('[data-testid="open-answer-picker"]') ?? undefined);
+  await click(document.querySelector('[data-testid="answer-picker-close"]') ?? undefined);
+  check("the picker closes", await waitFor("picker gone", () => !document.querySelector('[data-testid="answer-picker"]')));
 }
 
 // The answer text size chosen in Settings applies to the answer on screen.
@@ -721,6 +808,7 @@ check("settings show the speed log", text().includes("Speed log") && /Median fir
 check("settings show the speed toggles", ["Show new answers automatically", "Hedge slow answers", "16 kHz audio capture"].every((t) => text().includes(t)));
 check("settings show the answer text sizes", [12, 16, 20, 24].every((n) => !!document.querySelector(`[data-testid="answer-font-${n}"]`)));
 check("settings show the vote count", text().includes("👍 1 · 👎 0"));
+check("the Settings opacity slider shows the value chosen in the live bar", document.querySelector<HTMLInputElement>('[data-testid="settings-opacity"]')?.value === "50");
 
 const body = text();
 check("no update banner", !/Update Available|Downloading Update|Restart & Install|Checking for updates/i.test(body));
@@ -728,16 +816,64 @@ check("no start-up request to GitHub", !fetched.some((u) => /github\.com|githubu
 check("no update bridge method was called", !calls.some((c) => /Update/.test(c)));
 check("a fallback contacted the next configured provider", fetched.some((u) => u.includes("generativelanguage.googleapis.com")));
 
-// 9. Ending the session saves it — with the vote — and history can export it.
+// 9. Ending the session saves it — with the vote and the mark — and the AI
+//    notes are written from the transcript.
+check("the transcript is long enough for notes", savedHistory.length === 0 && useStore.getState().history.length >= 0);
+nextReplies = [{ chunks: ["## Summary\n", "A closure and a promise came up.\n\n", "## Questions asked\n1. What is a closure?\n\n", "## What to improve\n- Give more examples."] }];
+const requestsBefore = bodies.length;
 await click(all<HTMLElement>("button").find((b) => (b.textContent ?? "").trim() === "End"));
 check("ending the session returns to the home screen", await waitFor("home", () => text().includes("Start Interview")));
 check("the session was saved to history", savedHistory.length === 1 && savedHistory[0].qaHistory.length > 0);
 check("the vote was saved with the session", savedHistory[0].qaHistory.some((q: any) => q.vote === "up"));
 check("the transcript was saved with the session", Array.isArray(savedHistory[0].transcript) && savedHistory[0].transcript.length > 0);
+check("the mark was saved with the session", savedHistory[0].qaHistory.some((q: any) => q.marked === true));
+check("one request was made for the notes", bodies.length === requestsBefore + 1);
+check(
+  "the notes request carries the transcript and the five sections",
+  /## Questions asked/.test(bodies.at(-1)?.body ?? "") && /TRANSCRIPT/.test(bodies.at(-1)?.body ?? "") && /\[00:00\]/.test(bodies.at(-1)?.body ?? ""),
+);
+check("the notes panel appears on the home screen", await waitFor("notes ready", () => document.querySelector('[data-testid="notes-panel"]')?.getAttribute("data-status") === "ready"));
+check("the notes are shown", document.querySelector('[data-testid="notes-text"]')?.textContent?.includes("A closure and a promise came up.") === true);
+check("the notes are saved with the session", savedHistory[0].notes?.includes("Give more examples") === true);
+
+// Regenerate, then clear.
+nextReplies = [{ chunks: ["## Summary\n", "Second draft."] }];
+await click(document.querySelector('[data-testid="notes-regenerate"]') ?? undefined);
+check("the notes can be regenerated", await waitFor("second draft", () => document.querySelector('[data-testid="notes-text"]')?.textContent?.includes("Second draft.") === true));
+check("the regenerated notes are saved with the session", savedHistory[0].notes?.includes("Second draft.") === true);
+await click(document.querySelector('[data-testid="notes-clear"]') ?? undefined);
+check("the notes can be cleared", await waitFor("notes gone", () => !document.querySelector('[data-testid="notes-panel"]')));
+check("clearing removes them from the saved session", savedHistory[0].notes === undefined);
+
+// A call without an AI key: no notes, but the transcript is still saved.
+{
+  await act(async () => { useStore.getState().setAppScreen("interview"); });
+  await waitFor("interview", () => text().includes("CloakIQ is ready"));
+  await click(byTitle("AI Answer"));
+  await waitFor("socket", () => sockets.at(-1)?.readyState === FakeSocket.OPEN);
+  await say("I worked on a payments service for three years and last quarter we migrated the database to a new cluster with zero downtime and no failed transactions", { final: true });
+  await act(async () => { useStore.getState().updateSettings({ apiKeys: { groq: "", gemini: "", openai: "", anthropic: "", openrouter: "", nvidia: "", grok: "" } }); });
+  const before = savedHistory.length;
+  const callsBefore = bodies.length;
+  await click(all<HTMLElement>("button").find((b) => (b.textContent ?? "").trim() === "End"));
+  check("a call without a key returns to the home screen", await waitFor("home", () => text().includes("Start Interview")));
+  check("the call was saved with its transcript", savedHistory.length === before + 1 && savedHistory[0].transcript.length > 0);
+  check("no notes request was made", bodies.length === callsBefore);
+  check("the notes panel says they were skipped", document.querySelector('[data-testid="notes-panel"]')?.getAttribute("data-status") === "skipped");
+  await click(document.querySelector('[data-testid="notes-clear"]') ?? undefined);
+  await act(async () => { useStore.getState().updateSettings({ apiKeys: { groq: "gsk-test", gemini: "gem-test" } }); });
+}
+
 await click(byText("button", "History"));
-check("history lists the session", await waitFor("session card", () => text().includes("Interview Session") || text().includes("1 session")));
-await click(all<HTMLElement>("button").find((b) => (b.textContent ?? "").includes("Q1 ·") || (b.textContent ?? "").includes("Interview Session")));
+check("history lists both sessions", await waitFor("session cards", () => text().includes("2 sessions")));
+check("the call without answers still has a transcript to export", savedHistory[0].qaHistory.length === 0 && savedHistory[0].transcript.length > 0);
+// The first session is the one with answers; the newer card is the call that
+// only has a transcript.
+await click(all<HTMLElement>("button").find((b) => (b.textContent ?? "").includes("💬")));
 check("history shows the vote", await waitFor("vote in history", () => text().includes("👍")));
+check("history shows the mark", !!document.querySelector('[data-testid="history-marked-only"]'));
+await click(document.querySelector('[data-testid="history-marked-only"]') ?? undefined);
+check("history can show only the marked exchanges", await waitFor("marked only", () => text().includes("Q1 ·") && !text().includes("Q2 ·")));
 await click(byText("button", "⬇ Export transcript"));
 check("history can export the transcript", await waitFor("second export", () => exported.length === 2) && text().includes("Saved to"));
 

@@ -9,6 +9,11 @@ import { finalizeLatency, latencyFooter, recordLatency } from "../lib/latency";
 import { canAutoJump } from "../lib/autoJump";
 import type { AnswerVote, LatencyRecord, QAPair } from "../store/useStore";
 import { copyTranscript, saveTranscript } from "../lib/export";
+import { AnswerPicker } from "../components/AnswerPicker";
+import { canMark, type PickerItem } from "../lib/answerPicker";
+import { useNotesActions } from "../hooks/useNotes";
+import { patchHistoryEntry } from "../lib/history";
+import type { TranscriptSegment } from "../store/useStore";
 import { activeProviderKey, isProviderDisabled, usableApiKeys } from "../lib/providerState";
 import { buildPrompt, buildLiveInterviewPrompt, buildChatPrompt, buildFollowUpPrompt } from "../lib/prompts";
 import { v4 as uuidv4 } from "uuid";
@@ -632,6 +637,8 @@ export const Home: React.FC = () => {
     }
     // Answers already on screen stay where they are; the user may still be reading.
     contextRef.current = "";
+    // A new call may be finished again.
+    finishedRef.current = false;
     setLiveActive(true);
     // Used to fire-and-forget this — if capture genuinely failed to start
     // (getDisplayMedia rejected, zero audio tracks), liveActive stayed stuck
@@ -772,8 +779,26 @@ export const Home: React.FC = () => {
   // When the session was saved to history, so a later vote still finds it.
   const savedSessionAtRef = useRef<number | null>(null);
 
+  // A change to one exchange (its vote, its mark) is written to the
+  // session's question-and-answer record and, when the session has already
+  // been saved, to the saved copy as well.
+  const persistQaPatch = useCallback((pageId: string, patch: Partial<QAPair>) => {
+    const at = savedSessionAtRef.current ?? sessionStartRef.current;
+    void (async () => {
+      try {
+        const h = await window.cloakiq.getHistory();
+        const session = h.find((x: any) => x.timestamp === at);
+        const saved = session?.qaHistory?.find((q: any) => q.id === pageId);
+        if (!session || !saved) return;
+        Object.assign(saved, patch);
+        await window.cloakiq.saveHistory(h);
+        useStore.getState().setHistory(h);
+      } catch { /* best-effort */ }
+    })();
+  }, []);
+
   // The user's verdict on an answer. It is stored with the question-and-
-  // answer record and with the saved session, and never leaves the machine.
+  // answer record and never leaves the machine.
   const setVote = useCallback((pageId: string, vote: AnswerVote | undefined) => {
     setPages(prev => prev.map(p => (p.id === pageId ? { ...p, vote } : p)));
     const qa = sessionQARef.current.find(q => q.id === pageId);
@@ -783,22 +808,33 @@ export const Home: React.FC = () => {
       up: list.filter(q => q.vote === "up").length,
       down: list.filter(q => q.vote === "down").length,
     });
-    void (async () => {
-      try {
-        const h = await window.cloakiq.getHistory();
-        const at = savedSessionAtRef.current ?? sessionStartRef.current;
-        const session = h.find((x: any) => x.timestamp === at);
-        const saved = session?.qaHistory?.find((q: any) => q.id === pageId);
-        if (!session || !saved) return;
-        saved.vote = vote;
-        await window.cloakiq.saveHistory(h);
-      } catch { /* best-effort */ }
-    })();
-  }, []);
+    persistQaPatch(pageId, { vote });
+  }, [persistQaPatch]);
 
-  const saveSessionToHistory = useCallback(async () => {
+  // Mark an answer as important (up to ten marks per session).
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const toggleMark = useCallback((pageId: string) => {
+    setPages(prev => {
+      const page = prev.find(p => p.id === pageId);
+      if (!page) return prev;
+      const next = !page.marked;
+      // A mark can only be added while fewer than ten are in use.
+      if (next && !canMark(prev.map(p => ({ id: p.id, question: p.question, answer: p.answer, marked: !!p.marked })))) return prev;
+      const qa = sessionQARef.current.find(q => q.id === pageId);
+      if (qa) qa.marked = next;
+      persistQaPatch(pageId, { marked: next });
+      return prev.map(p => (p.id === pageId ? { ...p, marked: next } : p));
+    });
+  }, [persistQaPatch]);
+  const pickerItems: PickerItem[] = pages.map(p => ({
+    id: p.id, question: p.question, answer: p.answer, marked: !!p.marked, streaming: p.streaming, pending: p.pending,
+  }));
+
+  const saveSessionToHistory = useCallback(async (): Promise<number | null> => {
     const qaList = sessionQARef.current;
-    if (!qaList.length) return;
+    // A call that only produced a transcript is still worth keeping: it is
+    // what the notes are written from, and it can be exported.
+    if (!qaList.length && !audio.transcript.length) return null;
     const duration = Math.round((Date.now() - sessionStartRef.current) / 1000);
     // Determine interviewType: if any ai-answer feature used, mark as live-interview
     const hasLive = featuresUsedRef.current.has("ai-answer");
@@ -828,6 +864,7 @@ export const Home: React.FC = () => {
     sessionStartRef.current = Date.now();
     featuresUsedRef.current = new Set();
     sessionQARef.current = [];
+    return sessionEntry.timestamp;
   }, [settings, interviewSession, addToHistory, audio.transcript]);
 
   const handleRestart = useCallback(() => {
@@ -855,11 +892,66 @@ export const Home: React.FC = () => {
     sessionQARef.current = [];
   }, [resetSession, setIsStreaming, audio, setPending]);
 
+  // The call is over: save the session, then write the AI notes from the
+  // transcript. `leave` also returns to the home screen, where the notes show.
+  const { generate: generateNotes } = useNotesActions();
+  const transcriptRef = useRef<TranscriptSegment[]>(audio.transcript);
+  transcriptRef.current = audio.transcript;
+  // A call that was ended on purpose must not be finished a second time when
+  // the screen unmounts.
+  const finishedRef = useRef(false);
+  const finishSession = useCallback((leave: boolean) => {
+    const segments = audio.transcript;
+    const timestamp = sessionStartRef.current;
+    const worthSaving = sessionQARef.current.length > 0 || segments.length > 0;
+    finishedRef.current = true;
+    if (worthSaving) {
+      void saveSessionToHistory();
+      // A regular call uses the call template; an interview the interview one.
+      void generateNotes(segments, interviewSession?.mode === "call" ? "call" : "interview", timestamp);
+    }
+    handleRestart();
+    if (leave) {
+      useStore.getState().setAppScreen("home");
+      setTimeout(() => window.cloakiq.enableMouse(), 50);
+      setTimeout(() => window.cloakiq.enableMouse(), 300);
+    }
+  }, [audio.transcript, saveSessionToHistory, generateNotes, handleRestart, interviewSession]);
+  const saveSessionToHistoryRef = useRef(saveSessionToHistory);
+  saveSessionToHistoryRef.current = saveSessionToHistory;
+  const interviewSessionRef = useRef(interviewSession);
+  interviewSessionRef.current = interviewSession;
+  // Leaving the interview screen some other way (the screen is replaced or the
+  // app moves on) finishes the call the same way, once.
+  useEffect(() => () => {
+    if (finishedRef.current || !transcriptRef.current.length) return;
+    finishedRef.current = true;
+    const timestamp = sessionStartRef.current;
+    void saveSessionToHistoryRef.current();
+    void generateNotes(transcriptRef.current, interviewSessionRef.current?.mode === "call" ? "call" : "interview", timestamp);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const finishSessionRef = useRef(finishSession);
+  finishSessionRef.current = finishSession;
+
   const goHome = useCallback(() => {
     useStore.getState().setAppScreen("home");
     setTimeout(() => window.cloakiq.enableMouse(), 50);
     setTimeout(() => window.cloakiq.enableMouse(), 300);
   }, []);
+
+  // Window opacity from the live bar. The value is saved (debounced), so
+  // it survives a restart; capture exclusion is unaffected by opacity.
+  const opacityTimer = useRef<number | undefined>(undefined);
+  const handleOpacity = useCallback((v: number) => {
+    updateSettings({ opacity: v });
+    window.cloakiq.setOpacity(v);
+    window.clearTimeout(opacityTimer.current);
+    opacityTimer.current = window.setTimeout(() => {
+      window.cloakiq.saveSettings(useStore.getState().settings);
+    }, 250);
+  }, [updateSettings]);
 
   // Export the current session's transcript to Downloads (no native
   // dialog) or copy it to the clipboard.
@@ -1055,7 +1147,7 @@ export const Home: React.FC = () => {
       }
       setError("Nothing to answer yet — press Ctrl+E to capture the screen, or start AI Answer to listen.");
     });
-    const offStartOver = window.cloakiq.onStartOver(handleRestart);
+    const offStartOver = window.cloakiq.onStartOver(() => finishSessionRef.current(false));
 
     // Ctrl+E capture failing (e.g. desktopCapturer erroring) used to only log
     // to the terminal — invisible in a packaged app, so it looked exactly
@@ -1090,7 +1182,7 @@ export const Home: React.FC = () => {
       offPrevQuestion();
       offNextQuestionPage();
     };
-  }, [addPage, handleRestart, handleNextQuestion, handleManualSend, liveActive, audio.liveText, totalPages, interviewSession]);
+  }, [addPage, handleNextQuestion, handleManualSend, liveActive, audio.liveText, totalPages, interviewSession]);
 
   return (
     <div className="h-screen w-full bg-transparent text-white font-mono pointer-events-none flex flex-col" style={{ userSelect: "none", WebkitUserSelect: "none" } as React.CSSProperties}>
@@ -1118,12 +1210,21 @@ export const Home: React.FC = () => {
           livePartial={audio.livePartial}
           liveState={isStreaming ? "answering" : pendingId ? "forming" : "listening"}
           reconnecting={audio.reconnecting}
+          opacity={settings.opacity ?? 1}
+          onOpacityChange={handleOpacity}
+          language={settings.deepgramLanguage ?? ""}
+          onLanguageChange={(code) => {
+            // The hook reopens the stream with the new language; the
+            // choice is saved so the next session starts with it.
+            updateSettings({ deepgramLanguage: code });
+            window.cloakiq.saveSettings(useStore.getState().settings);
+          }}
           onMicSend={() => { void handleManualSend(); }}
           onNextQuestion={handleNextQuestion}
           showNext={liveActive && newerCount > 0}
           activeTab={activeTab}
           onTabChange={handleTabChange}
-          onStop={() => { saveSessionToHistory(); handleRestart(); useStore.getState().setAppScreen("home"); setTimeout(() => window.cloakiq.enableMouse(), 50); setTimeout(() => window.cloakiq.enableMouse(), 300); }}
+          onStop={() => finishSession(true)}
           autoAI={autoAI}
           onToggleAutoAI={() => setAutoAI(v => !v)}
           onMinimize={handleMinimize}
@@ -1149,6 +1250,19 @@ export const Home: React.FC = () => {
               style={{ background: "#0e0e12", border: "1px solid rgba(255,255,255,0.07)", boxShadow: "0 20px 50px rgba(0,0,0,0.45)" }}
               onMouseEnter={() => window.cloakiq.enableMouse()}
             >
+              {/* The answer picker covers the card while it is open. */}
+              <AnswerPicker
+                open={pickerOpen}
+                items={pickerItems}
+                activeId={activePage?.id ?? null}
+                onClose={() => setPickerOpen(false)}
+                onJump={(id) => {
+                  const idx = pages.findIndex(p => p.id === id);
+                  if (idx >= 0) setPageIndex(idx);
+                }}
+                onToggleMark={toggleMark}
+              />
+
               {/* ── Card Header ── */}
               <div className="flex items-center justify-between px-4 h-11 flex-shrink-0"
                 style={{ WebkitAppRegion: "drag", borderBottom: "1px solid rgba(255,255,255,0.06)" } as React.CSSProperties}>
@@ -1164,15 +1278,6 @@ export const Home: React.FC = () => {
                       )}
                     </div>
                     <div style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties} />
-                    <div className="flex items-center gap-2" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
-                      <div className="flex items-center gap-1.5">
-                        <span className="hidden min-[480px]:inline text-[9px] text-white/25 uppercase tracking-wider">Opacity</span>
-                        <input type="range" min="20" max="100"
-                          value={Math.round((settings.opacity ?? 1) * 100)}
-                          onChange={(e) => { const v = parseInt(e.target.value)/100; updateSettings({opacity:v}); window.cloakiq.setOpacity(v); }}
-                          className="w-14 h-1 accent-violet-400 cursor-pointer" />
-                      </div>
-                    </div>
                   </>
                 ) : (
                 <>
@@ -1228,19 +1333,18 @@ export const Home: React.FC = () => {
 
                   {/* Right controls */}
                   <div className="flex items-center gap-2" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
-                    <div className="flex items-center gap-1.5">
-                      <span className="hidden min-[480px]:inline text-[9px] text-white/25 uppercase tracking-wider">Opacity</span>
-                      <input type="range" min="20" max="100"
-                        value={Math.round((settings.opacity ?? 1) * 100)}
-                        onChange={(e) => {
-                          const v = parseInt(e.target.value) / 100;
-                          updateSettings({ opacity: v });
-                          window.cloakiq.setOpacity(v);
-                        }}
-                        className="w-14 h-1 accent-violet-400 cursor-pointer" />
-                    </div>
+                    {/* Every answer of the session, with search and marks. */}
+                    <button
+                      data-testid="open-answer-picker"
+                      onClick={() => setPickerOpen(true)}
+                      title="All answers — search and mark"
+                      className="flex items-center gap-1.5 px-2 h-7 rounded-lg hover:bg-white/10 text-white/35 hover:text-white/75 transition-colors text-[10px] font-bold"
+                    >
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg>
+                      <span className="hidden min-[480px]:inline">Answers</span>
+                    </button>
                     <div className="w-px h-4 bg-white/10" />
-                    <button onClick={handleRestart} title="Clear session"
+                    <button onClick={() => finishSession(false)} title="Clear session"
                       className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-white/10 text-white/30 hover:text-white/70 transition-colors">
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                         <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.59-9.21L21.5 8" />

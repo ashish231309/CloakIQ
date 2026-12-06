@@ -112,11 +112,18 @@ export function useInterviewAudio() {
   // Set while the hook itself is closing the socket, so onclose does not treat
   // that as a dropped connection.
   const closingRef = useRef(false);
+  // Opens a socket for the current capture; lets the language switch
+  // re-open one without touching the audio.
+  const connectRef = useRef<(() => void) | null>(null);
 
   const deepgramApiKey = useStore(
     (s) => s.settings.deepgramApiKey ?? import.meta.env.VITE_DEEPGRAM_API_KEY ?? ""
   );
   const deepgramLanguage = useStore((s) => s.settings.deepgramLanguage ?? "");
+  // Read at connect time, so a language switched mid-call is the one the
+  // new socket is opened with.
+  const deepgramLanguageRef = useRef(deepgramLanguage);
+  deepgramLanguageRef.current = deepgramLanguage;
   // Capture at 16 kHz in 10 ms frames. Falls back to the old path
   // automatically when the browser refuses a 16 kHz AudioContext.
   const audio16k = useStore((s) => s.settings.audio16k ?? true);
@@ -308,7 +315,7 @@ export function useInterviewAudio() {
         // Omitted entirely unless the user explicitly set one in Settings —
         // Deepgram defaults to English when this is absent, so leaving it out
         // keeps today's behavior unchanged for everyone who hasn't opted in.
-        if (deepgramLanguage) paramsObj.language = deepgramLanguage;
+        if (deepgramLanguageRef.current) paramsObj.language = deepgramLanguageRef.current;
         const params = new URLSearchParams(paramsObj);
 
         const ws = new WebSocket(
@@ -413,6 +420,7 @@ export function useInterviewAudio() {
       };
 
       connectWebSocket();
+      connectRef.current = connectWebSocket;
 
       // If nothing above a near-silent noise floor has come through within
       // 12s of starting, the loopback capture is very likely tapping a
@@ -501,6 +509,36 @@ export function useInterviewAudio() {
   };
 
   const clearMessages = useCallback(() => { setMessages([]); setLiveText(""); }, []);
+
+  // The language was switched during a call: close the socket and open a
+  // new one with the new language. Audio keeps flowing — chunks sent while the
+  // new socket is connecting are buffered — and nothing already transcribed is
+  // lost, because this is not a dropped connection.
+  const previousLanguageRef = useRef(deepgramLanguage);
+  useEffect(() => {
+    if (previousLanguageRef.current === deepgramLanguage) return;
+    previousLanguageRef.current = deepgramLanguage;
+    if (!isRecordingRef.current || !isMountedRef.current) return;
+    addLog(`Language changed to ${deepgramLanguage || "English"} — reopening the transcription stream`);
+    const ws = wsRef.current;
+    if (ws) {
+      closingRef.current = true;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
+      try { ws.close(); } catch { /* already closed */ }
+      wsRef.current = null;
+      closingRef.current = false;
+    }
+    stopKeepalive();
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    reconnectAttemptsRef.current = 0;
+    setReconnecting(false);
+    connectRef.current?.();
+  }, [deepgramLanguage, addLog]);
   // The transcript belongs to the session, not to one run of live
   // mode: stopping and starting again keeps it, a new session starts empty.
   const clearTranscript = useCallback(() => { setTranscript([]); }, []);

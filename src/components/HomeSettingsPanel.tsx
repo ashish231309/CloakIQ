@@ -831,7 +831,7 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                     style={{ background: PANEL_BG, border: `1px solid ${BORDER}`, color: INK }}
                   />
                   <p className="text-[9px] font-medium leading-snug px-0.5" style={{ color: FAINT }}>
-                    Blank = English. For Hindi + English interviews try <b>multi</b> (needs Deepgram plan support).
+                    Custom code — the live bar has a dropdown of the listed languages. Blank = English. For Hindi + English interviews try <b>multi</b> (needs Deepgram plan support).
                   </p>
                 </div>
 
@@ -955,6 +955,7 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                     <span className="text-[11px] font-bold font-mono" style={{ color: ACCENT }}>{Math.round((settings.opacity ?? 1) * 100)}%</span>
                   </div>
                   <input
+                    data-testid="settings-opacity"
                     type="range" min="20" max="100"
                     value={Math.round((settings.opacity ?? 1) * 100)}
                     onChange={(e) => {

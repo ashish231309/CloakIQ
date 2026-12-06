@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { motion } from "framer-motion";
 import { CloakLogo } from "./CloakLogo";
 import { isQuestion } from "../lib/questionDetector";
+import { LANGUAGES, languageName, languageShort } from "../lib/languages";
 import { ACCENT, ACCENT_BORDER, ACCENT_SOFT } from "../lib/theme";
 
 /** What the live bar is doing right now. */
@@ -23,6 +24,12 @@ interface TopBarProps {
   liveState?: LiveState;
   /** The transcription socket dropped and is being re-opened. */
   reconnecting?: boolean;
+  /** Window opacity (0.2 – 1), adjustable from the live bar. */
+  opacity?: number;
+  onOpacityChange?: (value: number) => void;
+  /** The transcription language (a Deepgram code; blank = English). */
+  language?: string;
+  onLanguageChange?: (code: string) => void;
   onMicSend?: () => void;
   onNextQuestion?: () => void;
   showNext?: boolean;
@@ -72,6 +79,7 @@ const TABS = [
 export const TopBar: React.FC<TopBarProps> = ({
   onOpenSettings, settingsOpen, isLiveActive, onToggleLive, onScreenAnalysis,
   liveText = "", liveFinal, livePartial = "", liveState = "listening", reconnecting = false,
+  opacity = 1, onOpacityChange, language = "", onLanguageChange,
   onMicSend, onNextQuestion, showNext = false,
   activeTab, onTabChange, onStop, autoAI, onToggleAutoAI, onMinimize,
 }) => {
@@ -87,6 +95,18 @@ export const TopBar: React.FC<TopBarProps> = ({
     const el = transcriptScrollRef.current;
     if (el && liveText) el.scrollTo({ left: el.scrollWidth, behavior: "smooth" });
   }, [liveText]);
+
+  // The language list closes on a click anywhere outside it.
+  const [langOpen, setLangOpen] = useState(false);
+  const langRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!langOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (langRef.current && !langRef.current.contains(e.target as Node)) setLangOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [langOpen]);
 
   // When the hook does not provide the split (older callers), treat the
   // whole text as final.
@@ -403,6 +423,56 @@ export const TopBar: React.FC<TopBarProps> = ({
                 </span>
               )}
             </div>
+
+            {/* Language switch. A custom list rather than a native
+                <select>: a native dropdown is its own window, which the
+                capture exclusion does not cover. */}
+            {onLanguageChange && (
+              <div ref={langRef} className="relative shrink-0">
+                <button
+                  data-testid="live-language"
+                  aria-expanded={langOpen}
+                  onClick={() => setLangOpen((o) => !o)}
+                  title={`Language: ${languageName(language)}`}
+                  className="flex items-center gap-1 px-1.5 h-6 rounded-[8px] text-[9px] font-bold text-white/50 hover:text-white/85 bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.07] transition-colors"
+                >
+                  <span>🌐</span><span>{languageShort(language)}</span>
+                </button>
+                {langOpen && (
+                  <div
+                    data-testid="live-language-list"
+                    className="absolute right-0 top-7 z-40 w-48 max-h-56 overflow-y-auto rounded-xl p-1"
+                    style={{ background: "#0e0e12", border: "1px solid rgba(255,255,255,0.1)", boxShadow: "0 12px 30px rgba(0,0,0,0.5)", scrollbarWidth: "thin" } as React.CSSProperties}
+                  >
+                    {LANGUAGES.map((l) => (
+                      <button
+                        key={l.code}
+                        data-testid="live-language-option"
+                        onClick={() => { onLanguageChange(l.code); setLangOpen(false); }}
+                        className={`w-full text-left px-2 py-1 rounded-lg text-[10.5px] flex items-center justify-between gap-2 ${l.code === language ? "bg-violet-500/15 text-violet-200" : "text-white/70 hover:bg-white/[0.06]"}`}
+                      >
+                        <span className="truncate">{l.name}</span>
+                        <span className="text-[9px] text-white/30 font-mono shrink-0">{l.code}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Window opacity, adjustable during the call. */}
+            {onOpacityChange && (
+              <div className="hidden min-[470px]:flex items-center gap-1 shrink-0" title="Window opacity">
+                <span className="text-[9px] text-white/25">◐</span>
+                <input
+                  data-testid="live-opacity"
+                  type="range" min="20" max="100"
+                  value={Math.round(opacity * 100)}
+                  onChange={(e) => onOpacityChange(parseInt(e.target.value) / 100)}
+                  className="w-12 h-1 accent-violet-400 cursor-pointer"
+                />
+              </div>
+            )}
 
             {/* Action buttons */}
             <div className="flex items-center gap-1.5 shrink-0">

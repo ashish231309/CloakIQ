@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { formatSeconds, latencyFooter, medianFirstToken } from "../lib/latency";
 import { copyTranscript, saveTranscript, type TranscriptExport } from "../lib/export";
 import type { LatencyRecord, Solution } from "../store/useStore";
+import { NotesBody } from "./NotesPanel";
 
 // One saved session, as stored by the main process (see store/useStore.ts).
 type InterviewRecord = Solution;
@@ -463,6 +464,8 @@ const DetailView: React.FC<{
   const [exportPath, setExportPath] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [transcriptCopied, setTranscriptCopied] = useState(false);
+  // Show only the marked exchanges.
+  const [markedOnly, setMarkedOnly] = useState(false);
   const tone = typeStyle(record.interviewType);
   const qaCount = record.qaHistory?.length || 0;
   // Median time from request to first word across this session.
@@ -561,6 +564,16 @@ const DetailView: React.FC<{
 
       </div>
 
+      {/* ── The AI notes written after the call ── */}
+      {record.notes && (
+        <div data-testid="history-notes" className="rounded-[16px] p-3.5" style={{ background: "#ffffff", border: `1px solid ${BORDER}` }}>
+          <p className="text-[10px] font-black uppercase tracking-[0.12em] mb-2" style={{ color: MUTED }}>
+            📝 Notes
+          </p>
+          <NotesBody text={record.notes} />
+        </div>
+      )}
+
       {/* ── Q&A History ── */}
       {record.qaHistory && record.qaHistory.length > 0 ? (
         <div className="flex flex-col gap-2.5">
@@ -568,16 +581,34 @@ const DetailView: React.FC<{
             <p className="text-[10px] font-black uppercase tracking-[0.12em]" style={{ color: MUTED }}>
               Q&A History
             </p>
-            <button
-              onClick={() => setExpandedQA(expandedQA === null ? 0 : null)}
-              className="text-[10px] font-bold px-2.5 py-1 rounded-full transition-all hover:bg-white"
-              style={{ background: "#f0f0fb", border: "1px solid #c7c9f0", color: "#5b5da8" }}
-            >
-              {expandedQA === null ? "Open first" : "Collapse"}
-            </button>
+            <div className="flex items-center gap-1.5">
+              {(record.qaHistory || []).some((qa) => qa.marked) && (
+                <button
+                  data-testid="history-marked-only"
+                  aria-pressed={markedOnly}
+                  onClick={() => { setMarkedOnly((v) => !v); setExpandedQA(null); }}
+                  className="text-[10px] font-bold px-2.5 py-1 rounded-full transition-all"
+                  style={markedOnly
+                    ? { background: "#fffbeb", border: "1px solid #fde68a", color: "#b45309" }
+                    : { background: "#ffffff", border: `1px solid ${BORDER}`, color: MUTED }}
+                >
+                  ★ Marked ({(record.qaHistory || []).filter((qa) => qa.marked).length})
+                </button>
+              )}
+              <button
+                onClick={() => setExpandedQA(expandedQA === null ? 0 : null)}
+                className="text-[10px] font-bold px-2.5 py-1 rounded-full transition-all hover:bg-white"
+                style={{ background: "#f0f0fb", border: "1px solid #c7c9f0", color: "#5b5da8" }}
+              >
+                {expandedQA === null ? "Open first" : "Collapse"}
+              </button>
+            </div>
           </div>
 
-          {record.qaHistory.map((qa, i) => {
+          {record.qaHistory
+            .map((qa, index) => ({ qa, index }))
+            .filter(({ qa }) => !markedOnly || qa.marked)
+            .map(({ qa, index: i }) => {
             const isOpen = expandedQA === i;
             const feat = FEATURE_LABELS[qa.feature] || FEATURE_LABELS["follow-up"];
             return (

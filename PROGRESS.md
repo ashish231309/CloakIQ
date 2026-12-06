@@ -270,3 +270,125 @@ Each item has a test.
 Not measurable in this environment: the effect of the shorter prompt and the
 warm-up on real first-token time, and the 500 ms Finalize window against a
 live Deepgram stream. Both need a real key on a Windows machine.
+
+## First-word timing, model picker by speed, transcript export, answer size and votes
+
+- **First-word time on every answer.** The answer footer reads
+  “0.8 s to first word · groq · gpt-oss-20b”, turns red when a stand-in
+  provider answered, and the same line is shown in History. The number is the
+  Diagnostics record for that answer (`latencyFooter` in `src/lib/latency.ts`).
+- **Model picker grouped by speed.** With measured timings the list is
+  grouped Fastest / Balanced / Most capable with the measured milliseconds;
+  without measurements it stays a plain list. The groups come from
+  `groupModelsByTier` (`src/lib/ai/speed.ts`) and the setup page's model list
+  uses the same grouping.
+- **Transcript export.** `src/lib/export.ts` builds a plain-text timeline
+  (header, every transcript line, every question and answer) and the main
+  process writes it to Downloads under a generated name — no native dialog.
+  The saved path is shown, and “Copy transcript” copies the same text. Both
+  buttons are on the interview screen and in History.
+- **Answer text size.** 12 / 16 / 20 / 24 px (default 16), saved with the
+  settings and applied to the answer text, the chat thread and code blocks.
+- **Thumbs up and down.** The vote is stored with the question and
+  answer and with the saved session, shown in History, and counted locally in
+  Settings. Nothing is sent anywhere.
+
+| Check | Result |
+| --- | --- |
+| Type-check | pass |
+| Unit tests | 94 pass, 0 fail |
+| Smoke tests | 105 pass, 0 fail |
+| Bundle | pass |
+| Stealth guard | pass (4 markers, no updater, no native dialogs) |
+
+## Answer picker, language switch, opacity slider and notes after the call
+
+- **Answer picker.** A list of the session's answers with search (question
+  and answer text), a mark toggle (ten marks at most) and click-to-jump. Marks
+  are saved with the session and History can show only the marked exchanges.
+- **Language switch during a call.** A language list in the live bar
+  (Deepgram's Nova-2 languages) reopens the transcription socket with the new
+  language while audio keeps flowing; the Settings field stays as the custom
+  code. The list is drawn in the overlay rather than a native dropdown.
+- **Opacity in the live bar.** The slider moved from the answer header to
+  the live bar and its value is saved; it is the same setting as the one in
+  Settings.
+- **AI notes after the call.** On End, Start over or leaving the
+  interview screen, a transcript of at least 20 words is sent to the active
+  provider for notes (summary, questions asked, how you answered, follow-ups,
+  what to improve; long transcripts are trimmed to about 6,000 characters).
+  The notes panel on the home screen has Regenerate and Clear, and the notes
+  are saved with the history entry. Without an AI key the notes are skipped
+  and the transcript is still saved.
+
+| Check | Result |
+| --- | --- |
+| Type-check | pass |
+| Unit tests | 106 pass, 0 fail |
+| Smoke tests | 151 pass, 0 fail |
+| Bundle | pass |
+| Stealth guard | pass (4 markers, no updater, no native dialogs) |
+
+## Chat attachments and regular-call mode
+
+- **Attachments in chat.** A paperclip on the chat input attaches PDF,
+  DOCX, TXT and images, read on the device with the resume reader. Text is
+  capped at 12,000 characters with a warning, images are sent like screenshots,
+  and a chip shows the name and size. Files over 10 MB are refused with a
+  message.
+- **Regular-call mode.** The setup page chooses between a job interview
+  and a regular call. A call sends no resume facts, asks for short talking
+  points instead of first-person spoken answers, labels the speakers Caller and
+  Callee (live bar, answer header, transcript export) and uses its own notes
+  template.
+
+| Check | Result |
+| --- | --- |
+| Type-check | pass |
+| Unit tests | 118 pass, 0 fail |
+| Smoke tests | 176 pass, 0 fail |
+| Bundle | pass |
+| Stealth guard | pass (4 markers, no updater, no native dialogs) |
+
+## Stealth self-check
+
+`GetWindowDisplayAffinity` is read back after the flag is applied, on show /
+focus / restore and every 30 s while the overlay is visible. A disagreement
+applies the flag once more — once per window handle, never in a loop — and
+logs a warning. Settings shows a shield (green when Windows confirms the flag,
+red when it does not). There is no switch that turns stealth off.
+
+| Check | Result |
+| --- | --- |
+| Type-check | pass |
+| Unit tests | 127 pass, 0 fail |
+| Smoke tests | 179 pass, 0 fail |
+| Bundle | pass |
+| Stealth guard | pass (5 markers, no updater, no native dialogs) |
+
+Not measurable in this environment: the Windows read-back against a real
+`user32.dll` (the unit tests use a fake native call). It needs a Windows
+machine.
+
+## Meeting detection
+
+`electron/meetingDetect.ts` runs `tasklist /FO CSV /V /NH` every 5 s on
+Windows (a process listing, not a capture API) and reports Zoom, Teams, Webex,
+Slack, Discord, WhatsApp, Lark and Chime; browsers are not watched in this
+version. A meeting that starts shows an in-app prompt (“Meeting detected —
+start listening?”) with an always-start setting, and a meeting that ends
+offers to stop and save the notes. Listening starts only after the main
+process reports `cloakiq:audio-ready`, so an automatic start never lifts the
+capture exclusion in the middle of a call.
+
+| Check | Result |
+| --- | --- |
+| Type-check | pass |
+| Unit tests | 137 pass, 0 fail |
+| Smoke tests | 193 pass, 0 fail |
+| Bundle | pass |
+| Stealth guard | pass (6 markers, no updater, no native dialogs) |
+
+Not measurable in this environment: the `tasklist` titles of the meeting apps
+and the one-time screen-source warm-up that gates auto-start. Both need a
+Windows machine with a real meeting.

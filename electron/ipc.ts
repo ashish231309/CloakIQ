@@ -1,4 +1,4 @@
-import { ipcMain, desktopCapturer } from "electron";
+import { ipcMain } from "electron";
 import { captureFullScreen } from "./capture";
 import { updateHotkeys, DEFAULT_SHORTCUTS, type ShortcutBindings } from "./hotkeys";
 import Store from "electron-store";
@@ -49,21 +49,6 @@ export function getStoredShortcuts(): ShortcutBindings {
 }
 
 export function registerIpcHandlers(): void {
-  // Desktop sources for system audio capture
-  ipcMain.handle("cloakiq:get-desktop-sources", async () => {
-    try {
-      const sources = await desktopCapturer.getSources({
-        types: ["screen"],
-        fetchWindowIcons: false,
-      });
-      // Return all screen sources — renderer picks the first one for audio loopback
-      return sources.map((s) => ({ id: s.id, name: s.name }));
-    } catch (error) {
-      console.error("Failed to get desktop sources:", error);
-      throw error;
-    }
-  });
-
   // Full-screen capture
   ipcMain.handle("cloakiq:capture-fullscreen", async () => {
     try {

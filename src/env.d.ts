@@ -12,7 +12,6 @@ interface ImportMeta {
 interface Window {
   cloakiq: {
     openExternal: (url: string) => void;
-    getDesktopSources: () => Promise<{ id: string; name: string }[]>;
     enableMouse: () => void;
     disableMouse: () => void;
     hide: () => void;
@@ -39,14 +38,6 @@ interface Window {
     onManualSend: (cb: () => void) => () => void;
     onPrevQuestion: (cb: () => void) => () => void;
     onNextQuestionPage: (cb: () => void) => () => void;
-    onUpdateAvailable: (cb: (version: string) => void) => () => void;
-    onUpdateProgress: (cb: (percent: number) => void) => () => void;
-    onUpdateDownloaded: (cb: () => void) => () => void;
-    onUpdateNotAvailable: (cb: () => void) => () => void;
-    onUpdateError: (cb: (msg: string) => void) => () => void;
-    checkForUpdates: () => void;
-    downloadUpdate: () => void;
-    installUpdate: () => void;
     nvidiaApiCall: (apiKey: string, body: any) => Promise<{ ok: boolean; status: number; data: string }>;
     nvidiaTestKey: (apiKey: string) => Promise<{ ok: boolean; status: number; data: string }>;
     anthropicApiCall: (apiKey: string, body: any) => Promise<{ ok: boolean; status: number; data: string }>;

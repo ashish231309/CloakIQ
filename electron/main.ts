@@ -1,7 +1,6 @@
 import { app, BrowserWindow, Tray, Menu, nativeImage, screen, ipcMain, desktopCapturer, shell, protocol } from "electron";
 import { TRAY_ICON_16, TRAY_ICON_32 } from "./trayIcon";
 import path from "path";
-import { autoUpdater } from "electron-updater";
 import { registerHotkeys, unregisterHotkeys, type ShortcutAction } from "./hotkeys";
 import { registerIpcHandlers, getStoredShortcuts, getStoredWindowSize, setStoredWindowSize } from "./ipc";
 import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE, setWindowSize } from "./windowSize";
@@ -375,59 +374,6 @@ if (!gotTheLock) {
     // already fully covered by hotkeys.ts's registerMoveKeys()
     // (Ctrl+Up/Down/Left/Right global shortcuts).
 
-    // ── Auto Updater ────────────────────────────────────────────────────────
-    autoUpdater.autoDownload = false;
-    autoUpdater.autoInstallOnAppQuit = true;
-    autoUpdater.logger = require("electron-log");
-    (autoUpdater.logger as any).transports.file.level = "info";
-
-    autoUpdater.on("checking-for-update", () => {
-      console.log("[Updater] Checking for update...");
-    });
-    autoUpdater.on("update-available", (info) => {
-      const safeVersion = String(info.version).replace(/[^\w.-]/g, "");
-      console.log("[Updater] Update available:", safeVersion);
-      mainWindow?.webContents.send("cloakiq:update-available", safeVersion);
-    });
-    autoUpdater.on("update-not-available", (info) => {
-      const safeVersion = String(info.version).replace(/[^\w.-]/g, "");
-      console.log("[Updater] No update available. Current:", safeVersion);
-      mainWindow?.webContents.send("cloakiq:update-not-available");
-    });
-    autoUpdater.on("download-progress", (progress) => {
-      mainWindow?.webContents.send("cloakiq:update-progress", Math.round(progress.percent));
-    });
-    autoUpdater.on("update-downloaded", () => {
-      console.log("[Updater] Update downloaded!");
-      mainWindow?.webContents.send("cloakiq:update-downloaded");
-    });
-    autoUpdater.on("error", (err) => {
-      const safeMsg = String(err.message).replace(/[\r\n]/g, " ").slice(0, 200);
-      console.error("[Updater] Error:", safeMsg);
-      mainWindow?.webContents.send("cloakiq:update-error", safeMsg);
-    });
-
-    ipcMain.on("cloakiq:download-update", () => autoUpdater.downloadUpdate());
-    // quitAndInstall() with no args runs with isSilent=false — electron-updater's own
-    // docs say isForceRunAfter is IGNORED in that mode, so whether the app relaunches
-    // after installing was left entirely to the NSIS installer's own default UI flow
-    // (not guaranteed, and a second native installer window popping up after the app's
-    // own "Installing Update" animation above was confusing either way). isSilent=true
-    // actually honors isForceRunAfter, guaranteeing the app relaunches after installing
-    // instead of leaving the user to notice it never came back and start it by hand.
-    ipcMain.on("cloakiq:install-update", () => autoUpdater.quitAndInstall(true, true));
-    ipcMain.on("cloakiq:check-update", () => {
-      if (app.isPackaged) {
-        autoUpdater.checkForUpdates();
-      } else {
-        mainWindow?.webContents.send("cloakiq:update-error", "Auto-update only works in packaged app.");
-      }
-    });
-
-    // Check for updates 3 seconds after app ready
-    if (app.isPackaged) {
-      setTimeout(() => autoUpdater.checkForUpdates(), 3000);
-    }
   });
 
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });

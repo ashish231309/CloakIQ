@@ -47,6 +47,44 @@ export function getModelSpeed(speed: ModelSpeed | undefined, provider: string, m
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
+export interface ModelGroup {
+  label: "Fastest" | "Balanced" | "Most capable";
+  models: string[];
+}
+
+/**
+ * A provider's models in three bands: the lite ones are the Fastest, the
+ * standard ones are Balanced, the flagship or router ones are Most capable
+ * (the editorial tier table in pages/ApiSetupPage.tsx). Inside a band the
+ * measured models come first, fastest first; unmeasured ones keep their listed
+ * order at the end. Bands without a model are left out.
+ */
+export function groupModelsByTier(
+  models: string[],
+  quality?: Record<string, number>,
+  speed?: ModelSpeed,
+  provider?: string,
+): ModelGroup[] {
+  const ms = (model: string) => (provider ? getModelSpeed(speed, provider, model) : null);
+  const bands: { label: ModelGroup["label"]; tier: number; models: string[] }[] = [
+    { label: "Fastest", tier: 1, models: [] },
+    { label: "Balanced", tier: 2, models: [] },
+    { label: "Most capable", tier: 3, models: [] },
+  ];
+  for (const model of models) bands[(quality?.[model] ?? 2) - 1].models.push(model);
+  return bands
+    .filter((b) => b.models.length > 0)
+    .map((b) => ({
+      label: b.label,
+      models: [...b.models].sort((a, c) => (ms(a) ?? Number.MAX_SAFE_INTEGER) - (ms(c) ?? Number.MAX_SAFE_INTEGER)),
+    }));
+}
+
+/** True when at least one model of the provider has a measurement. */
+export function hasMeasurements(speed: ModelSpeed | undefined, provider: string, models: string[]): boolean {
+  return models.some((m) => getModelSpeed(speed, provider, m) !== null);
+}
+
 /** The fastest measured model of a provider — what the fallback order uses. */
 export function providerSpeed(speed: ModelSpeed | undefined, provider: string): number | undefined {
   if (!speed) return undefined;

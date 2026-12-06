@@ -47,7 +47,7 @@ export const SolutionCard: React.FC<SolutionCardProps> = ({
                     {match[1]}
                   </span>
                 </div>
-                <div className="p-4 overflow-x-auto" style={{ background: "rgba(8,8,12,0.6)", fontSize: "13px", lineHeight: "1.7", fontFamily: "'JetBrains Mono', 'Fira Code', monospace" }}>
+                <div className="p-4 overflow-x-auto" style={{ background: "rgba(8,8,12,0.6)", fontSize: "0.92em", lineHeight: "1.7", fontFamily: "'JetBrains Mono', 'Fira Code', monospace" }}>
                   <pre className="m-0 text-white/85 whitespace-pre">{codeString}</pre>
                 </div>
               </div>
@@ -75,7 +75,8 @@ export const SolutionCard: React.FC<SolutionCardProps> = ({
                   margin: 0,
                   borderRadius: 0,
                   background: "rgba(10,10,14,0.65)",
-                  fontSize: "13px",
+                  // Relative, so a code block scales with the answer size.
+                  fontSize: "0.92em",
                   lineHeight: "1.7",
                   fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
                 }}

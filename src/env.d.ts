@@ -26,6 +26,7 @@ interface Window {
     setSize: (width: number, height: number) => void;
     getHistory: () => Promise<any[]>;
     saveHistory: (history: any[]) => Promise<void>;
+    exportTranscript: (fileName: string, content: string) => Promise<{ ok: boolean; path?: string; error?: string }>;
     getSavedProfile: () => Promise<any>;
     saveProfile: (profile: any) => Promise<void>;
     getPendingHotkeyConflict: () => Promise<string[] | null>;

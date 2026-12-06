@@ -7,7 +7,8 @@ import { parseAnswerSections } from "../lib/answerSections";
 import { AnswerSections } from "../components/AnswerSections";
 import { finalizeLatency, latencyFooter, recordLatency } from "../lib/latency";
 import { canAutoJump } from "../lib/autoJump";
-import type { LatencyRecord, QAPair } from "../store/useStore";
+import type { AnswerVote, LatencyRecord, QAPair } from "../store/useStore";
+import { copyTranscript, saveTranscript } from "../lib/export";
 import { activeProviderKey, isProviderDisabled, usableApiKeys } from "../lib/providerState";
 import { buildPrompt, buildLiveInterviewPrompt, buildChatPrompt, buildFollowUpPrompt } from "../lib/prompts";
 import { v4 as uuidv4 } from "uuid";
@@ -51,6 +52,10 @@ type QaPage = {
   latency?: LatencyRecord;
   /** The question is still being formed; no answer has been requested yet. */
   pending?: boolean;
+  /** The user's verdict on this answer (stored with the session). */
+  vote?: AnswerVote;
+  /** Marked as important in the answer picker. */
+  marked?: boolean;
 };
 
 /** Spoken answers are plain sentences, so they are shown the way they will be
@@ -433,7 +438,7 @@ export const Home: React.FC = () => {
 
       // Save Q&A to session history
       const questionText = page.question || "Screen Analysis";
-      sessionQARef.current.push({ question: questionText, answer: full, feature: page.kind === "live" ? "ai-answer" : page.kind, timestamp: Date.now(), latency: record });
+      sessionQARef.current.push({ id: page.id, question: questionText, answer: full, feature: page.kind === "live" ? "ai-answer" : page.kind, timestamp: Date.now(), latency: record });
       addSessionMessage({ id: uuidv4(), role: "user", content: questionText, screenshotBase64: page.screenshot });
       addSessionMessage({ id: uuidv4(), role: "assistant", content: full });
     } catch (err) {
@@ -726,6 +731,8 @@ export const Home: React.FC = () => {
   // Answers that arrived after the one on screen — the "N new" badge.
   const newerCount = totalPages - 1 - safePageIndex;
   const sectioned = activePage?.answer ? parseAnswerSections(activePage.answer) : null;
+  // Answer text size (12 / 16 / 20 / 24 px).
+  const answerFontSize = settings.answerFontSize ?? 16;
 
   // An answer the user explicitly asked for is shown as soon as it starts.
   useEffect(() => {
@@ -762,6 +769,33 @@ export const Home: React.FC = () => {
     addPage("follow-up", q, buildFollowUpPrompt(q, interviewSession), { maxTokens: 700, jump: true, detectedAt: Date.now() });
   }, [addPage, interviewSession]);
 
+  // When the session was saved to history, so a later vote still finds it.
+  const savedSessionAtRef = useRef<number | null>(null);
+
+  // The user's verdict on an answer. It is stored with the question-and-
+  // answer record and with the saved session, and never leaves the machine.
+  const setVote = useCallback((pageId: string, vote: AnswerVote | undefined) => {
+    setPages(prev => prev.map(p => (p.id === pageId ? { ...p, vote } : p)));
+    const qa = sessionQARef.current.find(q => q.id === pageId);
+    if (qa) qa.vote = vote;
+    const list = sessionQARef.current;
+    useStore.getState().setVoteCount({
+      up: list.filter(q => q.vote === "up").length,
+      down: list.filter(q => q.vote === "down").length,
+    });
+    void (async () => {
+      try {
+        const h = await window.cloakiq.getHistory();
+        const at = savedSessionAtRef.current ?? sessionStartRef.current;
+        const session = h.find((x: any) => x.timestamp === at);
+        const saved = session?.qaHistory?.find((q: any) => q.id === pageId);
+        if (!session || !saved) return;
+        saved.vote = vote;
+        await window.cloakiq.saveHistory(h);
+      } catch { /* best-effort */ }
+    })();
+  }, []);
+
   const saveSessionToHistory = useCallback(async () => {
     const qaList = sessionQARef.current;
     if (!qaList.length) return;
@@ -780,8 +814,10 @@ export const Home: React.FC = () => {
       durationSeconds: duration,
       featuresUsed: Array.from(featuresUsedRef.current) as ("ai-answer" | "screen" | "chat")[],
       qaHistory: qaList,
+      transcript: audio.transcript,
     };
     addToHistory(sessionEntry);
+    savedSessionAtRef.current = sessionEntry.timestamp;
     try {
       const h = await window.cloakiq.getHistory();
       // Deduplicate: remove any existing entry with same session start timestamp
@@ -792,7 +828,7 @@ export const Home: React.FC = () => {
     sessionStartRef.current = Date.now();
     featuresUsedRef.current = new Set();
     sessionQARef.current = [];
-  }, [settings, interviewSession, addToHistory]);
+  }, [settings, interviewSession, addToHistory, audio.transcript]);
 
   const handleRestart = useCallback(() => {
     abortControllerRef.current?.abort();
@@ -807,6 +843,7 @@ export const Home: React.FC = () => {
     setIsStreaming(false);
     resetSession();
     audio.stopInterview();
+    audio.clearTranscript();
     setLiveActive(false);
     setPages([]);
     setPageIndex(0);
@@ -823,6 +860,31 @@ export const Home: React.FC = () => {
     setTimeout(() => window.cloakiq.enableMouse(), 50);
     setTimeout(() => window.cloakiq.enableMouse(), 300);
   }, []);
+
+  // Export the current session's transcript to Downloads (no native
+  // dialog) or copy it to the clipboard.
+  const [exportPath, setExportPath] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [transcriptCopied, setTranscriptCopied] = useState(false);
+  const exportInput = useCallback(() => ({
+    startedAt: sessionStartRef.current,
+    durationSeconds: Math.round((Date.now() - sessionStartRef.current) / 1000),
+    companyName: interviewSession?.companyName,
+    position: interviewSession?.position,
+    transcript: audio.transcript,
+    qa: sessionQARef.current,
+  }), [interviewSession, audio.transcript]);
+  const handleExport = useCallback(async () => {
+    setExportError(null);
+    const result = await saveTranscript(exportInput());
+    if (result.ok && result.path) setExportPath(result.path);
+    else setExportError(result.error || "the file could not be written");
+  }, [exportInput]);
+  const handleCopyTranscript = useCallback(async () => {
+    if (!(await copyTranscript(exportInput()))) return;
+    setTranscriptCopied(true);
+    setTimeout(() => setTranscriptCopied(false), 2000);
+  }, [exportInput]);
 
   const handleChatSend = useCallback(async (text: string) => {
     if (!text.trim() || chatStreaming) return;
@@ -1202,7 +1264,7 @@ export const Home: React.FC = () => {
                         <p className="text-[12px] text-white/20 font-sans">Ask anything — coding, interview prep, explanations...</p>
                       </div>
                     ) : (
-                      <div className="flex flex-col gap-4 pb-2">
+                      <div className="answer-text flex flex-col gap-4 pb-2" style={{ fontSize: `${answerFontSize}px` }}>
                         {chatMessages.map((msg, i) => (
                           <div key={i} className={`flex flex-col gap-1.5 ${msg.role === "user" ? "items-end" : "items-start"}`}>
                             <span className={`text-[9px] font-bold uppercase tracking-widest ${
@@ -1330,8 +1392,8 @@ export const Home: React.FC = () => {
                             <CopyButton text={activePage.answer} />
                           )}
                         </div>
-                        <div className="rounded-xl overflow-hidden border border-violet-500/15 shadow-2xl"
-                          style={{ background: "rgba(10,10,14,0.75)" }}>
+                        <div className="answer-text rounded-xl overflow-hidden border border-violet-500/15 shadow-2xl"
+                          style={{ background: "rgba(10,10,14,0.75)", fontSize: `${answerFontSize}px` }}>
                           {activePage?.answer ? (
                             /* Key steps / Code / Explanation render as
                                collapsible sections; everything else as before. */
@@ -1361,11 +1423,35 @@ export const Home: React.FC = () => {
                           )}
                         </div>
                         <div ref={answerEndRef} />
-                        {/* How long this answer took: "0.9 s · groq". */}
-                        {activePage?.latency && !activePage.streaming && (
-                          <p className="mt-2 text-[9.5px] font-mono text-white/25" title={`${activePage.latency.model} · ${activePage.latency.reason}`}>
-                            {latencyFooter(activePage.latency)}
-                          </p>
+                        {activePage && !activePage.streaming && !!activePage.answer && (
+                          <div className="mt-2 flex items-center justify-between gap-2">
+                            {/* How long this answer took to start; red when
+                                another provider had to answer. */}
+                            <p
+                              data-testid="answer-footer"
+                              className={`text-[9.5px] font-mono truncate ${activePage.latency?.fallback ? "text-red-400/80" : "text-white/25"}`}
+                              title={activePage.latency ? `${activePage.latency.model} · ${activePage.latency.reason}` : undefined}
+                            >
+                              {latencyFooter(activePage.latency)}
+                            </p>
+                            {/* The user's verdict on this answer. */}
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                data-testid="vote-up"
+                                aria-pressed={activePage.vote === "up"}
+                                title="Helpful"
+                                onClick={() => setVote(activePage.id, activePage.vote === "up" ? undefined : "up")}
+                                className={`w-6 h-6 rounded-lg text-[11px] leading-none transition-colors border ${activePage.vote === "up" ? "bg-green-500/15 border-green-500/30" : "border-transparent hover:bg-white/[0.06] opacity-50 hover:opacity-100"}`}
+                              >👍</button>
+                              <button
+                                data-testid="vote-down"
+                                aria-pressed={activePage.vote === "down"}
+                                title="Not helpful"
+                                onClick={() => setVote(activePage.id, activePage.vote === "down" ? undefined : "down")}
+                                className={`w-6 h-6 rounded-lg text-[11px] leading-none transition-colors border ${activePage.vote === "down" ? "bg-red-500/15 border-red-500/30" : "border-transparent hover:bg-white/[0.06] opacity-50 hover:opacity-100"}`}
+                              >👎</button>
+                            </div>
+                          </div>
                         )}
                       </div>
                     </motion.div>
@@ -1383,6 +1469,26 @@ export const Home: React.FC = () => {
               {/* ── Input Footer ── */}
               <div className="flex-shrink-0 px-4 py-3 border-t border-white/[0.05]"
                 style={{ background: "rgba(10,10,12,0.6)" }}>
+                {/* Export what has been said and answered so far. */}
+                {activeTab !== "chat" && (pages.length > 0 || audio.transcript.length > 0) && (
+                  <div className="flex items-center gap-2 mb-2">
+                    <button
+                      data-testid="export-transcript"
+                      onClick={() => { void handleExport(); }}
+                      className="shrink-0 px-2 py-1 rounded-lg text-[9.5px] font-semibold text-white/45 hover:text-white/80 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] transition-colors"
+                    >⬇ Export transcript</button>
+                    <button
+                      onClick={() => { void handleCopyTranscript(); }}
+                      className="shrink-0 px-2 py-1 rounded-lg text-[9.5px] font-semibold text-white/45 hover:text-white/80 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] transition-colors"
+                    >{transcriptCopied ? "✓ Copied" : "📋 Copy"}</button>
+                    {exportPath && (
+                      <span data-testid="export-path" className="min-w-0 truncate text-[9.5px] text-white/35" title={exportPath}>Saved to {exportPath}</span>
+                    )}
+                    {exportError && (
+                      <span className="min-w-0 truncate text-[9.5px] text-red-300/80" title={exportError}>Export failed: {exportError}</span>
+                    )}
+                  </div>
+                )}
                 {activeTab === "chat" ? (
                   <form onSubmit={(e) => { e.preventDefault(); handleChatSend(chatInput); }} className="relative">
                     <input

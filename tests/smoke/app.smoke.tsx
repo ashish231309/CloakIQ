@@ -44,6 +44,7 @@ g.IS_REACT_ACT_ENVIRONMENT = true;
   };
 }
 window.HTMLElement.prototype.scrollIntoView = function () {};
+window.scrollTo = function () {} as any;
 window.HTMLElement.prototype.scrollTo = function () {};
 window.HTMLElement.prototype.setPointerCapture = function () {};
 window.HTMLElement.prototype.releasePointerCapture = function () {};
@@ -81,6 +82,11 @@ const emit = (name: string, ...args: any[]) => {
   for (const cb of listeners.get(name) ?? []) cb(...args);
 };
 
+// What the app has saved this run: the history list and the files it
+// wrote to Downloads.
+let savedHistory: any[] = [];
+const exported: { fileName: string; content: string }[] = [];
+
 const savedSettings = {
   activeProvider: "groq",
   activeModel: "openai/gpt-oss-120b",
@@ -104,8 +110,12 @@ const bridge: Record<string, any> = {
   saveSettings: () => Promise.resolve(),
   setOpacity: (v: number) => { calls.push(`setOpacity:${v}`); },
   setSize: () => {},
-  getHistory: () => Promise.resolve([]),
-  saveHistory: () => Promise.resolve(),
+  getHistory: () => Promise.resolve(savedHistory),
+  saveHistory: (h: any[]) => { savedHistory = h; return Promise.resolve(); },
+  exportTranscript: (fileName: string, content: string) => {
+    exported.push({ fileName, content });
+    return Promise.resolve({ ok: true, path: `C:\\Users\\Test\\Downloads\\${fileName}` });
+  },
   getSavedProfile: () => Promise.resolve(null),
   saveProfile: () => Promise.resolve(),
   getPendingHotkeyConflict: () => Promise.resolve(null),
@@ -402,6 +412,12 @@ nextReplies = [
   );
 }
 check("the switch notice says which provider failed and why", /Groq error 500 — this answer used gemini instead/.test(text()));
+// The footer names the provider that actually answered, tinted red.
+check(
+  "a fallback answer's footer names the stand-in and is tinted red",
+  /to first word · gemini · gemini-3\.6-flash/.test(text()) &&
+    (document.querySelector('[data-testid="answer-footer"]')?.className ?? "").includes("text-red"),
+);
 check("the failed provider's own error is not shown as a failure", !text().includes("server on fire"));
 
 // 5c. Live mode. The engine's end-of-speech starts the answer, small talk
@@ -477,7 +493,7 @@ check(
   !lastGroqBody().includes("HOW TO USE THE RESUME FACTS") && !lastGroqBody().includes("INTERVIEW CONTEXT") && lastGroqBody().length < 4800,
   `length ${lastGroqBody().length}`,
 );
-check("the answer footer shows the time and provider", /\d\.\d s · groq/.test(text()));
+check("the answer footer shows the time, provider and model", /\d\.\d s to first word · groq · gpt-oss-120b/.test(text()));
 check("live answers ask for low reasoning", lastGroqBody().includes('"reasoning_effort":"low"'));
 
 // While the user is interacting the answer waits behind the "N new" badge.
@@ -605,6 +621,54 @@ refuse16k = false;
 await click(byTitle("AI Answer"));
 check("live mode stops for good", await waitFor("Stop gone", () => !byText("button", "Stop")));
 
+// 6. A vote on an answer, and the transcript export.
+{
+  const fetchedBefore = fetched.length;
+  const up = document.querySelector('[data-testid="vote-up"]');
+  check("an answer carries a vote button", !!up);
+  await click(up ?? undefined);
+  check("a vote is recorded on the answer", document.querySelector('[data-testid="vote-up"]')?.getAttribute("aria-pressed") === "true");
+  check("a vote makes no network request", fetched.length === fetchedBefore);
+
+  await click(document.querySelector('[data-testid="export-transcript"]') ?? undefined);
+  check("the transcript is written to Downloads", await waitFor("export", () => exported.length === 1));
+  const file = exported[0];
+  check(
+    "the export is a readable text file",
+    !!file && file.fileName.endsWith(".txt") && file.content.startsWith("CloakIQ transcript") &&
+      file.content.includes("] Interviewer:") && file.content.includes("] AI:"),
+  );
+  check("the saved path is shown in the app", text().includes("Saved to") && text().includes(file?.fileName ?? "missing"));
+  check("no native dialog was opened", !calls.some((c) => /dialog/i.test(c)));
+}
+
+// The answer text size chosen in Settings applies to the answer on screen.
+// (The interview body is not mounted while Settings is open, so the size is
+// read back after the panel closes.)
+{
+  const closeSettings = async () => {
+    await act(async () => { window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    await waitFor("settings closed", () => !text().includes("Auto-switch"));
+  };
+  const openMore = async () => {
+    await click(byTitle("Settings"));
+    await waitFor("settings", () => text().includes("Auto-switch"));
+    await click(byText("button", "More"));
+    await waitFor("more tab", () => !!document.querySelector('[data-testid="answer-font-24"]'));
+  };
+  const answerSize = () => document.querySelector<HTMLElement>(".answer-text")?.style.fontSize ?? "";
+
+  await openMore();
+  await click(document.querySelector('[data-testid="answer-font-24"]') ?? undefined);
+  check("the chosen size is saved in the settings", useStore.getState().settings.answerFontSize === 24);
+  await closeSettings();
+  check("the answer text size applies to the answer", answerSize() === "24px");
+  await openMore();
+  await click(document.querySelector('[data-testid="answer-font-16"]') ?? undefined);
+  await closeSettings();
+  check("the default size is restored", answerSize() === "16px");
+}
+
 // 6. Chat tab keeps its own thread.
 await click(byTitle("Chat"));
 check("chat panel opens", await waitFor("Chat with CloakIQ", () => text().includes("Chat with CloakIQ")));
@@ -631,8 +695,23 @@ for (const q of ["chat two", "chat three", "chat four", "chat five"]) {
 }
 
 // 7. Settings open over the interview without unmounting it.
+await act(async () => { useStore.getState().updateSettings({ modelSpeed: { "groq:openai/gpt-oss-120b": 900, "groq:openai/gpt-oss-20b": 420 } }); });
 await click(byTitle("Settings"));
 check("settings panel opens", await waitFor("Auto-switch", () => text().includes("Auto-switch")));
+// With measurements the model list is grouped and shows the times.
+{
+  const modelButton = () => all<HTMLElement>("button").find((b) => (b.textContent ?? "").includes("Model · "));
+  if (!modelButton()) await click(all<HTMLElement>("button").find((b) => (b.textContent ?? "").includes("Groq")));
+  check("the provider card shows its model picker", await waitFor("model button", () => !!modelButton()));
+  await click(modelButton());
+  check(
+    "the model picker groups models and shows measured times",
+    await waitFor("model groups", () => all('[data-testid="model-group"]').length > 0) &&
+      all('[data-testid="model-group"]').some((el) => el.textContent === "Balanced") &&
+      text().includes("420 ms"),
+  );
+  await click(modelButton());
+}
 await click(byText("button", "More"));
 check("settings show the app version", await waitFor("Version 3.5.2", () => text().includes("Version 3.5.2")));
 
@@ -640,12 +719,27 @@ check("settings show the app version", await waitFor("Version 3.5.2", () => text
 // 8. The speed log lists the calls made so far, with a median.
 check("settings show the speed log", text().includes("Speed log") && /Median first word \d/.test(text()));
 check("settings show the speed toggles", ["Show new answers automatically", "Hedge slow answers", "16 kHz audio capture"].every((t) => text().includes(t)));
+check("settings show the answer text sizes", [12, 16, 20, 24].every((n) => !!document.querySelector(`[data-testid="answer-font-${n}"]`)));
+check("settings show the vote count", text().includes("👍 1 · 👎 0"));
 
 const body = text();
 check("no update banner", !/Update Available|Downloading Update|Restart & Install|Checking for updates/i.test(body));
 check("no start-up request to GitHub", !fetched.some((u) => /github\.com|githubusercontent/.test(u)));
 check("no update bridge method was called", !calls.some((c) => /Update/.test(c)));
 check("a fallback contacted the next configured provider", fetched.some((u) => u.includes("generativelanguage.googleapis.com")));
+
+// 9. Ending the session saves it — with the vote — and history can export it.
+await click(all<HTMLElement>("button").find((b) => (b.textContent ?? "").trim() === "End"));
+check("ending the session returns to the home screen", await waitFor("home", () => text().includes("Start Interview")));
+check("the session was saved to history", savedHistory.length === 1 && savedHistory[0].qaHistory.length > 0);
+check("the vote was saved with the session", savedHistory[0].qaHistory.some((q: any) => q.vote === "up"));
+check("the transcript was saved with the session", Array.isArray(savedHistory[0].transcript) && savedHistory[0].transcript.length > 0);
+await click(byText("button", "History"));
+check("history lists the session", await waitFor("session card", () => text().includes("Interview Session") || text().includes("1 session")));
+await click(all<HTMLElement>("button").find((b) => (b.textContent ?? "").includes("Q1 ·") || (b.textContent ?? "").includes("Interview Session")));
+check("history shows the vote", await waitFor("vote in history", () => text().includes("👍")));
+await click(byText("button", "⬇ Export transcript"));
+check("history can export the transcript", await waitFor("second export", () => exported.length === 2) && text().includes("Saved to"));
 
 // ── Report ───────────────────────────────────────────────────────────────────
 console.log(`\n${passed} passed, ${failures.length} failed`);

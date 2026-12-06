@@ -5,7 +5,7 @@ import type { ProviderName } from "../lib/ai";
 import { NVIDIA_MODELS } from "../lib/ai/nvidia";
 import { OPENROUTER_FREE_MODELS } from "../lib/ai/openrouter";
 import { withoutDisabled } from "../lib/providerState";
-import { getModelSpeed, pickFastestGood, speedLabel } from "../lib/ai/speed";
+import { getModelSpeed, groupModelsByTier, hasMeasurements, pickFastestGood, speedLabel } from "../lib/ai/speed";
 import { applyFastestDefault, markModelChosen, timeProviderModels } from "../lib/modelTiming";
 
 export interface AIProviderConfig {
@@ -503,10 +503,18 @@ export const ApiSetupPage: React.FC = () => {
                             className="w-full text-[9.5px] font-semibold rounded-lg px-2 py-1.5 focus:outline-none cursor-pointer"
                             style={{ background: "#fff", border: `1px solid ${BORDER}`, color: INK }}
                           >
-                            {p.models.map(m => {
-                              const ms = getModelSpeed(settings.modelSpeed, p.id, m);
-                              return <option key={m} value={m}>{p.modelLabels[m] || m}{ms === null ? "" : ` · ${speedLabel(ms)}`}</option>;
-                            })}
+                            {/* Three speed bands once something has been measured. */}
+                            {(hasMeasurements(settings.modelSpeed, p.id, p.models)
+                              ? groupModelsByTier(p.models, p.modelQuality, settings.modelSpeed, p.id)
+                              : [{ label: "", models: p.models }]
+                            ).map(group => (
+                              <optgroup key={group.label || "all"} label={group.label}>
+                                {group.models.map(m => {
+                                  const ms = getModelSpeed(settings.modelSpeed, p.id, m);
+                                  return <option key={m} value={m}>{p.modelLabels[m] || m}{ms === null ? "" : ` · ${speedLabel(ms)}`}</option>;
+                                })}
+                              </optgroup>
+                            ))}
                           </select>
                         )}
 

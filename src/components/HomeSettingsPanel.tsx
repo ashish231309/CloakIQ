@@ -1,13 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useStore, type Settings } from "../store/useStore";
+import { useStore, ANSWER_FONT_SIZES, type Settings } from "../store/useStore";
 import { AI_PROVIDERS, testApiKey, type AIProviderConfig } from "../pages/ApiSetupPage";
 import { REMAPPABLE_SHORTCUTS, formatAccelerator, keyEventToAccelerator } from "../lib/shortcuts";
 import { isProviderDisabled, withoutDisabled } from "../lib/providerState";
 import { AudioDiagnostics } from "./AudioDiagnostics";
 import { CloakLogo } from "./CloakLogo";
 import { SpeedLog } from "./SpeedLog";
-import { getModelSpeed, pickFastestGood, speedBand, speedLabel } from "../lib/ai/speed";
+import { getModelSpeed, groupModelsByTier, hasMeasurements, pickFastestGood, speedBand, speedLabel } from "../lib/ai/speed";
 import { applyFastestDefault, markModelChosen, timeProviderModels } from "../lib/modelTiming";
 
 // Light-theme Settings reachable straight from HomePage — API Keys (with a
@@ -208,6 +208,13 @@ function ModelPicker({ provider, value, onChange, speed }: {
     const band = speedBand(ms);
     return band === "fast" ? GREEN : band === "balanced" ? AMBER : band === "slow" ? RED : FAINT;
   };
+  // Once something has been measured, the models are shown in three
+  // bands (Fastest / Balanced / Most capable) with their measured time; until
+  // then the plain list is kept, with nothing invented.
+  const measured = hasMeasurements(speed, provider.id, provider.models);
+  const groups = measured
+    ? groupModelsByTier(provider.models, provider.modelQuality, speed, provider.id)
+    : [{ label: "", models: provider.models }];
   return (
     <div>
       <button
@@ -230,25 +237,34 @@ function ModelPicker({ provider, value, onChange, speed }: {
             className="overflow-hidden"
           >
             <div className="mt-1.5 rounded-xl p-1 max-h-[168px] overflow-y-auto" style={{ background: "#fff", border: `1px solid ${BORDER}`, scrollbarWidth: "thin" }}>
-              {provider.models.map((m) => {
-                const sel = m === value;
-                const ms = getModelSpeed(speed, provider.id, m);
-                return (
-                  <button
-                    key={m}
-                    onClick={() => { onChange(m); setOpen(false); }}
-                    className="w-full flex items-center justify-between gap-2 text-left px-2.5 py-1.5 rounded-lg text-[10.5px] font-semibold transition-colors hover:bg-[#f7f7fa]"
-                    style={{ color: sel ? ACCENT : INK, background: sel ? ACCENT_BG : undefined }}
-                  >
-                    <span className="truncate">{provider.modelLabels[m] || m}</span>
-                    <span className="shrink-0 flex items-center gap-1.5">
-                      {/* The measured first-token time, never a guess. */}
-                      <span className="text-[9px] font-bold" style={{ color: bandColor(ms) }}>{speedLabel(ms)}</span>
-                      {sel && <span>✓</span>}
-                    </span>
-                  </button>
-                );
-              })}
+              {groups.map((group) => (
+                <div key={group.label || "all"}>
+                  {group.label && (
+                    <p data-testid="model-group" className="px-2.5 pt-1.5 pb-0.5 text-[8.5px] font-black uppercase tracking-[0.12em]" style={{ color: SUBTLE }}>
+                      {group.label}
+                    </p>
+                  )}
+                  {group.models.map((m) => {
+                    const sel = m === value;
+                    const ms = getModelSpeed(speed, provider.id, m);
+                    return (
+                      <button
+                        key={m}
+                        onClick={() => { onChange(m); setOpen(false); }}
+                        className="w-full flex items-center justify-between gap-2 text-left px-2.5 py-1.5 rounded-lg text-[10.5px] font-semibold transition-colors hover:bg-[#f7f7fa]"
+                        style={{ color: sel ? ACCENT : INK, background: sel ? ACCENT_BG : undefined }}
+                      >
+                        <span className="truncate">{provider.modelLabels[m] || m}</span>
+                        <span className="shrink-0 flex items-center gap-1.5">
+                          {/* The measured first-token time, never a guess. */}
+                          <span className="text-[9px] font-bold" style={{ color: bandColor(ms) }}>{speedLabel(ms)}</span>
+                          {sel && <span>✓</span>}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
             </div>
           </motion.div>
         )}
@@ -447,6 +463,8 @@ interface HomeSettingsPanelProps {
 
 export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, topInset = 0 }) => {
   const { settings, updateSettings } = useStore();
+  // How the answers of the current session were voted (local only).
+  const voteCount = useStore((s) => s.voteCount);
   const [tab, setTab] = useState<Tab>("keys");
   // The exit animation lives here (not in an outer AnimatePresence): with the
   // tab switcher's own AnimatePresence nested inside, a parent-driven exit could
@@ -950,6 +968,33 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                   />
                 </div>
 
+                {/* The four answer text sizes. */}
+                <div className="rounded-2xl px-3.5 py-3" style={{ background: PANEL_BG, border: `1px solid ${BORDER}` }}>
+                  <div className="flex items-center justify-between mb-2.5">
+                    <span className="text-[11px] font-bold" style={{ color: INK }}>🔤 Answer text size</span>
+                    <span className="text-[11px] font-bold font-mono" style={{ color: ACCENT }}>{settings.answerFontSize ?? 16} px</span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {ANSWER_FONT_SIZES.map((size) => {
+                      const on = (settings.answerFontSize ?? 16) === size;
+                      return (
+                        <button
+                          key={size}
+                          data-testid={`answer-font-${size}`}
+                          aria-pressed={on}
+                          onClick={() => { updateSettings({ answerFontSize: size }); persist(); }}
+                          className="h-8 rounded-xl text-[11px] font-extrabold transition-colors"
+                          style={on
+                            ? { background: INK, color: "#fff" }
+                            : { background: "#fff", color: INK, border: `1px solid ${BORDER}` }}
+                        >
+                          {size}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {/* Speed settings — every one of these can be turned off without a rebuild. */}
                 <div className="flex flex-col gap-2">
                   <SectionLabel>⚡ Answer speed</SectionLabel>
@@ -986,6 +1031,14 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
 
                 {/* The last 50 answer calls with their measured timings. */}
                 <SpeedLog />
+
+                {/* The votes cast on this session's answers. Nothing is sent anywhere. */}
+                <div className="rounded-2xl px-3.5 py-3 flex items-center justify-between gap-3" style={{ background: PANEL_BG, border: `1px solid ${BORDER}` }}>
+                  <span className="text-[11px] font-bold" style={{ color: INK }}>👍 Answer votes</span>
+                  <span data-testid="vote-count" className="text-[11px] font-bold font-mono" style={{ color: ACCENT }}>
+                    👍 {voteCount.up} · 👎 {voteCount.down}
+                  </span>
+                </div>
 
                 <button
                   onClick={() => setShowDiagnostics(true)}

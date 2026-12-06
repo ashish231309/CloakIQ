@@ -1,4 +1,6 @@
-import { ipcMain } from "electron";
+import { app, ipcMain } from "electron";
+import fs from "fs";
+import path from "path";
 import { captureFullScreen } from "./capture";
 import { updateHotkeys, DEFAULT_SHORTCUTS, type ShortcutBindings } from "./hotkeys";
 import Store from "electron-store";
@@ -116,6 +118,22 @@ export function registerIpcHandlers(): void {
     // Fix: validate history is an array and cap at 30 items to keep store JSON lightweight
     if (Array.isArray(history)) {
       store.set("history", history.slice(0, 30));
+    }
+  });
+
+  // Transcript export. Writes straight to the user's Downloads folder
+  // with a generated name: no native save dialog, because a system dialog is a
+  // window the capture exclusion does not cover.
+  ipcMain.handle("cloakiq:export-transcript", async (_event, payload: { fileName?: unknown; content?: unknown }) => {
+    try {
+      const raw = typeof payload?.fileName === "string" ? payload.fileName : "";
+      const base = raw.replace(/[^a-zA-Z0-9._-]/g, "-").replace(/-{2,}/g, "-").replace(/^[-.]+/, "").slice(0, 120);
+      const name = base ? (base.toLowerCase().endsWith(".txt") ? base : `${base}.txt`) : "CloakIQ-transcript.txt";
+      const target = path.join(app.getPath("downloads"), name);
+      await fs.promises.writeFile(target, String(payload?.content ?? ""), "utf8");
+      return { ok: true, path: target };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
   });
 

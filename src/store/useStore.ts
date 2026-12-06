@@ -26,12 +26,30 @@ export interface LatencyRecord {
   detectToRequestMs: number;
 }
 
+/** One finalised stretch of what the interviewer said. */
+export interface TranscriptSegment {
+  at: number;
+  text: string;
+}
+
+export type AnswerVote = "up" | "down";
+
+/** The four answer text sizes. */
+export type AnswerFontSize = 12 | 16 | 20 | 24;
+export const ANSWER_FONT_SIZES: AnswerFontSize[] = [12, 16, 20, 24];
+
 export interface QAPair {
+  /** The answer page this exchange came from (absent on older saved sessions). */
+  id?: string;
   question: string;
   answer: string;
   feature: "ai-answer" | "screen" | "chat" | "follow-up";
   timestamp: number;
   latency?: LatencyRecord;
+  /** The user's own verdict on this answer; never leaves the machine. */
+  vote?: AnswerVote;
+  /** Marked as important in the answer picker. */
+  marked?: boolean;
 }
 
 export interface Solution {
@@ -52,6 +70,10 @@ export interface Solution {
   durationSeconds?: number;
   featuresUsed?: ("ai-answer" | "screen" | "chat")[];
   qaHistory?: QAPair[];
+  /** What the interviewer said, for the transcript export. */
+  transcript?: TranscriptSegment[];
+  /** AI notes written after the call. */
+  notes?: string;
 }
 
 export interface SessionMessage {
@@ -127,6 +149,8 @@ export interface Settings {
   // Providers whose model the user picked by hand. The "fastest good"
   // default only applies to the others.
   modelChosen?: Record<string, boolean>;
+  // Answer text size in pixels (12, 16, 20 or 24). Default 16.
+  answerFontSize?: AnswerFontSize;
 }
 
 interface CloakStore {
@@ -139,6 +163,8 @@ interface CloakStore {
   history: Solution[];
   settings: Settings;
   mouseEnabled: boolean;
+  /** How many answers of the current session were voted up and down. */
+  voteCount: { up: number; down: number };
 
   setAppScreen: (screen: "home" | "interview-setup" | "api-setup" | "audio-setup" | "interview") => void;
   setInterviewSession: (session: InterviewSession) => void;
@@ -157,6 +183,7 @@ interface CloakStore {
   updateSettings: (partial: Partial<Settings>) => void;
   setApiKey: (provider: string, key: string) => void;
   setSettings: (settings: Settings) => void;
+  setVoteCount: (count: { up: number; down: number }) => void;
 }
 
 const ENV = {
@@ -198,7 +225,9 @@ export const useStore = create<CloakStore>((set) => ({
     hedgeAnswers: true,
     audio16k: true,
     modelSpeed: {},
+    answerFontSize: 16,
   },
+  voteCount: { up: 0, down: 0 },
 
   setAppScreen: (appScreen) => set({ appScreen }),
   setInterviewSession: (session) => set({ interviewSession: session }),
@@ -218,4 +247,5 @@ export const useStore = create<CloakStore>((set) => ({
     settings: { ...s.settings, apiKeys: { ...s.settings.apiKeys, [provider]: key } },
   })),
   setSettings: (settings) => set({ settings }),
+  setVoteCount: (voteCount) => set({ voteCount }),
 }));

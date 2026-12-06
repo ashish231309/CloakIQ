@@ -2,7 +2,8 @@
 //
 // Every answer records how long each step took, so the speed work can be
 // proved and tuned. The record is stored three ways:
-//   • on the answer page itself (the footer line "0.9 s · groq"),
+//   • on the answer page itself (the footer line
+//     "0.8 s to first word · groq · gpt-oss-20b"),
 //   • with the session's question-and-answer list and in history
 //     (QAPair.latency — see store/useStore.ts),
 //   • in a rolling in-memory log of the last 50 calls shown in
@@ -79,10 +80,23 @@ export function finalizeLatency(raw: {
   };
 }
 
-/** The one-line footer under an answer: "0.9 s · groq". */
+/** "gpt-oss-20b" from "openai/gpt-oss-20b" — a model without its prefix. */
+export function shortModel(model: string | null | undefined): string {
+  const m = (model ?? "").trim();
+  const slash = m.lastIndexOf("/");
+  return slash >= 0 ? m.slice(slash + 1) : m;
+}
+
+/**
+ * The one-line footer under an answer:
+ * "0.8 s to first word · groq · gpt-oss-20b". The caller tints it red when
+ * `record.fallback` is set.
+ */
 export function latencyFooter(record: LatencyRecord | null | undefined): string {
   if (!record) return "";
-  const parts = [formatSeconds(record.firstTokenMs)];
+  const parts = [`${formatSeconds(record.firstTokenMs)} to first word`];
   if (record.provider) parts.push(record.provider);
+  const model = shortModel(record.model);
+  if (model) parts.push(model);
   return parts.join(" · ");
 }

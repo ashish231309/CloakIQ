@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useStore } from "../store/useStore";
+import type { TranscriptSegment } from "../store/useStore";
 
 export interface ChatMessage {
   id: string;
@@ -61,8 +62,14 @@ function sanitizeText(text: string): string {
     .trim();
 }
 
+/** How many finalised segments of speech are kept for one session. */
+export const TRANSCRIPT_LIMIT = 400;
+
 export function useInterviewAudio() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // Every finalised stretch of speech with the time it arrived, kept
+  // for the transcript export and the notes written after the call.
+  const [transcript, setTranscript] = useState<TranscriptSegment[]>([]);
   const [liveText, setLiveText] = useState("");
   // The finalised words and the words still being spoken are kept apart so
   // the transcript can show partials lighter, and so the auto-answer trigger
@@ -352,6 +359,10 @@ export function useInterviewAudio() {
             if (data.is_final) {
               const newAcc = acc + (acc ? " " : "") + transcript;
               dgAccumulatedRef.current = newAcc;
+              if (transcript.trim()) {
+                const segment = { at: Date.now(), text: transcript.trim() };
+                setTranscript((prev) => [...prev, segment].slice(-TRANSCRIPT_LIMIT));
+              }
               dgPartialRef.current = "";
               setLiveFinal(newAcc);
               setLivePartial("");
@@ -490,6 +501,9 @@ export function useInterviewAudio() {
   };
 
   const clearMessages = useCallback(() => { setMessages([]); setLiveText(""); }, []);
+  // The transcript belongs to the session, not to one run of live
+  // mode: stopping and starting again keeps it, a new session starts empty.
+  const clearTranscript = useCallback(() => { setTranscript([]); }, []);
   const clearLogs = useCallback(() => setLogs([]), []);
   const clearLiveText = useCallback(() => {
     setLiveText("");
@@ -535,6 +549,7 @@ export function useInterviewAudio() {
 
   return {
     messages,
+    transcript,
     liveText,
     liveFinal,
     livePartial,
@@ -549,6 +564,7 @@ export function useInterviewAudio() {
     stopInterview,
     finalize,
     clearMessages,
+    clearTranscript,
     clearLogs,
     clearLiveText,
     addLog,

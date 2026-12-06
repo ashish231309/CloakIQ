@@ -5,6 +5,8 @@ import {
   BALANCED_MAX_MS,
   FAST_MAX_MS,
   getModelSpeed,
+  groupModelsByTier,
+  hasMeasurements,
   pickFastestGood,
   providerSpeed,
   rankedModels,
@@ -78,4 +80,36 @@ test("when no standard model was measured, the fastest measured one is used", ()
 test("rankedModels puts the fastest first and unmeasured last", () => {
   const ranked = rankedModels("groq", ["m1", "m2", "m3"], { "groq:m2": 300, "groq:m1": 900 });
   assert.deepEqual(ranked, [{ model: "m2", ms: 300 }, { model: "m1", ms: 900 }, { model: "m3", ms: null }]);
+});
+
+// The model picker's three bands.
+test("models are grouped into Fastest, Balanced and Most capable", () => {
+  const models = ["flagship", "standard-a", "lite", "standard-b", "router"];
+  const quality = { flagship: 3, "standard-a": 2, lite: 1, "standard-b": 2, router: 3 };
+  const speed = { "p:flagship": 1500, "p:standard-a": 900, "p:lite": 300, "p:standard-b": 700 };
+  const groups = groupModelsByTier(models, quality, speed, "p");
+  assert.deepEqual(groups.map((g) => g.label), ["Fastest", "Balanced", "Most capable"]);
+  // Inside a band the fastest measured model comes first.
+  assert.deepEqual(groups[0].models, ["lite"]);
+  assert.deepEqual(groups[1].models, ["standard-b", "standard-a"]);
+  assert.deepEqual(groups[2].models, ["flagship", "router"]);
+});
+
+test("a band without a model is left out, and unlisted models count as Balanced", () => {
+  const groups = groupModelsByTier(["a", "b"], { a: 1 });
+  assert.deepEqual(groups, [{ label: "Fastest", models: ["a"] }, { label: "Balanced", models: ["b"] }]);
+  assert.deepEqual(groupModelsByTier([]), []);
+});
+
+test("unmeasured models keep their listed order behind the measured ones", () => {
+  const speed = { "p:b": 800 };
+  const groups = groupModelsByTier(["a", "b", "c"], undefined, speed, "p");
+  assert.deepEqual(groups, [{ label: "Balanced", models: ["b", "a", "c"] }]);
+});
+
+test("grouping only applies once something has been measured", () => {
+  const speed = { "p:a": 500, "q:a": 700 };
+  assert.equal(hasMeasurements(speed, "p", ["a", "b"]), true);
+  assert.equal(hasMeasurements(speed, "q", ["b"]), false);
+  assert.equal(hasMeasurements(undefined, "p", ["a"]), false);
 });

@@ -39,6 +39,10 @@ contextBridge.exposeInMainWorld("cloakiq", {
   saveHistory: (history: any[]): Promise<void> =>
     ipcRenderer.invoke("cloakiq:save-history", history),
 
+  // Transcript export (writes to Downloads, no native dialog)
+  exportTranscript: (fileName: string, content: string): Promise<{ ok: boolean; path?: string; error?: string }> =>
+    ipcRenderer.invoke("cloakiq:export-transcript", { fileName, content }),
+
   // Profile persistence
   getSavedProfile: (): Promise<any> => ipcRenderer.invoke("cloakiq:get-saved-profile"),
   saveProfile: (profile: any): Promise<void> =>

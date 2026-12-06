@@ -10,6 +10,7 @@ import {
   getLatencyLog,
   latencyFooter,
   median,
+  shortModel,
   medianFirstToken,
   recordLatency,
   subscribeLatency,
@@ -53,9 +54,22 @@ test("formatSeconds", () => {
   assert.equal(formatSeconds(undefined), "—");
 });
 
-test("the footer line is “0.9 s · groq”", () => {
-  assert.equal(latencyFooter(finalizeLatency(raw())), "0.9 s · groq");
+test("the footer line is “0.9 s to first word · groq · gpt-oss-20b”", () => {
+  assert.equal(latencyFooter(finalizeLatency(raw())), "0.9 s to first word · groq · gpt-oss-20b");
   assert.equal(latencyFooter(null), "");
+  // An answer that never produced a token still names its provider and model.
+  assert.equal(
+    latencyFooter(finalizeLatency(raw({ firstTokenAt: null, model: "gemini-3.6-flash", provider: "gemini" }))),
+    "— to first word · gemini · gemini-3.6-flash",
+  );
+});
+
+test("shortModel drops the provider prefix", () => {
+  assert.equal(shortModel("openai/gpt-oss-20b"), "gpt-oss-20b");
+  assert.equal(shortModel("gemini-3.6-flash"), "gemini-3.6-flash");
+  assert.equal(shortModel("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"), "nemotron-3-nano-omni-30b-a3b-reasoning:free");
+  assert.equal(shortModel(""), "");
+  assert.equal(shortModel(null), "");
 });
 
 test("median", () => {

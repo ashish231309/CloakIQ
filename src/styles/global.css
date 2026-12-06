@@ -331,3 +331,16 @@
     to { transform: translateY(0); opacity: 1; }
   }
 }
+
+/* Answer text size. The answer body sets the size (12 / 16 / 20 / 24 px);
+   everything inside is sized in em so the whole answer scales with it. These
+   selectors are more specific than the Tailwind text-size utilities they
+   override, so the answer never stays at its built-in size. */
+.answer-text { overflow-wrap: anywhere; }
+.answer-text p,
+.answer-text li,
+.answer-text blockquote { font-size: 1em; }
+.answer-text h1 { font-size: 1.3em; }
+.answer-text h2 { font-size: 1.15em; }
+.answer-text h3 { font-size: 1.08em; }
+.answer-text code { font-size: 0.92em; }

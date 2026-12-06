@@ -46,6 +46,14 @@ Windows 10 or 11 is required for the capture-exclusion stealth mode.
 | 🕵️ **Stealth** | Capture exclusion, always-on-top, no taskbar entry, click-through, adjustable opacity and system-wide hotkeys. |
 | ↔️ **Resizable** | Drag the right edge, bottom edge or corner grip — or use `Ctrl + Shift + Arrow keys`. The size is remembered between launches. |
 | 🗂️ **Session history** | Every question and answer is kept for the session and saved locally so you can review it later. |
+| 📞 **Meeting detection** | When Zoom, Teams, Webex, Slack, Discord, WhatsApp, Lark or Chime starts a call, CloakIQ offers to listen — and offers to stop and save when it ends. It only reads the list of running programs. |
+| 📝 **Notes after the call** | The transcript is turned into notes — summary, questions asked, follow-ups, what to improve — and saved with the session. |
+| 📤 **Transcript export** | Save the session as a text file in Downloads, or copy it to the clipboard. |
+| 🗣️ **Regular calls** | A call that is not a job interview gets short talking points instead of a spoken answer, and its own notes. |
+| 📎 **Attachments** | Attach a PDF, Word file, text file or image to a chat message. |
+| 🌐 **Language and opacity** | Switch the transcription language and the window opacity from the bottom bar during the call. |
+| 🔁 **Always an answer** | If a provider fails for any reason, the next configured one answers instead, and the switch is shown. |
+| ⚡ **Speed** | The fastest healthy provider goes first, and the time to the first word is shown under every answer. |
 
 ## Keyboard shortcuts
 
@@ -75,13 +83,18 @@ CloakIQ has no backend and no telemetry.
 - **Sent to your AI provider:** the question, your profile context and, for screen
   analysis, the compressed screenshot.
 - **Sent to Deepgram:** the interview audio, when live answers are running.
-- **Sent to GitHub:** nothing. CloakIQ never contacts GitHub or any update server.
+- **Sent anywhere else:** nothing. CloakIQ has no update server and makes no
+  request of its own; the fonts are bundled with the app.
+- **Meeting detection:** the list of running programs and window titles is read
+  on your device to notice a call. It is not sent anywhere.
 
 See [SECURITY.md](SECURITY.md) for the details.
 
 ## Build from source
 
 Requirements: Node.js 18 or 20 and npm. Windows is needed to test stealth mode.
+`npm run check` runs the type-check, the unit tests, the smoke tests, the bundle
+and the stealth guard.
 
 ```bash
 git clone https://github.com/ashish231309/CloakIQ.git
@@ -94,11 +107,17 @@ npm run package    # build a Windows installer into dist/
 
 ## Releases
 
-CloakIQ has no built-in updater. A tagged build (`v4.0.0`) publishes the Windows
-installer as a GitHub release; install a newer version by downloading the new
-installer and running it over the old one.
+CloakIQ has no built-in updater. To move to a newer version, download its
+installer from the [releases page](https://github.com/ashish231309/CloakIQ/releases)
+and run it over the old one; your keys, settings and history are kept.
+
+A tagged build (`v4.0.0`) publishes the Windows installer as a GitHub release.
+The version in `package.json` and the tag must match, or the workflow stops
+before it builds anything.
 
 ```bash
-npm version 4.0.1      # bumps package.json and tags v4.0.1
+npm version 4.0.1      # bumps package.json and package-lock.json, tags v4.0.1
 git push --follow-tags
 ```
+
+Changes are listed in [CHANGELOG.md](CHANGELOG.md).

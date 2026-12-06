@@ -1,6 +1,6 @@
 {
   "name": "cloakiq",
-  "version": "3.5.2",
+  "version": "4.0.0",
   "description": "CloakIQ - a private, account-free AI interview assistant for Windows",
   "main": "./out/main/index.js",
   "author": "Ashish Kumar",
@@ -18,8 +18,6 @@
     "dist": "electron-vite build && electron-builder --config electron-builder.yml"
   },
   "dependencies": {
-    "@fontsource-variable/inter-tight": "^5.3.1",
-    "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "electron-store": "^8.2.0",
     "framer-motion": "^11.15.0",
     "koffi": "^2.15.1",
@@ -33,6 +31,8 @@
     "zustand": "^5.0.2"
   },
   "devDependencies": {
+    "@fontsource-variable/inter-tight": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@types/react-syntax-highlighter": "^15.5.13",

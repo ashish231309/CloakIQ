@@ -436,3 +436,31 @@ The overlay was rebuilt around three components; the top tab bar is gone.
 Not measurable in this environment: how the new layout looks on a real screen
 at each window size (there is no browser here, only jsdom), and the legibility
 of the 14 px base on a high-DPI display.
+
+## Version 4.0.0, workflow and release
+
+- **Version.** `package.json` and `package-lock.json` are at 4.0.0. The font
+  packages are build-time dependencies, so they are not packed into the app a
+  second time. `electron-builder.yml` has no publish block and keeps
+  `artifactName: CloakIQ-${version}-setup.${ext}`, which now yields
+  `CloakIQ-4.0.0-setup.exe`.
+- **Workflow.** `.github/workflows/build.yml` has two jobs. `check` runs on
+  every push and pull request (type-check, unit tests, bundle, stealth guard in
+  PowerShell). `installer` needs `check` and runs on a `v*` tag or a manual
+  run: it refuses a tag that does not match the version, builds the installer,
+  uploads it as an artifact and, for a tag, publishes the GitHub release.
+- **Docs.** `CHANGELOG.md` is new. `README.md` lists the new features, says
+  that nothing is sent anywhere else, and explains how to install a newer
+  version by hand. `SECURITY.md` covers attachments and meeting detection.
+
+| Check | Result |
+| --- | --- |
+| Type-check | pass |
+| Unit tests | 143 pass, 0 fail |
+| Smoke tests | 207 pass, 0 fail |
+| Bundle | pass |
+| Stealth guard | pass (6 markers, no updater, no native dialogs, fonts bundled) |
+
+Not done here: building the installer. It needs Windows, so it comes from the
+workflow (Actions → Build → Run workflow), and the installed app still has to
+pass the functional pass and the stealth checklist before `v4.0.0` is tagged.

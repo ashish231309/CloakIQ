@@ -1,6 +1,6 @@
 name: Build
 
-# Every push and pull request is type-checked and bundled. Pushing a tag that
+# Every push and pull request is type-checked, tested and bundled. Pushing a tag that
 # matches the version in package.json (for example v4.0.0) additionally builds
 # the Windows installer and publishes it as a GitHub release. The app has no
 # built-in updater, so the release is the only distribution channel.
@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   check:
-    name: Type-check and bundle
+    name: Type-check, test and bundle
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,7 +31,22 @@ jobs:
 
       - run: npm run typecheck
 
+      - run: npm test
+
       - run: npm run build
+
+      # The same markers scripts/check-stealth.mjs looks for: the overlay must
+      # still be excluded from capture in every build that ships.
+      - name: Stealth guard
+        shell: pwsh
+        run: |
+          $main = Get-Content out/main/index.js -Raw
+          foreach ($marker in @('setContentProtection', 'user32.dll', 'SetWindowDisplayAffinity', 'GetWindowDisplayAffinity', 'cloakiq:audio-ready', '[CloakIQ Stealth]')) {
+            if ($main -notmatch [regex]::Escape($marker)) {
+              Write-Error "Stealth marker missing from the build: $marker"
+              exit 1
+            }
+          }
 
   installer:
     name: Windows installer

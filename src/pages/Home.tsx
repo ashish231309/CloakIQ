@@ -13,6 +13,9 @@ import { AnswerPicker } from "../components/AnswerPicker";
 import { canMark, type PickerItem } from "../lib/answerPicker";
 import { useNotesActions } from "../hooks/useNotes";
 import { patchHistoryEntry } from "../lib/history";
+import { ATTACHMENT_MAX_FILES, firstAttachmentImage, formatBytes, readAttachment, buildAttachmentPrompt, type Attachment } from "../lib/attachments";
+import { ACCEPT_ATTR } from "../lib/resume/types";
+import { otherSpeaker, sessionMode } from "../lib/mode";
 import type { TranscriptSegment } from "../store/useStore";
 import { activeProviderKey, isProviderDisabled, usableApiKeys } from "../lib/providerState";
 import { buildPrompt, buildLiveInterviewPrompt, buildChatPrompt, buildFollowUpPrompt } from "../lib/prompts";
@@ -227,7 +230,7 @@ export const Home: React.FC = () => {
   const featuresUsedRef   = useRef<Set<"ai-answer" | "screen" | "chat">>(new Set());
   const sessionQARef      = useRef<QAPair[]>([]);
   // Chat state
-  const [chatMessages, setChatMessages] = useState<{ role: "user" | "assistant"; text: string }[]>([]);
+  const [chatMessages, setChatMessages] = useState<{ role: "user" | "assistant"; text: string; files?: string[] }[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [chatStreaming, setChatStreaming] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -844,7 +847,8 @@ export const Home: React.FC = () => {
       solution: qaList[0]?.answer || "",
       provider: settings.activeProvider,
       model: settings.activeModel,
-      interviewType: hasLive ? "live-interview" : "general",
+      interviewType: sessionMode(interviewSession) === "call" ? "call" : hasLive ? "live-interview" : "general",
+      mode: sessionMode(interviewSession),
       companyName: interviewSession?.companyName || "",
       position: interviewSession?.position || "",
       durationSeconds: duration,
@@ -965,6 +969,7 @@ export const Home: React.FC = () => {
     position: interviewSession?.position,
     transcript: audio.transcript,
     qa: sessionQARef.current,
+    mode: sessionMode(interviewSession),
   }), [interviewSession, audio.transcript]);
   const handleExport = useCallback(async () => {
     setExportError(null);
@@ -978,13 +983,47 @@ export const Home: React.FC = () => {
     setTimeout(() => setTranscriptCopied(false), 2000);
   }, [exportInput]);
 
-  const handleChatSend = useCallback(async (text: string) => {
-    if (!text.trim() || chatStreaming) return;
+  // Files attached to the next chat message. They are read on the device
+  // and stay there; only their text (or the image itself) goes to the model.
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [attachBusy, setAttachBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const handleAttachFiles = useCallback(async (list: FileList | File[]) => {
+    const files = Array.from(list);
+    setAttachError(null);
+    if (!files.length) return;
+    if (attachments.length + files.length > ATTACHMENT_MAX_FILES) {
+      setAttachError(`Up to ${ATTACHMENT_MAX_FILES} files can be attached to one message.`);
+      return;
+    }
+    setAttachBusy(true);
+    try {
+      const read: Attachment[] = [];
+      for (const file of files) read.push(await readAttachment(file));
+      setAttachments(prev => [...prev, ...read]);
+    } catch (err) {
+      setAttachError(err instanceof Error ? err.message : "We couldn't read that file.");
+    } finally {
+      setAttachBusy(false);
+    }
+  }, [attachments.length]);
+
+  const handleChatSend = useCallback(async (text: string, files: Attachment[] = []) => {
+    const question = text.trim();
+    if ((!question && !files.length) || chatStreaming) return;
     featuresUsedRef.current.add("chat");
     const detectedAt = Date.now();
-    const userMsg = { role: "user" as const, text: text.trim() };
+    const image = firstAttachmentImage(files);
+    const userMsg = {
+      role: "user" as const,
+      text: question,
+      files: files.map(f => `${f.name} · ${formatBytes(f.size)}`),
+    };
     setChatMessages(prev => [...prev, userMsg]);
     setChatInput("");
+    setAttachments([]);
+    setAttachError(null);
     setChatStreaming(true);
 
     const activeKey = activeProviderKey(settings);
@@ -1024,7 +1063,10 @@ export const Home: React.FC = () => {
       const stream = streamWithFallback(
         settings.activeProvider as ProviderName,
         {
-          prompt: buildChatPrompt(text.trim(), interviewSession), messages: history, model: settings.activeModel, apiKey: activeKey, maxTokens: 2048,
+          prompt: buildChatPrompt(buildAttachmentPrompt(question, files), interviewSession), messages: history, model: settings.activeModel, apiKey: activeKey, maxTokens: 2048,
+          // An attached image is sent the same way a screenshot is.
+          base64Image: image,
+          mimeType: image?.includes("image/jpeg") ? "image/jpeg" : "image/png",
           // Same "stalled connection hangs the chat input forever" gap as the
           // main AI-answer path — chat has no cancel button, so this timeout
           // is its only way out of a dead request.
@@ -1075,7 +1117,8 @@ export const Home: React.FC = () => {
       // Save chat Q&A to session history
       const record = chatRecord(Date.now(), fallbackReason || "ok");
       recordLatency(record);
-      sessionQARef.current.push({ question: text.trim(), answer: full, feature: "chat", timestamp: Date.now(), latency: record });
+      const asked = question || `Attached: ${files.map(f => f.name).join(", ")}`;
+      sessionQARef.current.push({ question: asked, answer: full, feature: "chat", timestamp: Date.now(), latency: record });
     } catch (err) {
       recordLatency(chatRecord(Date.now(), "failed"));
       setChatMessages(prev => [...prev, { role: "assistant", text: `Error: ${err instanceof Error ? err.message : "AI failed"}` }]);
@@ -1212,6 +1255,7 @@ export const Home: React.FC = () => {
           reconnecting={audio.reconnecting}
           opacity={settings.opacity ?? 1}
           onOpacityChange={handleOpacity}
+          mode={sessionMode(interviewSession)}
           language={settings.deepgramLanguage ?? ""}
           onLanguageChange={(code) => {
             // The hook reopens the stream with the new language; the
@@ -1379,6 +1423,13 @@ export const Home: React.FC = () => {
                             {msg.role === "user" ? (
                               <div className="max-w-[85%] bg-violet-500/15 border border-violet-500/20 rounded-2xl rounded-tr-sm px-4 py-2.5 text-[13px] text-white/85 font-sans leading-relaxed">
                                 {msg.text}
+                                {msg.files && msg.files.length > 0 && (
+                                  <div className="flex flex-wrap gap-1 mt-1">
+                                    {msg.files.map((f, j) => (
+                                      <span key={j} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9.5px] text-white/60 bg-white/[0.06]">📎 {f}</span>
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                             ) : (
                               <div className="w-full rounded-xl overflow-hidden border border-white/[0.05]" style={{ background: "rgba(8,8,10,0.7)" }}>
@@ -1409,7 +1460,7 @@ export const Home: React.FC = () => {
                         <div className="flex items-center gap-2">
                           <span className="w-1.5 h-1.5 bg-green-400/60 rounded-full animate-pulse" />
                           <span className="text-[13px] text-white/25 font-sans">
-                            Listening… the answer appears here when the interviewer asks something
+                            Listening… the answer appears here when the {otherSpeaker(sessionMode(interviewSession)).toLowerCase()} asks something
                           </span>
                         </div>
                         {/* Was previously silent — an active session with zero
@@ -1467,7 +1518,7 @@ export const Home: React.FC = () => {
                         <div>
                           <div className="flex items-center justify-between mb-2">
                             <div className="flex items-center gap-1.5">
-                              <span className="text-[10px] font-bold text-yellow-400/60 uppercase tracking-widest">🎙️ Interviewer</span>
+                              <span className="text-[10px] font-bold text-yellow-400/60 uppercase tracking-widest">🎙️ {otherSpeaker(sessionMode(interviewSession))}</span>
                               <span className="text-[9px] text-white/20 font-mono">Q{safePageIndex + 1}</span>
                               {activePage?.pending && (
                                 <span data-testid="forming-label" className="flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[8.5px] font-bold uppercase tracking-wider bg-amber-400/10 text-amber-300/90 border border-amber-400/25">
@@ -1594,21 +1645,79 @@ export const Home: React.FC = () => {
                   </div>
                 )}
                 {activeTab === "chat" ? (
-                  <form onSubmit={(e) => { e.preventDefault(); handleChatSend(chatInput); }} className="relative">
+                  <div className="flex flex-col gap-1.5">
+                    {/* The attached files, and anything that went wrong reading them. */}
+                    {(attachments.length > 0 || attachError) && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {attachments.map((a) => (
+                          <span
+                            key={a.id}
+                            data-testid="attachment-chip"
+                            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[10px] font-medium text-white/75 bg-white/[0.06] border border-white/[0.08]"
+                          >
+                            <span>📎</span>
+                            <span className="max-w-[160px] truncate">{a.name}</span>
+                            <span className="text-white/40">{formatBytes(a.size)}</span>
+                            <button
+                              data-testid="attachment-remove"
+                              type="button"
+                              title="Remove"
+                              onClick={() => setAttachments(prev => prev.filter(x => x.id !== a.id))}
+                              className="text-white/35 hover:text-white/80 transition-colors"
+                            >✕</button>
+                          </span>
+                        ))}
+                        {attachError && (
+                          <span data-testid="attachment-error" className="text-[9.5px] text-red-300/85">{attachError}</span>
+                        )}
+                      </div>
+                    )}
+                    {attachments.some(a => a.truncated) && (
+                      <p data-testid="attachment-warning" className="text-[9.5px] text-amber-300/80">
+                        A long file is attached: only its first 12,000 characters will be used.
+                      </p>
+                    )}
+                  <form onSubmit={(e) => { e.preventDefault(); handleChatSend(chatInput, attachments); }} className="relative">
+                    <input
+                      ref={fileInputRef}
+                      data-testid="chat-file"
+                      type="file"
+                      multiple
+                      accept={ACCEPT_ATTR}
+                      className="hidden"
+                      onChange={(e) => {
+                        const picked = Array.from(e.target.files ?? []);
+                        e.target.value = "";
+                        void handleAttachFiles(picked);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      data-testid="chat-attach"
+                      title="Attach a PDF, Word file, text file or image"
+                      disabled={chatStreaming || attachBusy}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center rounded-lg text-white/35 hover:text-white/80 hover:bg-white/[0.06] transition-colors disabled:opacity-30"
+                    >
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                      </svg>
+                    </button>
                     <input
                       type="text" value={chatInput}
                       onChange={(e) => setChatInput(e.target.value)}
                       placeholder="Ask CloakIQ anything..."
                       disabled={chatStreaming}
-                      className="w-full bg-white/[0.05] border border-white/[0.07] hover:border-white/[0.14] focus:border-violet-400/50 rounded-xl pl-4 pr-12 py-2.5 text-[13px] font-sans text-white/90 placeholder:text-white/25 focus:outline-none transition-colors disabled:opacity-40"
+                      className="w-full bg-white/[0.05] border border-white/[0.07] hover:border-white/[0.14] focus:border-violet-400/50 rounded-xl pl-10 pr-12 py-2.5 text-[13px] font-sans text-white/90 placeholder:text-white/25 focus:outline-none transition-colors disabled:opacity-40"
                     />
-                    <button type="submit" disabled={chatStreaming || !chatInput.trim()}
+                    <button type="submit" disabled={chatStreaming || (!chatInput.trim() && !attachments.length)}
                       className={`absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-xl transition-all ${chatInput.trim() ? "bg-violet-500 text-white hover:bg-violet-400 shadow-md" : "text-white/20"}`}>
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                         <line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" />
                       </svg>
                     </button>
                   </form>
+                  </div>
                 ) : (
                   <form onSubmit={(e) => { e.preventDefault(); handleFollowUpSubmit(followUpText); }} className="relative">
                     <input

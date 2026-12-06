@@ -139,6 +139,21 @@ const bridge: Record<string, any> = {
 };
 (window as any).cloakiq = bridge;
 
+// jsdom's Blob/File has no arrayBuffer()/text() (Chromium does). The chat
+// attachment reader needs it.
+for (const method of ["arrayBuffer", "text"] as const) {
+  if (typeof (g.Blob.prototype as any)[method] !== "function") {
+    (g.Blob.prototype as any)[method] = function (this: Blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new g.FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error);
+        if (method === "text") reader.readAsText(this); else reader.readAsArrayBuffer(this);
+      });
+    };
+  }
+}
+
 // ── Audio / WebSocket stubs (live transcription) ─────────────────────────────
 // jsdom has no media stack. These stand in for getDisplayMedia, the
 // AudioContext + worklet and the Deepgram socket so the live path — the
@@ -766,6 +781,42 @@ check("chat answer appears", await waitFor("Chat reply", () => text().includes("
 check("chat echoes the question", text().includes("hello chat"));
 check("chat keeps medium reasoning", lastGroqBody().includes('"reasoning_effort":"medium"'));
 
+// Files attached to a chat message.
+{
+  const pick = async (...files: File[]) => {
+    const input = document.querySelector<HTMLInputElement>('[data-testid="chat-file"]');
+    Object.defineProperty(input!, "files", { value: files, configurable: true });
+    await act(async () => { input!.dispatchEvent(new window.Event("change", { bubbles: true })); });
+  };
+  const chips = () => all<HTMLElement>('[data-testid="attachment-chip"]').map((el) => el.textContent ?? "");
+  check("the chat input has a paperclip", !!document.querySelector('[data-testid="chat-attach"]'));
+
+  await pick(new window.File(["Remember to mention the zero-downtime migration."], "notes.txt", { type: "text/plain" }));
+  check("a text file can be attached", await waitFor("chip", () => chips().length === 1 && chips()[0].includes("notes.txt") && chips()[0].includes("B")));
+  check("a short file raises no warning", !document.querySelector('[data-testid="attachment-warning"]'));
+
+  await pick(new window.File([new Uint8Array(11 * 1024 * 1024)], "huge.txt", { type: "text/plain" }));
+  check("an oversized file is refused with a clear message", await waitFor("error", () => document.querySelector('[data-testid="attachment-error"]')?.textContent?.includes("the limit is 10 MB") === true));
+  check("the refused file is not attached", chips().length === 1);
+
+  await pick(new window.File([`heading\n${"lorem ipsum ".repeat(1200)}`], "long.txt", { type: "text/plain" }));
+  check("a second file can be attached", await waitFor("second chip", () => chips().length === 2));
+  check("a long file is cut with a warning", !!document.querySelector('[data-testid="attachment-warning"]'));
+
+  nextReplies = [{ chunks: ["Mention ", "the migration."] }];
+  await type(byPlaceholder("Ask CloakIQ anything"), "what should I mention");
+  await submit(byPlaceholder("Ask CloakIQ anything"));
+  check("the answer to a message with attachments arrives", await waitFor("Mention the migration.", () => text().includes("Mention the migration.")));
+  const body = lastGroqBody();
+  check(
+    "the attached text is in the prompt with its name and size",
+    body.includes("ATTACHED FILE: notes.txt") && body.includes("Remember to mention the zero-downtime migration.") && body.includes("ATTACHED FILE: long.txt") && body.includes("the rest of the file was left out"),
+  );
+  check("the attachment is capped at 12,000 characters", (body.match(/lorem ipsum/g) ?? []).length <= 1200 && (body.match(/lorem ipsum/g) ?? []).length > 900);
+  check("the files are shown with the question", text().includes("📎 notes.txt") && text().includes("📎 long.txt"));
+  check("the attachments are cleared after sending", chips().length === 0 && !document.querySelector('[data-testid="attachment-warning"]'));
+}
+
 // Chat sends only the last four messages.
 for (const q of ["chat two", "chat three", "chat four", "chat five"]) {
   nextReplies = [{ chunks: ["reply"] }];
@@ -864,18 +915,66 @@ check("clearing removes them from the saved session", savedHistory[0].notes === 
   await act(async () => { useStore.getState().updateSettings({ apiKeys: { groq: "gsk-test", gemini: "gem-test" } }); });
 }
 
+// A regular call: talking points instead of a spoken answer, no resume
+// facts, Caller/Callee labels, and the call notes template.
+{
+  await act(async () => {
+    useStore.getState().setInterviewSession({
+      mode: "call", companyName: "Acme Corp", position: "Pricing", language: "english", description: "",
+      profile: {
+        fullName: "Rahul Sharma", email: "", phone: "", location: "", summary: "",
+        skills: "Spring Boot", experience: "FinPay", projects: "", education: "", certifications: "", linkedin: "", github: "",
+      },
+    });
+    useStore.getState().setAppScreen("interview");
+  });
+  await waitFor("interview", () => text().includes("CloakIQ is ready"));
+  await click(byTitle("AI Answer"));
+  await waitFor("socket", () => sockets.at(-1)?.readyState === FakeSocket.OPEN);
+  check("the live bar listens for the caller", text().includes("Listening for caller"));
+  nextReplies = [{ chunks: ["- Lead with the per-seat price\n", "- Mention the annual discount"] }];
+  await say("what is the pricing for the enterprise plan", { final: true, speechFinal: true });
+  check("the call answer arrives", await waitFor("talking points", () => text().includes("Lead with the per-seat price")));
+  const body = lastGroqBody();
+  check("the call prompt asks for talking points, not a spoken answer", body.includes("short talking points") && body.includes("regular call (not a job interview)") && !body.includes("the candidate reads this aloud"));
+  check("no resume facts are sent on a call", !body.includes("CANDIDATE RESUME FACTS") && !body.includes("Rahul") && !body.includes("FinPay") && !body.includes("Spring Boot"));
+  check("the answer is labelled Caller", text().includes("🎙️ Caller"));
+  check("the call has no company or position requirement behind it", useStore.getState().interviewSession?.mode === "call");
+
+  const exportedBefore = exported.length;
+  await click(document.querySelector('[data-testid="export-transcript"]') ?? undefined);
+  check(
+    "the call's transcript uses the Caller label",
+    await waitFor("export", () => exported.length === exportedBefore + 1) && exported.at(-1)!.content.includes("] Caller:") && exported.at(-1)!.content.includes("Call: Acme Corp — Pricing"),
+  );
+
+  // More of the call, so the transcript is long enough for notes (20 words).
+  await say("we have three plans and the enterprise plan includes a dedicated account manager and priority support for every customer", { final: true });
+  nextReplies = [{ chunks: ["## Summary\nA pricing call."] }];
+  const requestsBefore = bodies.length;
+  await click(all<HTMLElement>("button").find((b) => (b.textContent ?? "").trim() === "End"));
+  check("the call returns to the home screen", await waitFor("home", () => text().includes("Start Interview")));
+  check("one request was made for the call's notes", bodies.length === requestsBefore + 1);
+  const notesBody = bodies.at(-1)?.body ?? "";
+  check("the call's notes use the call template", notesBody.includes("## Key points") && notesBody.includes("## Action items") && !notesBody.includes("## Questions asked"));
+  check("the call was saved as a call", savedHistory[0].mode === "call" && savedHistory[0].interviewType === "call");
+  check("the call's notes were saved", savedHistory[0].notes?.includes("A pricing call.") === true);
+  await click(document.querySelector('[data-testid="notes-clear"]') ?? undefined);
+}
+
 await click(byText("button", "History"));
-check("history lists both sessions", await waitFor("session cards", () => text().includes("2 sessions")));
-check("the call without answers still has a transcript to export", savedHistory[0].qaHistory.length === 0 && savedHistory[0].transcript.length > 0);
-// The first session is the one with answers; the newer card is the call that
-// only has a transcript.
+check("history lists every session", await waitFor("session cards", () => text().includes("3 sessions")));
+check("the call without answers still has a transcript to export", savedHistory[1].qaHistory.length === 0 && savedHistory[1].transcript.length > 0);
+await type(byPlaceholder("Search company"), "closure");
+check("history search finds the interview session", await waitFor("one card", () => all<HTMLElement>("button").filter((b) => (b.textContent ?? "").includes("💬")).length === 1));
 await click(all<HTMLElement>("button").find((b) => (b.textContent ?? "").includes("💬")));
 check("history shows the vote", await waitFor("vote in history", () => text().includes("👍")));
 check("history shows the mark", !!document.querySelector('[data-testid="history-marked-only"]'));
 await click(document.querySelector('[data-testid="history-marked-only"]') ?? undefined);
 check("history can show only the marked exchanges", await waitFor("marked only", () => text().includes("Q1 ·") && !text().includes("Q2 ·")));
+const historyExportBefore = exported.length;
 await click(byText("button", "⬇ Export transcript"));
-check("history can export the transcript", await waitFor("second export", () => exported.length === 2) && text().includes("Saved to"));
+check("history can export the transcript", await waitFor("history export", () => exported.length === historyExportBefore + 1) && text().includes("Saved to"));
 
 // ── Report ───────────────────────────────────────────────────────────────────
 console.log(`\n${passed} passed, ${failures.length} failed`);

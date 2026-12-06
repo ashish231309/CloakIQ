@@ -4,6 +4,7 @@ import { formatSeconds, latencyFooter, medianFirstToken } from "../lib/latency";
 import { copyTranscript, saveTranscript, type TranscriptExport } from "../lib/export";
 import type { LatencyRecord, Solution } from "../store/useStore";
 import { NotesBody } from "./NotesPanel";
+import { recordMode } from "../lib/mode";
 
 // One saved session, as stored by the main process (see store/useStore.ts).
 type InterviewRecord = Solution;
@@ -41,6 +42,7 @@ const TYPE_STYLES: Record<string, Tone> = {
   "sql":           { label: "SQL",           color: "#b45309", bg: "#fffbeb", border: "#fde68a" },
   "behavioral":    { label: "Behavioral",    color: "#c2410c", bg: "#fff7ed", border: "#fed7aa" },
   "live-interview":{ label: "Live Interview",color: "#db2777", bg: "#fdf2f8", border: "#fbcfe8" },
+  "call":          { label: "Call",          color: "#0f766e", bg: "#f0fdfa", border: "#99f6e4" },
 };
 
 function typeStyle(type: string): Tone {
@@ -477,6 +479,7 @@ const DetailView: React.FC<{
     companyName: record.companyName,
     position: record.position,
     transcript: record.transcript,
+    mode: recordMode(record),
     qa: record.qaHistory,
   };
 

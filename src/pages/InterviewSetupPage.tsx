@@ -112,6 +112,8 @@ export const InterviewSetupPage: React.FC = () => {
   const [customInstructions, setCustomInstructions] = useState(settings.customInstructions ?? "");
   const [profile, setProfile]         = useState<CandidateProfile>(savedProfile ?? EMPTY_PROFILE);
   const [activeTab, setActiveTab]     = useState<"session" | "profile">("session");
+  // A job interview (default) or a regular call.
+  const [mode, setMode]               = useState<"interview" | "call">("interview");
 
   // ── resume import bookkeeping ──
   const profileRef = useRef(profile);
@@ -203,7 +205,8 @@ export const InterviewSetupPage: React.FC = () => {
 
   const hasKey     = Object.keys(usableApiKeys(settings)).length > 0;
   const importing  = resume.state.status === "working";
-  const isReady    = !!(companyName.trim() && position.trim());
+  // On a regular call the company and position are optional.
+  const isReady    = mode === "call" || !!(companyName.trim() && position.trim());
   const hasProfile = !!(profile.fullName || profile.skills || profile.experience || profile.summary || profile.projects || profile.education);
 
   const handleContinue = async () => {
@@ -211,9 +214,11 @@ export const InterviewSetupPage: React.FC = () => {
     updateSettings({ autoAI, customInstructions });
     if (hasProfile) { setSavedProfile(profile); await window.cloakiq.saveProfile(profile).catch(() => {}); }
     setInterviewSession({
+      mode,
       companyName: companyName.trim(), position: position.trim(),
       language: LANGUAGE, description: customInstructions.trim(),
-      profile: hasProfile ? profile : null,
+      // A regular call never sends the user's resume facts to the model.
+      profile: mode === "call" ? null : hasProfile ? profile : null,
     });
     setTimeout(() => window.cloakiq.saveSettings(useStore.getState().settings), 50);
     setAppScreen("audio-setup");
@@ -297,10 +302,45 @@ export const InterviewSetupPage: React.FC = () => {
               className="px-3.5 pt-3 pb-3 flex flex-col gap-3 max-h-[52vh] overflow-y-auto"
               style={{ scrollbarWidth: "none" }}
             >
-              <div className="grid grid-cols-2 gap-2">
-                <LightInput id="company" value={companyName} onChange={setCompanyName} placeholder="Google, TCS…" label="Company *" emoji="🏢" />
-                <LightInput id="position" value={position} onChange={setPosition} placeholder="SWE, PM…" label="Position *" emoji="💼" />
+              {/* What kind of session this is. */}
+              <div className="flex flex-col gap-1">
+                <label className="text-[8px] font-black uppercase tracking-[0.12em]" style={{ color: SUBTLE }}>🎯 What is this session?</label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {([
+                    { id: "interview" as const, title: "Job interview", hint: "Answers you can say aloud" },
+                    { id: "call" as const, title: "Regular call", hint: "Talking points, no resume" },
+                  ]).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      data-testid={`mode-${m.id}`}
+                      aria-pressed={mode === m.id}
+                      onClick={() => setMode(m.id)}
+                      className="px-3 py-2.5 rounded-xl text-left transition-colors"
+                      style={{
+                        background: mode === m.id ? INK : PANEL_BG,
+                        color: mode === m.id ? "#fff" : INK,
+                        border: `1px solid ${mode === m.id ? INK : BORDER}`,
+                      }}
+                    >
+                      <span className="block text-[11px] font-bold leading-tight">{m.id === "interview" ? "🎯" : "📞"} {m.title}</span>
+                      <span className="block text-[8.5px] font-medium mt-0.5" style={{ opacity: 0.7 }}>{m.hint}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
+
+              {mode === "call" ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <LightInput id="company" value={companyName} onChange={setCompanyName} placeholder="Client, vendor…" label="With (optional)" emoji="📞" />
+                  <LightInput id="position" value={position} onChange={setPosition} placeholder="Pricing, support…" label="About (optional)" emoji="💬" />
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  <LightInput id="company" value={companyName} onChange={setCompanyName} placeholder="Google, TCS…" label="Company *" emoji="🏢" />
+                  <LightInput id="position" value={position} onChange={setPosition} placeholder="SWE, PM…" label="Position *" emoji="💼" />
+                </div>
+              )}
 
               {/* Interview language — English only (static, not a control) */}
               <div className="flex flex-col gap-1">
@@ -357,10 +397,12 @@ export const InterviewSetupPage: React.FC = () => {
                 onRemove={handleRemove}
               />
 
-              <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl" style={{ background: hasProfile ? "#f0fdf4" : PANEL_BG, border: `1px solid ${hasProfile ? "#bbf7d0" : BORDER}` }}>
-                <span className="text-[13px]">{hasProfile ? "✓" : "💡"}</span>
-                <p className="text-[9px] font-semibold" style={{ color: hasProfile ? "#16a34a" : SUBTLE }}>
-                  {hasProfile ? "Profile saved — AI will speak as you" : "…or fill it in by hand. AI speaks as you using this info."}
+              <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl" style={{ background: mode === "call" ? PANEL_BG : hasProfile ? "#f0fdf4" : PANEL_BG, border: `1px solid ${mode === "call" ? BORDER : hasProfile ? "#bbf7d0" : BORDER}` }}>
+                <span className="text-[13px]">{mode === "call" ? "📞" : hasProfile ? "✓" : "💡"}</span>
+                <p className="text-[9px] font-semibold" style={{ color: mode === "call" ? SUBTLE : hasProfile ? "#16a34a" : SUBTLE }}>
+                  {mode === "call"
+                    ? "Not used on a regular call — your profile is never sent."
+                    : hasProfile ? "Profile saved — AI will speak as you" : "…or fill it in by hand. AI speaks as you using this info."}
                 </p>
               </div>
 

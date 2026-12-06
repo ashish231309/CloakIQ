@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { CloakLogo } from "./CloakLogo";
 import { isQuestion } from "../lib/questionDetector";
 import { LANGUAGES, languageName, languageShort } from "../lib/languages";
+import { otherSpeaker, type SessionMode } from "../lib/mode";
 import { ACCENT, ACCENT_BORDER, ACCENT_SOFT } from "../lib/theme";
 
 /** What the live bar is doing right now. */
@@ -27,6 +28,8 @@ interface TopBarProps {
   /** Window opacity (0.2 – 1), adjustable from the live bar. */
   opacity?: number;
   onOpacityChange?: (value: number) => void;
+  /** A job interview or a regular call (changes the speaker label). */
+  mode?: SessionMode;
   /** The transcription language (a Deepgram code; blank = English). */
   language?: string;
   onLanguageChange?: (code: string) => void;
@@ -79,7 +82,7 @@ const TABS = [
 export const TopBar: React.FC<TopBarProps> = ({
   onOpenSettings, settingsOpen, isLiveActive, onToggleLive, onScreenAnalysis,
   liveText = "", liveFinal, livePartial = "", liveState = "listening", reconnecting = false,
-  opacity = 1, onOpacityChange, language = "", onLanguageChange,
+  opacity = 1, onOpacityChange, mode = "interview", language = "", onLanguageChange,
   onMicSend, onNextQuestion, showNext = false,
   activeTab, onTabChange, onStop, autoAI, onToggleAutoAI, onMinimize,
 }) => {
@@ -419,7 +422,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 </span>
               ) : (
                 <span className="text-[11px] font-sans whitespace-nowrap italic" style={{ color: "rgba(255,255,255,0.2)" }}>
-                  Listening for interviewer…
+                  Listening for {otherSpeaker(mode).toLowerCase()}…
                 </span>
               )}
             </div>

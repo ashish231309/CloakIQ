@@ -86,6 +86,8 @@ export function hasResumeFacts(p: CandidateProfile | null | undefined): p is Can
 
 /** The "CANDIDATE RESUME FACTS" block ("" when the session has no usable profile). */
 export function buildResumeFacts(session: InterviewSession | null | undefined, opts: ContextOptions = {}): string {
+  // A regular call never carries the candidate's resume facts.
+  if (session?.mode === "call") return "";
   const p = session?.profile;
   if (!hasResumeFacts(p)) return "";
   const full = PROFILE_LIMITS;
@@ -130,6 +132,16 @@ const FACTS_RULE_PERSONAL = "FACTS RULE: this question is about the candidate - 
 
 export function buildSessionContext(session: InterviewSession | null | undefined, opts: ContextOptions = {}): string {
   if (!session) return "";
+
+  // A regular call: who the call is with and what it is about, and
+  // nothing about the user's own background.
+  if (session.mode === "call") {
+    let call = `\n\n---\nCALL CONTEXT:\n- With: ${session.companyName}\n- About: ${session.position}`;
+    if (session.description) {
+      call += `\n- Notes: ${opts.compact ? squeeze(session.description, COMPACT_DESCRIPTION_CHARS) : session.description}`;
+    }
+    return `${call}\n---`;
+  }
 
   let ctx = `\n\n---\nINTERVIEW CONTEXT:\n- Company: ${session.companyName}\n- Position: ${session.position}\n- Interview Language: ${session.language}`;
 
@@ -216,7 +228,28 @@ MATCH THE QUESTION TYPE - never turn a non-technical question into a technical o
 - HR, sales, case, situational, logistics or any other question: answer as a strong candidate would, in the same spoken style.
 - Unclear, garbled or cut off: answer the most likely version and say which one in the first few words.`;
 
+// The style for a regular call: the user is not being interviewed, so
+// they need points to make, not words to read out in the first person.
+export const CALL_RULES = `OUTPUT FORMAT - the user glances at this in the middle of a call, so write short talking points, not a script to read out:
+- 2 to 4 bullets, each starting with "- ", 25 to 60 words in total, then stop.
+- Each bullet is one thing to say or do, in plain words. No first-person speech, no preamble, no sign-off, no headings, no code unless the call is about code.
+- If nothing useful can be said yet, write one bullet: "- Let them finish."`;
+
+export function buildLiveCallPrompt(transcript: string, session: InterviewSession | null): string {
+  const ctx = buildSessionContext(session);
+  return `You are a silent assistant on a regular call (not a job interview). The user is on the call and needs something to say next.${ctx}
+
+The other person just said (live speech-to-text: no punctuation, the odd misheard word):
+"${transcript}"
+
+${CALL_RULES}
+
+Answer now - first point first, no thinking out loud:`;
+}
+
 export function buildLiveInterviewPrompt(transcript: string, session: InterviewSession | null): string {
+  // A regular call gets talking points, not a spoken answer.
+  if (session?.mode === "call") return buildLiveCallPrompt(transcript, session);
   // Compact context, and the company/position are not repeated here
   // (the context block already names them).
   const hasFacts = hasResumeFacts(session?.profile);
@@ -252,6 +285,18 @@ Answer now - first sentence first, no thinking out loud:`;
 export function buildPrompt(session?: InterviewSession | null): string {
   const ctx = session ? buildSessionContext(session) : "";
   const hasFacts = hasResumeFacts(session?.profile);
+
+  // On a regular call, say what the user should say or do about what is
+  // on the screen, as talking points.
+  if (session?.mode === "call") {
+    return `You are a silent assistant on a regular call (not a job interview). The image is a screenshot of the user's screen during the call.${ctx}
+
+Read everything visible on the screen, then say what the user should say or do about it.
+
+${CALL_RULES}
+
+If the screen needs no response at all, write one bullet: "- Nothing to say about this."`;
+  }
 
   return `You are an expert interview assistant. The image is a screenshot of the candidate's screen during a live interview, online assessment or test.${ctx}
 
@@ -302,6 +347,13 @@ HARD RULES
 export function buildChatPrompt(question: string, session: InterviewSession | null | undefined): string {
   const q = (question ?? "").trim();
   if (!session) return q;
+  if (session.mode === "call") {
+    return `You are a silent assistant on a regular call (not a job interview). The user is chatting with you for help.${buildSessionContext(session)}
+
+User's message: ${q}
+
+Answer directly and keep it as short as the request allows. Plain text, no first-person script.`;
+  }
   return `You are the AI copilot of the candidate in a live interview, and the candidate is chatting with you for help.${buildSessionContext(session)}
 
 Candidate's message: ${q}
@@ -320,6 +372,13 @@ const FOLLOW_UP_STYLE = "(Answer concisely, spoken-style, max 4 sentences.)";
 export function buildFollowUpPrompt(question: string, session: InterviewSession | null | undefined): string {
   const q = (question ?? "").trim();
   if (!session) return `${q}\n\n${FOLLOW_UP_STYLE}`;
+  if (session.mode === "call") {
+    return `You are a silent assistant on a regular call (not a job interview), following up on the conversation above.${buildSessionContext(session)}
+
+Follow-up: ${q}
+
+${CALL_RULES}`;
+  }
   return `You are the candidate in a live interview, answering a follow-up to the conversation above.${buildSessionContext(session)}
 
 Follow-up: ${q}

@@ -77,6 +77,8 @@ export interface Solution {
   provider: ProviderName;
   model: string;
   interviewType: string;
+  /** Whether the session was a job interview or a regular call. */
+  mode?: "interview" | "call";
   // No longer populated from a "Code Language" setting (removed — it forced
   // every user, technical or not, through a programming-language picker).
   // Left optional for backward compatibility with older saved history entries.

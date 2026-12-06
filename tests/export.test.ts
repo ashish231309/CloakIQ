@@ -70,3 +70,21 @@ test("the file name carries the company and the start time", () => {
   assert.equal(transcriptFileName(at(9, 0)), "CloakIQ-transcript-2026-12-03-0900.txt");
   assert.equal(transcriptFileName(at(9, 0), "  "), "CloakIQ-transcript-2026-12-03-0900.txt");
 });
+
+test("a regular call labels its speakers Caller and Callee", () => {
+  const text = buildTranscriptText({
+    startedAt: at(14, 0), durationSeconds: 300, companyName: "Acme Corp", position: "Pricing",
+    mode: "call",
+    transcript: [{ at: at(14, 1), text: "can you walk me through the pricing" }],
+    qa: [qa({ timestamp: at(14, 2) }), qa({ timestamp: at(14, 3), feature: "chat", question: "what should I say" })],
+  });
+  assert.ok(text.includes("Call: Acme Corp — Pricing"));
+  assert.ok(!text.includes("Interview:"));
+  assert.ok(text.includes("] Caller: can you walk me through the pricing"));
+  assert.ok(text.includes("] Caller: what is a closure"));
+  assert.ok(text.includes("] Callee: what should I say"));
+  // An interview (the default, and sessions saved before call mode) keeps its own labels.
+  const interview = buildTranscriptText({ startedAt: at(14, 0), transcript: [{ at: at(14, 1), text: "hello" }], qa: [qa()] });
+  assert.ok(interview.includes("] Interviewer: hello") && interview.includes("] Interviewer: what is a closure"));
+  assert.ok(!interview.includes("Caller"));
+});

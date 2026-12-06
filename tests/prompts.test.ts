@@ -7,9 +7,12 @@ import {
   buildFollowUpPrompt,
   buildLiveInterviewPrompt,
   buildPrompt,
+  buildResumeFacts,
   buildSessionContext,
   estimateTokens,
+  SPOKEN_RULES,
 } from "../src/lib/prompts";
+import { otherSpeaker, selfSpeaker, sessionMode } from "../src/lib/mode";
 import { parseAnswerSections } from "../src/lib/answerSections";
 import type { CandidateProfile, InterviewSession } from "../src/store/useStore";
 
@@ -159,4 +162,53 @@ test("a spoken answer without headings is not sectioned", () => {
   assert.equal(parseAnswerSections(""), null);
   // A heading inside a code fence is code, not a section.
   assert.equal(parseAnswerSections("```md\n## Key steps\n```"), null);
+});
+
+// ── Regular-call mode ───────────────────────────────────────────────────────
+
+// The profile is still attached to the session: call mode must leave it out.
+const call: InterviewSession = { ...typical, mode: "call", description: "Pricing call about the enterprise plan." };
+
+test("a regular call never carries the resume facts", () => {
+  for (const prompt of [
+    buildLiveInterviewPrompt("what is the pricing for the enterprise plan", call),
+    buildPrompt(call),
+    buildChatPrompt("draft a reply", call),
+    buildFollowUpPrompt("and the discount", call),
+    buildSessionContext(call),
+  ]) {
+    assert.ok(!prompt.includes("CANDIDATE RESUME FACTS"), prompt.slice(0, 80));
+    assert.ok(!prompt.includes("Rahul"), "no name from the profile");
+    assert.ok(!prompt.includes("FinPay"), "no employer from the profile");
+    assert.ok(!prompt.includes("Spring Boot"), "no skill from the profile");
+  }
+  assert.equal(buildResumeFacts(call), "");
+});
+
+test("a call's live prompt asks for talking points, not a spoken answer", () => {
+  const prompt = buildLiveInterviewPrompt("what is the pricing for the enterprise plan", call);
+  assert.ok(prompt.includes("regular call (not a job interview)"));
+  assert.ok(prompt.includes("short talking points, not a script"));
+  assert.ok(prompt.includes("CALL CONTEXT:\n- With: Acme Corp\n- About: Senior Backend Engineer"));
+  assert.ok(prompt.includes('"what is the pricing for the enterprise plan"'));
+  assert.ok(!prompt.includes(SPOKEN_RULES), "the first-person spoken rules are not sent");
+  assert.ok(!prompt.includes("the candidate reads this aloud"));
+});
+
+test("an interview session is unchanged by the call mode being added", () => {
+  const interview = buildLiveInterviewPrompt("tell me about yourself", typical);
+  assert.ok(interview.includes("You are the candidate in a live interview."));
+  assert.ok(interview.includes("CANDIDATE RESUME FACTS"));
+  assert.ok(interview.includes("Rahul"));
+  assert.equal(buildLiveInterviewPrompt("hi", null), buildLiveInterviewPrompt("hi", null));
+  // A session saved before the mode existed is an interview.
+  assert.equal(sessionMode(undefined), "interview");
+  assert.equal(sessionMode({ mode: "call" }), "call");
+});
+
+test("call mode uses the Caller and Callee labels", () => {
+  assert.equal(otherSpeaker("call"), "Caller");
+  assert.equal(selfSpeaker("call"), "Callee");
+  assert.equal(otherSpeaker("interview"), "Interviewer");
+  assert.equal(selfSpeaker("interview"), "You");
 });

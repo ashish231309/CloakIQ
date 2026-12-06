@@ -7,6 +7,7 @@
 // CloakIQ cannot hide.
 
 import type { QAPair, TranscriptSegment } from "../store/useStore";
+import { otherSpeaker, selfSpeaker, type SessionMode } from "./mode";
 
 export interface TranscriptExport {
   /** When the session started (ms since the epoch). */
@@ -16,6 +17,8 @@ export interface TranscriptExport {
   position?: string;
   transcript?: TranscriptSegment[];
   qa?: QAPair[];
+  /** A regular call labels its speakers Caller and Callee. */
+  mode?: SessionMode;
 }
 
 const pad = (n: number): string => String(n).padStart(2, "0");
@@ -35,9 +38,9 @@ export function formatDuration(seconds: number | undefined): string {
   return m > 0 ? `${m}m ${s}s` : `${s}s`;
 }
 
-/** Who is speaking on the question line: the interviewer heard live, or the user. */
-function questionSpeaker(feature: QAPair["feature"]): string {
-  return feature === "ai-answer" ? "Interviewer" : "You";
+/** Who is speaking on the question line: the other person heard live, or the user. */
+function questionSpeaker(feature: QAPair["feature"], mode: SessionMode): string {
+  return feature === "ai-answer" ? otherSpeaker(mode) : selfSpeaker(mode);
 }
 
 /**
@@ -54,17 +57,18 @@ export function buildTranscriptText(input: TranscriptExport): string {
     `Date: ${date} ${clockTime(input.startedAt)}`,
   ];
   const where = [input.companyName, input.position].map((v) => (v ?? "").trim()).filter(Boolean).join(" — ");
-  if (where) lines.push(`Interview: ${where}`);
+  const mode: SessionMode = input.mode === "call" ? "call" : "interview";
+  if (where) lines.push(`${mode === "call" ? "Call" : "Interview"}: ${where}`);
   lines.push(`Duration: ${formatDuration(input.durationSeconds)}`);
   lines.push("");
 
   const events: { at: number; order: number; text: string }[] = [];
   for (const segment of input.transcript ?? []) {
     if (!segment.text.trim()) continue;
-    events.push({ at: segment.at, order: 0, text: `[${clockTime(segment.at)}] Interviewer: ${segment.text.trim()}` });
+    events.push({ at: segment.at, order: 0, text: `[${clockTime(segment.at)}] ${otherSpeaker(mode)}: ${segment.text.trim()}` });
   }
   for (const pair of input.qa ?? []) {
-    events.push({ at: pair.timestamp, order: 1, text: `[${clockTime(pair.timestamp)}] ${questionSpeaker(pair.feature)}: ${pair.question.trim()}` });
+    events.push({ at: pair.timestamp, order: 1, text: `[${clockTime(pair.timestamp)}] ${questionSpeaker(pair.feature, mode)}: ${pair.question.trim()}` });
     events.push({ at: pair.timestamp, order: 2, text: `[${clockTime(pair.timestamp)}] AI: ${pair.answer.trim()}` });
   }
   events.sort((a, b) => a.at - b.at || a.order - b.order);

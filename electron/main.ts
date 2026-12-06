@@ -4,7 +4,7 @@ import path from "path";
 import { registerHotkeys, unregisterHotkeys, type ShortcutAction } from "./hotkeys";
 import { registerIpcHandlers, getStoredShortcuts, getStoredWindowSize, setStoredWindowSize } from "./ipc";
 import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE, setWindowSize } from "./windowSize";
-import { applyStealthMode, removeStealthMode, safeguardVisibility } from "./stealth";
+import { applyStealthMode, removeStealthMode, safeguardVisibility, verifyStealthMode } from "./stealth";
 import { captureFullScreen } from "./capture";
 
 // Last-resort backstop: an unhandled error (a stray EADDRINUSE, a destroyed-window
@@ -89,12 +89,30 @@ function warmScreenSource(): Promise<void> {
   return screenSourceWarmupPromise;
 }
 
+// Read Windows' flag back and tell the renderer. The read-back never
+// switches stealth off; all it can do is apply the flag once more, once.
+function reportStealth(win: BrowserWindow): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    mainWindow.webContents.send("cloakiq:stealth-status", verifyStealthMode(win));
+  } catch {
+    // Best-effort: a window that is going away can refuse the send.
+  }
+}
+
 function enforceStealthOnWindow(win: BrowserWindow): void {
   if (!app.isPackaged) return;
-  win.on("show", () => { applyStealthMode(win); safeguardVisibility(win); });
-  win.on("focus", () => { applyStealthMode(win); safeguardVisibility(win); });
-  win.on("restore", () => { applyStealthMode(win); safeguardVisibility(win); });
+  const onSurface = (): void => { applyStealthMode(win); safeguardVisibility(win); reportStealth(win); };
+  win.on("show", onSurface);
+  win.on("focus", onSurface);
+  win.on("restore", onSurface);
 }
+
+// While the overlay is visible, confirm every 30 seconds that Windows
+// still has the exclusion on the window.
+setInterval(() => {
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) reportStealth(mainWindow);
+}, 30000);
 
 function createMainWindow(): BrowserWindow {
   const primary = screen.getPrimaryDisplay().workAreaSize;

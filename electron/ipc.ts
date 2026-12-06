@@ -2,6 +2,7 @@ import { app, ipcMain } from "electron";
 import fs from "fs";
 import path from "path";
 import { captureFullScreen } from "./capture";
+import { getStealthStatus } from "./stealth";
 import { updateHotkeys, DEFAULT_SHORTCUTS, type ShortcutBindings } from "./hotkeys";
 import Store from "electron-store";
 import https from "https";
@@ -63,6 +64,9 @@ export function registerIpcHandlers(): void {
 
   // Legacy capture handlers (kept for compatibility)
   // Keyboard shortcuts
+  // The most recent stealth read-back (null until the first check).
+  ipcMain.handle("cloakiq:stealth-status", () => getStealthStatus());
+
   ipcMain.handle("cloakiq:get-shortcuts", () => getStoredShortcuts());
 
   ipcMain.handle("cloakiq:update-shortcuts", (_event, bindings: ShortcutBindings) => {

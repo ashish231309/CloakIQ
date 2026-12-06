@@ -87,6 +87,11 @@ const emit = (name: string, ...args: any[]) => {
 let savedHistory: any[] = [];
 const exported: { fileName: string; content: string }[] = [];
 let settingsSaved = 0;
+// What the main process last read back from Windows.
+let stealthStatus: any = {
+  supported: true, contentProtection: true, affinity: 0x11, verified: true, state: "verified",
+  detail: "Windows reports 0x11 on this window — it is excluded from capture.", checkedAt: 0,
+};
 
 const savedSettings = {
   activeProvider: "groq",
@@ -117,6 +122,8 @@ const bridge: Record<string, any> = {
     exported.push({ fileName, content });
     return Promise.resolve({ ok: true, path: `C:\\Users\\Test\\Downloads\\${fileName}` });
   },
+  getStealthStatus: () => Promise.resolve(stealthStatus),
+  onStealthStatus: on("stealth-status"),
   getSavedProfile: () => Promise.resolve(null),
   saveProfile: () => Promise.resolve(),
   getPendingHotkeyConflict: () => Promise.resolve(null),
@@ -855,6 +862,16 @@ check("settings show the app version", await waitFor("Version 3.5.2", () => text
 
 // 8. No update UI and no request to a release host.
 // 8. The speed log lists the calls made so far, with a median.
+{
+  const shield = () => document.querySelector('[data-testid="stealth-shield"]');
+  check("settings show a green shield when Windows confirms the flag", await waitFor("shield", () => shield()?.getAttribute("data-status") === "verified") && (shield()?.textContent ?? "").includes("Stealth verified"));
+  check("the shield is a report, not a switch", !shield()?.querySelector("button, input, select"));
+  await act(async () => {
+    emit("stealth-status", { supported: true, contentProtection: true, affinity: 0, verified: false, state: "unverified", detail: "Windows reports 0x00 on this window even after re-applying it.", checkedAt: 1 });
+  });
+  check("the shield turns red when the read-back disagrees", await waitFor("red shield", () => shield()?.getAttribute("data-status") === "unverified") && (shield()?.textContent ?? "").includes("0x00"));
+  await act(async () => { emit("stealth-status", stealthStatus); });
+}
 check("settings show the speed log", text().includes("Speed log") && /Median first word \d/.test(text()));
 check("settings show the speed toggles", ["Show new answers automatically", "Hedge slow answers", "16 kHz audio capture"].every((t) => text().includes(t)));
 check("settings show the answer text sizes", [12, 16, 20, 24].every((n) => !!document.querySelector(`[data-testid="answer-font-${n}"]`)));

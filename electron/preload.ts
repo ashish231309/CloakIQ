@@ -43,6 +43,14 @@ contextBridge.exposeInMainWorld("cloakiq", {
   exportTranscript: (fileName: string, content: string): Promise<{ ok: boolean; path?: string; error?: string }> =>
     ipcRenderer.invoke("cloakiq:export-transcript", { fileName, content }),
 
+  // The stealth read-back: what Windows reports for the overlay window.
+  getStealthStatus: (): Promise<any> => ipcRenderer.invoke("cloakiq:stealth-status"),
+  onStealthStatus: (cb: (status: any) => void): (() => void) => {
+    const listener = (_: any, status: any): void => cb(status);
+    ipcRenderer.on("cloakiq:stealth-status", listener);
+    return () => ipcRenderer.removeListener("cloakiq:stealth-status", listener);
+  },
+
   // Profile persistence
   getSavedProfile: (): Promise<any> => ipcRenderer.invoke("cloakiq:get-saved-profile"),
   saveProfile: (profile: any): Promise<void> =>

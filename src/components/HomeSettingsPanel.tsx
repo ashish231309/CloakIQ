@@ -480,6 +480,8 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
     return () => window.clearTimeout(t);
   }, [closing, onClose]);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  // What the main process last read back from Windows (null = not checked yet).
+  const [stealth, setStealth] = useState<StealthStatus | null>(null);
   const version = window.cloakiq.getVersion();
 
   // Debounced save (the old panel saved on every keystroke); a pending save is
@@ -610,6 +612,14 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
   const [resetDone, setResetDone] = useState(false);
 
   useEffect(() => { window.cloakiq.getShortcuts().then(setShortcuts); }, []);
+
+  // The shield: Windows' own answer to "is this window excluded from capture?".
+  useEffect(() => {
+    let alive = true;
+    window.cloakiq.getStealthStatus?.().then((status) => { if (alive) setStealth(status ?? null); }).catch(() => {});
+    const off = window.cloakiq.onStealthStatus?.((status) => { if (alive) setStealth(status); });
+    return () => { alive = false; off?.(); };
+  }, []);
 
   useEffect(() => {
     if (!recordingAction) return;
@@ -1029,6 +1039,39 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                     </div>
                   ))}
                 </div>
+
+                {/* The stealth self-check. There is no switch: the check only reports. */}
+                {(() => {
+                  const ok = stealth?.verified === true;
+                  const bad = !!stealth && !stealth.verified && stealth.state !== "unsupported";
+                  const tone = ok ? GREEN : bad ? RED : SUBTLE;
+                  const label = !stealth
+                    ? "Checking…"
+                    : ok ? "Stealth verified"
+                    : stealth.state === "unsupported" ? "Stealth on (read-back is Windows-only)"
+                    : stealth.state === "unreadable" ? "Stealth could not be read back"
+                    : "Stealth not verified";
+                  return (
+                    <div
+                      data-testid="stealth-shield"
+                      data-status={ok ? "verified" : bad ? "unverified" : stealth ? "unsupported" : "checking"}
+                      className="rounded-2xl px-3.5 py-3 flex items-start gap-3"
+                      style={{ background: ok ? GREEN_BG : bad ? "#fef2f2" : PANEL_BG, border: `1px solid ${ok ? GREEN_BORDER : bad ? "#fecaca" : BORDER}` }}
+                    >
+                      <span
+                        className="w-8 h-8 rounded-xl flex items-center justify-center text-[15px] shrink-0"
+                        style={{ background: "#fff", border: `1px solid ${ok ? GREEN_BORDER : bad ? "#fecaca" : BORDER}`, color: tone }}
+                        aria-hidden
+                      >🛡️</span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-bold" style={{ color: tone }}>{label}</p>
+                        <p className="text-[9.5px] font-medium leading-snug mt-0.5" style={{ color: SUBTLE }}>
+                          {stealth?.detail ?? "Reading the capture-exclusion flag from Windows…"}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* The last 50 answer calls with their measured timings. */}
                 <SpeedLog />

@@ -9,6 +9,17 @@ interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
 
+/** What the main process read back from Windows. */
+interface StealthStatus {
+  supported: boolean;
+  contentProtection: boolean;
+  affinity: number | null;
+  verified: boolean;
+  state: "verified" | "unverified" | "unreadable" | "unsupported";
+  detail: string;
+  checkedAt: number;
+}
+
 interface Window {
   cloakiq: {
     openExternal: (url: string) => void;
@@ -27,6 +38,9 @@ interface Window {
     getHistory: () => Promise<any[]>;
     saveHistory: (history: any[]) => Promise<void>;
     exportTranscript: (fileName: string, content: string) => Promise<{ ok: boolean; path?: string; error?: string }>;
+    /** The most recent stealth read-back; null until the first check. */
+    getStealthStatus: () => Promise<StealthStatus | null>;
+    onStealthStatus: (cb: (status: StealthStatus) => void) => () => void;
     getSavedProfile: () => Promise<any>;
     saveProfile: (profile: any) => Promise<void>;
     getPendingHotkeyConflict: () => Promise<string[] | null>;

@@ -22,6 +22,7 @@ const mustHave = [
   ["setContentProtection", mainText, "out/main/index.js"],
   ["user32.dll", mainText, "out/main/index.js"],
   ["SetWindowDisplayAffinity", mainText, "out/main/index.js"],
+  ["GetWindowDisplayAffinity", mainText, "out/main/index.js"],
   ["[CloakIQ Stealth]", mainText, "out/main/index.js"],
 ];
 for (const [marker, text, where] of mustHave) {
@@ -49,4 +50,4 @@ if (problems.length) {
   for (const p of problems) console.error(`  ✗ ${p}`);
   process.exit(1);
 }
-console.log("\nStealth check passed: 4 markers present, no updater, no native dialogs.");
+console.log("\nStealth check passed: 5 markers present, no updater, no native dialogs.");

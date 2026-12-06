@@ -1,5 +1,5 @@
 import type { AIProvider, AIRequestOptions } from "./types";
-import { rateLimitError } from "./types";
+import { ApiError, toTransportError } from "./types";
 
 export class GroqProvider implements AIProvider {
   name = "groq";
@@ -41,32 +41,39 @@ export class GroqProvider implements AIProvider {
       apiMessages.push({ role: "user", content: prompt });
     }
 
-    const response = await fetch(
-      "https://api.groq.com/openai/v1/chat/completions",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
+    let response: Response;
+    try {
+      response = await fetch(
+        "https://api.groq.com/openai/v1/chat/completions",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model,
+            max_tokens: maxTokens,
+            temperature: 0.5,
+            stream: true,
+            messages: apiMessages,
+          }),
+          signal,
         },
-        body: JSON.stringify({
-          model,
-          max_tokens: maxTokens,
-          temperature: 0.5,
-          stream: true,
-          messages: apiMessages,
-        }),
-        signal,
-      },
-    );
+      );
+    } catch (err) {
+      throw toTransportError(err, "Groq");
+    }
 
     if (!response.ok) {
       const err = await response
         .json()
         .catch(() => ({ error: { message: response.statusText } }));
-      const message = `Groq API error: ${err.error?.message || response.statusText}`;
-      if (response.status === 429) throw rateLimitError(message);
-      throw new Error(message);
+      throw new ApiError(
+        `Groq API error: ${err.error?.message || response.statusText}`,
+        response.status,
+        "groq",
+      );
     }
 
     const reader = response.body!.getReader();

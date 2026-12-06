@@ -1,5 +1,5 @@
 import type { AIProvider, AIRequestOptions } from "./types";
-import { rateLimitError, extractApiErrorMessage } from "./types";
+import { ApiError, toTransportError, extractApiErrorMessage } from "./types";
 
 export class AnthropicProvider implements AIProvider {
   name = "anthropic";
@@ -73,15 +73,22 @@ export class AnthropicProvider implements AIProvider {
       console.log("[Anthropic] Calling via Electron proxy");
       console.log("[Anthropic] Model:", model);
 
-      const result = await window.cloakiq.anthropicApiCall(apiKey, body);
+      let result: Awaited<ReturnType<typeof window.cloakiq.anthropicApiCall>>;
+      try {
+        result = await window.cloakiq.anthropicApiCall(apiKey, body);
+      } catch (err) {
+        throw toTransportError(err, "Anthropic");
+      }
 
       console.log("[Anthropic] Response status:", result.status);
 
       if (!result.ok) {
         console.error("[Anthropic] API error:", result.data);
-        const message = extractApiErrorMessage(result.data, "Anthropic", result.status);
-        if (result.status === 429) throw rateLimitError(message);
-        throw new Error(message);
+        throw new ApiError(
+          extractApiErrorMessage(result.data, "Anthropic", result.status),
+          result.status,
+          "anthropic",
+        );
       }
 
       const response = JSON.parse(result.data);

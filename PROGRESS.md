@@ -90,3 +90,41 @@ and local variables.
 | Smoke tests | 21 pass, 0 fail (includes “no update bridge method was called”) |
 | Bundle | pass (main 31,280 B, preload 4,530 B) |
 | Stealth guard | pass — 4 markers present, no updater, no native dialogs |
+
+## Fall back to another provider on any error
+
+`streamWithFallback` now moves to the next configured provider on **any**
+failure before the first token, not only on HTTP 429.
+
+- `src/lib/ai/types.ts`: `ApiError(message, status, provider)` (status 0 =
+  transport failure), `toTransportError`, `isAbortError`, `apiErrorStatus`;
+  `rateLimitError` is a thin wrapper. `AIRequestOptions` gains `userSignal`
+  (the caller's own controller, so a user cancel is told apart from the 60 s
+  timeout) and `reasoningEffort`, used by the live-answer changes below.
+- All seven providers throw `ApiError` with the HTTP status and wrap `fetch`
+  failures with `toTransportError`.
+- `src/lib/ai/index.ts`: any error before the first token → next candidate;
+  the two guards stay (text already shown, user cancel). `onFallback` fires
+  when the next provider is chosen, with `reason: "error" | "quota" | "vision"`,
+  the message and the status; `describeFailure` builds the short notice text
+  (“Groq error 500 — this answer used gemini instead”). With a screenshot,
+  every vision-capable provider is tried before any blind one. When all fail,
+  `AllProvidersFailedError` shows the first cause on line 1 and lists the rest
+  on line 2; with a single key it adds a hint that no other provider is
+  configured.
+- `src/lib/ai/health.ts` (new): a provider that failed with 401, 403 or 404 is
+  remembered for ten minutes, or until its key or model changes, and sorted
+  behind the healthy ones. 429 and 5xx are not remembered.
+- `src/pages/Home.tsx`: passes `userSignal`, uses the new notice text, renders
+  a multi-line error.
+- `src/components/HomeSettingsPanel.tsx`: the toggle is now “Auto-switch
+  provider on errors”.
+- `src/lib/resume/analyze.ts`: passes its cancel signal as `userSignal`.
+
+| Check | Result |
+| --- | --- |
+| Type-check | pass |
+| Unit tests | 31 pass, 0 fail (22 fallback, 1 health memory, 8 stealth) |
+| Smoke tests | 25 pass, 0 fail (adds: 500 falls back and says why; all-fail shows the first cause and lists the rest) |
+| Bundle | pass |
+| Stealth guard | pass |

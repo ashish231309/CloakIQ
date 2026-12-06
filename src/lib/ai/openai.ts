@@ -1,5 +1,5 @@
 import type { AIProvider, AIRequestOptions } from "./types";
-import { rateLimitError } from "./types";
+import { ApiError, toTransportError } from "./types";
 
 export class OpenAIProvider implements AIProvider {
   name = "openai";
@@ -38,7 +38,9 @@ export class OpenAIProvider implements AIProvider {
       content: currentContent as any, // OpenAI accepts array of parts for the new message
     });
 
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    let response: Response;
+    try {
+      response = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -57,14 +59,19 @@ export class OpenAIProvider implements AIProvider {
       }),
       signal,
     });
+    } catch (err) {
+      throw toTransportError(err, "OpenAI");
+    }
 
     if (!response.ok) {
       const err = await response
         .json()
         .catch(() => ({ error: { message: response.statusText } }));
-      const message = `OpenAI API error: ${err.error?.message || response.statusText}`;
-      if (response.status === 429) throw rateLimitError(message);
-      throw new Error(message);
+      throw new ApiError(
+        `OpenAI API error: ${err.error?.message || response.statusText}`,
+        response.status,
+        "openai",
+      );
     }
 
     const reader = response.body!.getReader();

@@ -1,5 +1,5 @@
 import type { AIProvider, AIRequestOptions } from "./types";
-import { rateLimitError } from "./types";
+import { ApiError, toTransportError } from "./types";
 
 // Re-checked against OpenRouter's own live catalog (openrouter.ai/api/v1/models, which
 // needs no key to list) on 2026-10-17: 2 of the previous 6 entries here
@@ -80,7 +80,9 @@ export class OpenRouterProvider implements AIProvider {
       apiMessages.push({ role: "user", content: prompt });
     }
 
-    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    let response: Response;
+    try {
+      response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey.trim()}`,
@@ -97,15 +99,24 @@ export class OpenRouterProvider implements AIProvider {
       }),
       signal,
     });
+    } catch (err) {
+      throw toTransportError(err, "OpenRouter");
+    }
 
     if (!response.ok) {
       const err = await response.json().catch(() => ({ error: { message: response.statusText } }));
       if (response.status === 401) {
-        throw new Error("Invalid OpenRouter API key. Get a free API key at openrouter.ai/keys");
+        throw new ApiError(
+          "Invalid OpenRouter API key. Get a free API key at openrouter.ai/keys",
+          401,
+          "openrouter",
+        );
       }
-      const message = `OpenRouter API error: ${err.error?.message || response.statusText}`;
-      if (response.status === 429) throw rateLimitError(message);
-      throw new Error(message);
+      throw new ApiError(
+        `OpenRouter API error: ${err.error?.message || response.statusText}`,
+        response.status,
+        "openrouter",
+      );
     }
 
     const reader = response.body!.getReader();

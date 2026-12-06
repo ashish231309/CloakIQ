@@ -81,7 +81,7 @@ const emit = (name: string, ...args: any[]) => {
 const savedSettings = {
   activeProvider: "groq",
   activeModel: "openai/gpt-oss-120b",
-  apiKeys: { groq: "gsk-test", gemini: "", openai: "", anthropic: "", openrouter: "", nvidia: "", grok: "" },
+  apiKeys: { groq: "gsk-test", gemini: "gem-test", openai: "", anthropic: "", openrouter: "", nvidia: "", grok: "" },
   disabledProviders: [],
   deepgramApiKey: "dg-test",
   autoSwitchProvider: true,
@@ -145,6 +145,18 @@ g.fetch = window.fetch = async (input: any, init: any = {}) => {
   if (url.includes("api.groq.com")) {
     const reply = nextReplies.shift() ?? { chunks: ["ok"] };
     const text = reply.body ?? sse(reply.chunks ?? ["ok"]);
+    return new Response(text, {
+      status: reply.status ?? 200,
+      headers: { "content-type": "text/event-stream" },
+    });
+  }
+  if (url.includes("generativelanguage.googleapis.com")) {
+    const reply = nextReplies.shift() ?? { chunks: ["ok"] };
+    const text =
+      reply.body ??
+      (reply.chunks ?? ["ok"])
+        .map((c) => `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: c }] } }] })}\n\n`)
+        .join("");
     return new Response(text, {
       status: reply.status ?? 200,
       headers: { "content-type": "text/event-stream" },
@@ -255,11 +267,27 @@ check("pager reads 1 / 2", text().includes("1 / 2"));
 await click(byTitle("Next answer"));
 check("next answer returns to page 2", await waitFor("2 / 2", () => text().includes("2 / 2")));
 
-// 5. An error from the provider is shown, not swallowed.
-nextReplies = [{ status: 500, body: JSON.stringify({ error: { message: "boom" } }) }];
+// 5. When every configured provider fails, the first cause is shown and the
+//    others are listed — nothing is swallowed.
+nextReplies = [
+  { status: 500, body: JSON.stringify({ error: { message: "boom" } }) },
+  { status: 500, body: JSON.stringify({ error: { message: "gemini down" } }) },
+];
 await type(byPlaceholder("Ask AI anything"), "trigger an error");
 await submit(byPlaceholder("Ask AI anything"));
-check("provider error is shown", await waitFor("boom", () => text().includes("boom")));
+check("the first provider's error is shown", await waitFor("boom", () => text().includes("boom")));
+check("the other failures are listed", /Also tried — gemini: Gemini API error: gemini down/.test(text()));
+
+// 5b. Any error (here a 500) makes the next configured provider answer.
+nextReplies = [
+  { status: 500, body: JSON.stringify({ error: { message: "server on fire" } }) },
+  { chunks: ["Gemini ", "saved ", "the answer"] },
+];
+await type(byPlaceholder("Ask AI anything"), "what happens when groq fails");
+await submit(byPlaceholder("Ask AI anything"));
+check("a 500 on the chosen provider falls back to the next one", await waitFor("Gemini saved the answer", () => text().includes("Gemini saved the answer")));
+check("the switch notice says which provider failed and why", /Groq error 500 — this answer used gemini instead/.test(text()));
+check("the failed provider's own error is not shown as a failure", !text().includes("server on fire"));
 
 // 6. Chat tab keeps its own thread.
 await click(byTitle("Chat"));
@@ -281,7 +309,7 @@ const body = text();
 check("no update banner", !/Update Available|Downloading Update|Restart & Install|Checking for updates/i.test(body));
 check("no start-up request to GitHub", !fetched.some((u) => /github\.com|githubusercontent/.test(u)));
 check("no update bridge method was called", !calls.some((c) => /Update/.test(c)));
-check("only the chosen provider was contacted", fetched.filter((u) => u.includes("/chat/completions")).every((u) => u.includes("api.groq.com")));
+check("a fallback contacted the next configured provider", fetched.some((u) => u.includes("generativelanguage.googleapis.com")));
 
 // ── Report ───────────────────────────────────────────────────────────────────
 console.log(`\n${passed} passed, ${failures.length} failed`);

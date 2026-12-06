@@ -1,5 +1,5 @@
 import type { AIProvider, AIRequestOptions } from "./types";
-import { rateLimitError } from "./types";
+import { ApiError, toTransportError } from "./types";
 
 // Gemini 3.x Flash models "think" by default: hundreds of hidden tokens are
 // generated before the first visible word. Measured on this app's own prompts
@@ -96,13 +96,18 @@ export class GeminiProvider implements AIProvider {
     };
     const body = { contents, generationConfig };
 
-    const send = () =>
-      fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-        body: JSON.stringify(body),
-        signal,
-      });
+    const send = async () => {
+      try {
+        return await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify(body),
+          signal,
+        });
+      } catch (err) {
+        throw toTransportError(err, "Gemini");
+      }
+    };
 
     let response = await send();
 
@@ -128,13 +133,15 @@ export class GeminiProvider implements AIProvider {
       // this actually looks like instead of passing the raw text through as-is.
       if (response.status === 429) {
         const isDaily = /per[\s-]?day|daily|PerDay/i.test(rawMessage);
-        throw rateLimitError(
+        throw new ApiError(
           isDaily
-            ? `Gemini free-tier DAILY quota reached for this key. It resets at midnight Pacific Time — switch to another provider in Settings to keep going today. (${rawMessage})`
-            : `Gemini rate limit hit (too many requests in a short time — this is usually per-MINUTE, not per-day). Wait ~30-60s and try again, or switch provider in Settings. (${rawMessage})`,
+            ? `Gemini free-tier DAILY quota reached for this key. It resets at midnight Pacific Time — another provider answers in the meantime. (${rawMessage})`
+            : `Gemini rate limit hit (too many requests in a short time — this is usually per-MINUTE, not per-day). Wait ~30-60s and try again. (${rawMessage})`,
+          429,
+          "gemini",
         );
       }
-      throw new Error(`Gemini API error: ${rawMessage}`);
+      throw new ApiError(`Gemini API error: ${rawMessage}`, response.status, "gemini");
     }
 
     const reader = response.body!.getReader();

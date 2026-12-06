@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useStore } from "../store/useStore";
-import { streamWithFallback, warmProviderConnection, type ProviderName } from "../lib/ai";
+import { streamWithFallback, warmProviderConnection, describeFailure, type ProviderName } from "../lib/ai";
 import { activeProviderKey, isProviderDisabled, usableApiKeys } from "../lib/providerState";
 import { buildPrompt, buildLiveInterviewPrompt, buildChatPrompt, buildFollowUpPrompt } from "../lib/prompts";
 import { v4 as uuidv4 } from "uuid";
@@ -277,13 +277,16 @@ export const Home: React.FC = () => {
           // that a normal (even slow) streaming answer won't hit it — so a
           // genuinely stalled connection eventually fails instead of hanging.
           signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]),
+          // Lets the fallback chain tell "the user stopped this" (never retried
+          // elsewhere) from "the 60s timeout fired" (retried).
+          userSignal: signal,
         },
         usableApiKeys(settings),
         settings.autoSwitchProvider ?? true,
-        ({ from, to, reason }) => setFallbackNotice(
-          reason === "vision"
-            ? `👁️ ${from} can't see screenshots — this answer used ${to} instead.`
-            : `⚡ ${from} hit a rate limit — this answer used ${to} instead.`
+        (event) => setFallbackNotice(
+          event.reason === "vision"
+            ? `👁️ ${event.from} can't see screenshots — this answer used ${event.to} instead.`
+            : `⚠️ ${describeFailure(event)} — this answer used ${event.to} instead.`,
         ),
       );
 
@@ -625,10 +628,10 @@ export const Home: React.FC = () => {
         },
         usableApiKeys(settings),
         settings.autoSwitchProvider ?? true,
-        ({ from, to, reason }) => setFallbackNotice(
-          reason === "vision"
-            ? `👁️ ${from} can't see screenshots — this answer used ${to} instead.`
-            : `⚡ ${from} hit a rate limit — this answer used ${to} instead.`
+        (event) => setFallbackNotice(
+          event.reason === "vision"
+            ? `👁️ ${event.from} can't see screenshots — this answer used ${event.to} instead.`
+            : `⚠️ ${describeFailure(event)} — this answer used ${event.to} instead.`,
         ),
       );
 
@@ -1163,7 +1166,7 @@ export const Home: React.FC = () => {
         {error && (
           <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
             className="absolute bottom-3 left-1/2 -translate-x-1/2 px-4 py-2 rounded-xl pointer-events-auto bg-red-500/15 border border-red-500/25 backdrop-blur-md shadow-xl">
-            <p className="text-[12px] text-red-200/90 font-sans flex gap-2 items-center">
+            <p className="text-[12px] text-red-200/90 font-sans flex gap-2 items-start whitespace-pre-line">
               <span>⚠️</span> {error}
               <button onClick={() => setError(null)} className="ml-2 text-red-300/50 hover:text-red-200 transition-colors">✕</button>
             </p>

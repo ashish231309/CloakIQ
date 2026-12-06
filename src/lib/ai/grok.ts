@@ -1,5 +1,5 @@
 import type { AIProvider, AIRequestOptions } from "./types";
-import { rateLimitError } from "./types";
+import { ApiError, toTransportError } from "./types";
 
 export class GrokProvider implements AIProvider {
   name = "grok";
@@ -25,18 +25,25 @@ export class GrokProvider implements AIProvider {
       apiMessages.push({ role: "user", content: prompt });
     }
 
-    const response = await fetch("https://api.x.ai/v1/chat/completions", {
+    let response: Response;
+    try {
+      response = await fetch("https://api.x.ai/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({ model, max_tokens: maxTokens, temperature: 0.6, stream: true, messages: apiMessages }),
       signal,
     });
+    } catch (err) {
+      throw toTransportError(err, "Grok");
+    }
 
     if (!response.ok) {
       const err = await response.json().catch(() => ({ error: { message: response.statusText } }));
-      const message = `Grok API error: ${err.error?.message || response.statusText}`;
-      if (response.status === 429) throw rateLimitError(message);
-      throw new Error(message);
+      throw new ApiError(
+        `Grok API error: ${err.error?.message || response.statusText}`,
+        response.status,
+        "grok",
+      );
     }
 
     const reader = response.body!.getReader();

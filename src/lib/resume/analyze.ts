@@ -34,7 +34,7 @@ export interface ProviderInfo {
   label: string;
   model: string;
   /** Why this provider (undefined = the intended one). */
-  reason?: "vision" | "quota";
+  reason?: "vision" | "quota" | "error";
 }
 
 export interface AnalyzeOptions {
@@ -165,6 +165,7 @@ async function callModel(ctx: Ctx, call: Call): Promise<Answer> {
         apiKey: keys[plan.provider],
         maxTokens: MAX_TOKENS,
         signal: ctl.signal,
+        userSignal: user,
         ...(call.image ? { base64Image: call.image, mimeType: "image/jpeg" } : {}),
       },
       keys,

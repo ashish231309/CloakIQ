@@ -788,14 +788,14 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                   {/* Auto-switch: only ever uses providers that are Ready (Off ones are excluded). */}
                   <div className="rounded-2xl px-3.5 py-3 flex items-center gap-3 mt-1" style={{ background: PANEL_BG, border: `1px solid ${BORDER}` }}>
                     <div className="min-w-0 flex-1">
-                      <p className="text-[11px] font-bold" style={{ color: INK }}>Auto-switch on rate limit</p>
+                      <p className="text-[11px] font-bold" style={{ color: INK }}>Auto-switch provider on errors</p>
                       <p className="text-[9.5px] font-medium leading-snug mt-0.5" style={{ color: FAINT }}>
-                        If the active provider hits its limit, that one answer is retried with another <b>Ready</b> provider. Off providers are never used.
+                        If the active provider fails for any reason — rate limit, server error, bad key, model gone, network — that one answer is retried with another <b>Ready</b> provider. Off providers are never used.
                       </p>
                     </div>
                     <Switch
                       on={settings.autoSwitchProvider ?? true}
-                      label="Auto-switch on rate limit"
+                      label="Auto-switch provider on errors"
                       onChange={(v) => { updateSettings({ autoSwitchProvider: v }); persist(); }}
                     />
                   </div>

@@ -24,9 +24,26 @@ let cachedSetWindowDisplayAffinity:
   | null = null;
 let koffiAvailable: boolean | null = null;
 
+// ── Test-only hook ───────────────────────────────────────────────────────────
+// Lets the unit test (tests/stealth/stealth.test.ts) supply a fake native
+// function and reset the per-handle bookkeeping, so the once-per-HWND logic can
+// be exercised without loading user32.dll. The app never calls this.
+let testNativeOverride: ((hwnd: number, affinity: number) => number) | null = null;
+
+export function __setNativeApiForTests(
+  fn: ((hwnd: number, affinity: number) => number) | null,
+): void {
+  testNativeOverride = fn;
+  cachedSetWindowDisplayAffinity = null;
+  koffiAvailable = null;
+  appliedHWnds.clear();
+  lastNudgeAt.clear();
+}
+
 function getSetWindowDisplayAffinity():
   | ((hwnd: number, affinity: number) => number)
   | null {
+  if (testNativeOverride) return testNativeOverride;
   if (koffiAvailable === false) return null;
   if (cachedSetWindowDisplayAffinity) return cachedSetWindowDisplayAffinity;
 

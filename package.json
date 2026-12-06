@@ -9,6 +9,10 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "test": "node scripts/run-tests.mjs",
+    "test:smoke": "node scripts/smoke.mjs",
+    "check:stealth": "node scripts/check-stealth.mjs",
+    "check": "npm run typecheck && npm test && npm run test:smoke && npm run build && npm run check:stealth",
     "preview": "electron-vite preview",
     "package": "electron-builder --config electron-builder.yml",
     "dist": "electron-vite build && electron-builder --config electron-builder.yml"
@@ -38,6 +42,7 @@
     "electron": "^28.3.3",
     "electron-builder": "^25.1.8",
     "electron-vite": "^2.3.0",
+    "jsdom": "^25.0.1",
     "jszip": "^3.10.2",
     "mammoth": "^1.13.0",
     "pdfjs-dist": "4.10.38",

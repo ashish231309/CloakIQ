@@ -33,7 +33,7 @@ export interface ProviderInfo {
   provider: ProviderName;
   label: string;
   model: string;
-  /** Why this provider (undefined = the planned one). */
+  /** Why this provider (undefined = the intended one). */
   reason?: "vision" | "quota";
 }
 
@@ -129,7 +129,7 @@ interface Ctx {
 
 interface Answer {
   text: string;
-  /** The provider that actually produced the text (differs from the plan after a quota/vision fallback). */
+  /** The provider that actually produced the text (differs from the intended one after a quota/vision fallback). */
   used: ProviderInfo;
 }
 

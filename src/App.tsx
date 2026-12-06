@@ -7,6 +7,7 @@ import { ApiSetupPage, AI_PROVIDERS } from "./pages/ApiSetupPage";
 import { AudioSetupPage } from "./pages/AudioSetupPage";
 import { Home } from "./pages/Home";
 import { SplashScreen } from "./components/SplashScreen";
+import { MeetingPrompt } from "./components/MeetingPrompt";
 import "./styles/global.css";
 
 // Mirrors REMAPPABLE_SHORTCUTS' labels in the settings panel — kept as a small
@@ -90,6 +91,32 @@ const App: React.FC = () => {
     const t2 = setTimeout(() => window.cloakiq.enableMouse(), 400);
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, [appScreen]);
+
+  // Meeting detection. The main process only reports that a meeting app
+  // started or stopped; what to do about it is decided here.
+  useEffect(() => {
+    const store = useStore.getState();
+    window.cloakiq.getAudioReady?.().then((ready) => store.setAudioReady(!!ready)).catch(() => {});
+    const offReady = window.cloakiq.onAudioReady?.(() => useStore.getState().setAudioReady(true));
+    const offDetected = window.cloakiq.onMeetingDetected?.((meeting) => {
+      const s = useStore.getState();
+      s.setMeetingEnded(null);
+      // Always-start: no prompt. Listening still waits for the audio source.
+      if (s.settings.autoStartMeetings) {
+        s.setAutoStartLive(true);
+        s.setAppScreen("interview");
+      } else {
+        s.setMeeting(meeting);
+      }
+    });
+    const offEnded = window.cloakiq.onMeetingEnded?.((meeting) => {
+      const s = useStore.getState();
+      s.setMeeting(null);
+      s.setAutoStartLive(false);
+      if (s.isLive) s.setMeetingEnded(meeting);
+    });
+    return () => { offReady?.(); offDetected?.(); offEnded?.(); };
+  }, []);
 
   useEffect(() => {
     window.cloakiq.getPendingHotkeyConflict().then((pending) => {
@@ -196,8 +223,8 @@ const App: React.FC = () => {
     </AnimatePresence>
   );
 
-  if (appScreen === "interview") return <><Home />{hotkeyConflictBanner}</>;
-  return <><HomePage />{hotkeyConflictBanner}</>;
+  if (appScreen === "interview") return <><Home />{hotkeyConflictBanner}<MeetingPrompt /></>;
+  return <><HomePage />{hotkeyConflictBanner}<MeetingPrompt /></>;
 };
 
 export default App;

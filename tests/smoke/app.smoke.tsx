@@ -87,6 +87,8 @@ const emit = (name: string, ...args: any[]) => {
 let savedHistory: any[] = [];
 const exported: { fileName: string; content: string }[] = [];
 let settingsSaved = 0;
+// Whether the main process has warmed the screen source.
+let audioReadyFlag = true;
 // What the main process last read back from Windows.
 let stealthStatus: any = {
   supported: true, contentProtection: true, affinity: 0x11, verified: true, state: "verified",
@@ -122,6 +124,10 @@ const bridge: Record<string, any> = {
     exported.push({ fileName, content });
     return Promise.resolve({ ok: true, path: `C:\\Users\\Test\\Downloads\\${fileName}` });
   },
+  getAudioReady: () => Promise.resolve(audioReadyFlag),
+  onAudioReady: on("audio-ready"),
+  onMeetingDetected: on("meeting-detected"),
+  onMeetingEnded: on("meeting-ended"),
   getStealthStatus: () => Promise.resolve(stealthStatus),
   onStealthStatus: on("stealth-status"),
   getSavedProfile: () => Promise.resolve(null),
@@ -992,6 +998,62 @@ check("history can show only the marked exchanges", await waitFor("marked only",
 const historyExportBefore = exported.length;
 await click(byText("button", "⬇ Export transcript"));
 check("history can export the transcript", await waitFor("history export", () => exported.length === historyExportBefore + 1) && text().includes("Saved to"));
+
+// Meeting detection: the prompt, the audio-ready gate, the offer to stop
+// and save, and the always-start setting.
+{
+  const prompt = () => document.querySelector('[data-testid="meeting-prompt"]');
+  await click(document.querySelector('[aria-label="Close history"]') ?? undefined);
+  await waitFor("history closed", () => !text().includes("Last Interviews"));
+  check("no meeting prompt before a meeting is detected", !prompt());
+
+  const socketsBefore = sockets.length;
+  await act(async () => { useStore.getState().setAudioReady(false); });
+  await act(async () => { emit("meeting-detected", { app: "Zoom", id: "zoom", audioReady: false }); });
+  check(
+    "a detected meeting shows the prompt",
+    await waitFor("prompt", () => prompt()?.getAttribute("data-kind") === "detected") &&
+      text().includes("Meeting detected — start listening?") && text().includes("Zoom is on a call."),
+  );
+  await click(document.querySelector('[data-testid="meeting-start"]') ?? undefined);
+  check("the interview screen opens", await waitFor("interview", () => text().includes("CloakIQ is ready")));
+  check(
+    "starting waits until the audio source is ready",
+    prompt()?.textContent?.includes("Waiting for audio") === true && document.querySelector('[data-testid="meeting-start"]')?.hasAttribute("disabled") === true,
+  );
+  check("listening has not started yet", sockets.length === socketsBefore);
+
+  await act(async () => { emit("audio-ready"); });
+  check("listening starts once the audio source is ready", await waitFor("socket", () => sockets.length === socketsBefore + 1 && sockets.at(-1)?.readyState === FakeSocket.OPEN));
+  check("the prompt is gone once listening", await waitFor("prompt gone", () => !prompt()));
+
+  await say("the caller wants to know whether the migration finished on time and whether the new pricing applies to existing customers", { final: true });
+  await act(async () => { emit("meeting-ended", { app: "Zoom", id: "zoom" }); });
+  check(
+    "the end of the meeting offers to stop and save",
+    await waitFor("ended prompt", () => prompt()?.getAttribute("data-kind") === "ended") && text().includes("Stop listening and save the transcript and notes?"),
+  );
+  await click(document.querySelector('[data-testid="meeting-keep"]') ?? undefined);
+  check("listening can be kept", await waitFor("prompt gone", () => !prompt()) && !!byText("button", "Stop"));
+
+  await act(async () => { emit("meeting-ended", { app: "Zoom", id: "zoom" }); });
+  await waitFor("ended prompt", () => prompt()?.getAttribute("data-kind") === "ended");
+  const savedBefore = savedHistory.length;
+  nextReplies = [{ chunks: ["## Summary\nMeeting notes."] }];
+  await click(document.querySelector('[data-testid="meeting-stop"]') ?? undefined);
+  check("stopping from the prompt saves the session and returns home", await waitFor("home", () => text().includes("Start Interview")) && savedHistory.length === savedBefore + 1);
+  check("the notes for the meeting were written", await waitFor("notes", () => document.querySelector('[data-testid="notes-panel"]')?.getAttribute("data-status") === "ready"));
+
+  // Always-start: no prompt, but still only after the audio source is ready.
+  await act(async () => { useStore.getState().updateSettings({ autoStartMeetings: true }); });
+  const socketsNow = sockets.length;
+  await act(async () => { emit("meeting-detected", { app: "Microsoft Teams", id: "teams", audioReady: true }); });
+  check("with always-start, listening begins without a prompt", await waitFor("socket", () => sockets.length === socketsNow + 1 && sockets.at(-1)?.readyState === FakeSocket.OPEN) && !prompt());
+  check("the interview screen is the one showing", useStore.getState().appScreen === "interview" && !!byText("button", "Stop"));
+  await click(byTitle("AI Answer"));
+  check("live mode stops at the end of the run", await waitFor("Stop gone", () => !byText("button", "Stop")));
+  await act(async () => { useStore.getState().updateSettings({ autoStartMeetings: false }); });
+}
 
 // ── Report ───────────────────────────────────────────────────────────────────
 console.log(`\n${passed} passed, ${failures.length} failed`);

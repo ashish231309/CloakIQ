@@ -6,6 +6,7 @@ import { registerIpcHandlers, getStoredShortcuts, getStoredWindowSize, setStored
 import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE, setWindowSize } from "./windowSize";
 import { applyStealthMode, removeStealthMode, safeguardVisibility, verifyStealthMode } from "./stealth";
 import { captureFullScreen } from "./capture";
+import { startMeetingDetection, type MeetingApp } from "./meetingDetect";
 
 // Last-resort backstop: an unhandled error (a stray EADDRINUSE, a destroyed-window
 // call, a rejected promise) is fatal to the whole app by default with zero
@@ -36,6 +37,18 @@ let pendingHotkeyConflict: ShortcutAction[] | null = null;
 // visible in Google Meet" leak). Kept at module scope so both the pre-warm call and
 // the request handler share the same cache.
 let cachedScreenSource: Electron.DesktopCapturerSource | null = null;
+// True once the screen source has been enumerated (and the exclusion
+// restored). Only then may the renderer start listening on its own.
+let audioReady = false;
+let currentMeeting: MeetingApp | null = null;
+
+function markAudioReady(): void {
+  if (audioReady) return;
+  audioReady = true;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("cloakiq:audio-ready");
+  }
+}
 let screenSourceWarmupPromise: Promise<void> | null = null;
 // Distinguishes "never attempted" from "attempted, genuinely came back empty"
 // — cachedScreenSource alone can't tell those apart (a resolved-but-empty
@@ -58,7 +71,11 @@ function warmScreenSource(): Promise<void> {
     // still self-heal by the next call, without ever risking a live capture
     // window during an actual screen share.
     desktopCapturer.getSources({ types: ["screen"] })
-      .then((sources) => { if (sources[0]) cachedScreenSource = sources[0]; })
+      .then((sources) => {
+        if (!sources[0]) return;
+        cachedScreenSource = sources[0];
+        markAudioReady();
+      })
       .catch(() => {});
     return Promise.resolve();
   }
@@ -75,6 +92,7 @@ function warmScreenSource(): Promise<void> {
     .getSources({ types: ["screen"] })
     .then((sources) => {
       cachedScreenSource = sources[0] ?? null;
+      if (cachedScreenSource) markAudioReady();
     })
     .catch(() => {
       cachedScreenSource = null;
@@ -113,6 +131,28 @@ function enforceStealthOnWindow(win: BrowserWindow): void {
 setInterval(() => {
   if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) reportStealth(mainWindow);
 }, 30000);
+
+// Watch for meeting apps and tell the renderer when one starts or ends.
+// The renderer decides what to do (prompt, auto-start, offer to stop).
+function startMeetingWatch(): void {
+  if (process.platform !== "win32") return;
+  const stop = startMeetingDetection({
+    onChange: (apps) => {
+      const next = apps[0] ?? null;
+      const previous = currentMeeting;
+      currentMeeting = next;
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (next && next.id !== previous?.id) {
+        mainWindow.webContents.send("cloakiq:meeting-detected", { app: next.name, id: next.id, audioReady });
+      } else if (!next && previous) {
+        mainWindow.webContents.send("cloakiq:meeting-ended", { app: previous.name, id: previous.id });
+      }
+    },
+    // A failed listing just means this round is skipped.
+    onError: () => {},
+  });
+  app.on("before-quit", stop);
+}
 
 function createMainWindow(): BrowserWindow {
   const primary = screen.getPrimaryDisplay().workAreaSize;
@@ -318,6 +358,7 @@ if (!gotTheLock) {
     // resolved screen source is safe to cache and reuse for the rest of the app session.
     mainWindow.webContents.session.setDisplayMediaRequestHandler((_req, cb) => {
       warmScreenSource().then(() => {
+        if (cachedScreenSource) markAudioReady();
         // audio: "loopback" — captures ALL system audio including Zoom, Meet, Teams
         // This is the key flag that makes cross-app audio capture work on Windows
         cb(cachedScreenSource ? { video: cachedScreenSource, audio: "loopback" } : {});
@@ -330,6 +371,11 @@ if (!gotTheLock) {
     // the window finish its initial show + first applyStealthMode() from
     // "ready-to-show" so the two stealth toggles don't race each other.
     setTimeout(() => warmScreenSource(), 2000);
+
+    // The renderer asks before starting on its own: has the screen source
+    // been warmed up (so nothing has to drop the capture exclusion mid-call)?
+    ipcMain.handle("cloakiq:audio-ready", () => audioReady);
+    startMeetingWatch();
 
     // IPC handlers
     ipcMain.handle("cloakiq:get-pending-hotkey-conflict", () => {

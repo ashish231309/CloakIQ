@@ -1040,6 +1040,24 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                   ))}
                 </div>
 
+                {/* What to do when a meeting app starts a call. */}
+                <div className="flex flex-col gap-2">
+                  <SectionLabel>📞 Meetings</SectionLabel>
+                  <div className="rounded-2xl px-3.5 py-3 flex items-center gap-3" style={{ background: PANEL_BG, border: `1px solid ${BORDER}` }}>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[11px] font-bold" style={{ color: INK }}>Start listening when a meeting is detected</p>
+                      <p className="text-[9.5px] font-medium leading-snug mt-0.5" style={{ color: FAINT }}>
+                        Zoom, Teams, Webex, Slack, Discord, WhatsApp, Lark and Chime are noticed on Windows. Off: a prompt asks first. Listening never starts before the audio source is ready.
+                      </p>
+                    </div>
+                    <Switch
+                      on={settings.autoStartMeetings ?? false}
+                      label="Start listening when a meeting is detected"
+                      onChange={(v) => { updateSettings({ autoStartMeetings: v }); persist(); }}
+                    />
+                  </div>
+                </div>
+
                 {/* The stealth self-check. There is no switch: the check only reports. */}
                 {(() => {
                   const ok = stealth?.verified === true;

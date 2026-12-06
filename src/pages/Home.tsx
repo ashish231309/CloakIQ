@@ -158,6 +158,7 @@ const ResizeHandle: React.FC<{
 export const Home: React.FC = () => {
   const {
     isStreaming, error, settings, sessionMessages,
+    autoStartLive, audioReady, endCallRequested,
     setIsStreaming, setError, resetSession, addToHistory, addSessionMessage, updateSettings, interviewSession,
   } = useStore();
 
@@ -938,6 +939,32 @@ export const Home: React.FC = () => {
 
   const finishSessionRef = useRef(finishSession);
   finishSessionRef.current = finishSession;
+
+  // The meeting prompt needs to know whether the app is listening.
+  useEffect(() => {
+    useStore.getState().setIsLive(liveActive);
+    // Leaving the interview screen ends the call, so the store must not keep
+    // saying the app is listening.
+    return () => { useStore.getState().setIsLive(false); };
+  }, [liveActive]);
+  const toggleLiveRef = useRef(handleToggleLive);
+  toggleLiveRef.current = handleToggleLive;
+  // Listening was asked for (the prompt, or the always-start setting).
+  // It starts only once the main process says the screen source is warmed up,
+  // so nothing has to lift the capture exclusion in the middle of the call.
+  useEffect(() => {
+    // Also waits for the transcription engine itself: a screen that has only
+    // just opened has not finished checking the Deepgram key yet.
+    if (!autoStartLive || !audioReady || !audio.isModelReady || liveActive) return;
+    useStore.getState().setAutoStartLive(false);
+    void toggleLiveRef.current();
+  }, [autoStartLive, audioReady, audio.isModelReady, liveActive]);
+  // The meeting ended and the user chose to stop and save.
+  useEffect(() => {
+    if (!endCallRequested) return;
+    useStore.getState().setEndCallRequested(false);
+    finishSessionRef.current(true);
+  }, [endCallRequested]);
 
   const goHome = useCallback(() => {
     useStore.getState().setAppScreen("home");

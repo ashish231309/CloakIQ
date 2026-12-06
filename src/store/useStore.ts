@@ -172,6 +172,8 @@ export interface Settings {
   modelChosen?: Record<string, boolean>;
   // Answer text size in pixels (12, 16, 20 or 24). Default 16.
   answerFontSize?: AnswerFontSize;
+  // Start listening as soon as a meeting is detected, without the prompt.
+  autoStartMeetings?: boolean;
 }
 
 interface CloakStore {
@@ -188,6 +190,18 @@ interface CloakStore {
   voteCount: { up: number; down: number };
   /** The AI notes for the call that just ended. */
   notes: NotesState;
+  /** The meeting app the main process just noticed (null when none is pending). */
+  meeting: { app: string; id: string } | null;
+  /** The meeting app that just ended, while the offer to stop is open. */
+  meetingEnded: { app: string; id: string } | null;
+  /** The main process has warmed the screen source, so listening may start on its own. */
+  audioReady: boolean;
+  /** Listening was asked for (from the prompt or the always-start setting) and is waiting to start. */
+  autoStartLive: boolean;
+  /** The offer to stop was accepted; the interview screen ends the call. */
+  endCallRequested: boolean;
+  /** Whether the interview screen is currently listening. */
+  isLive: boolean;
 
   setAppScreen: (screen: "home" | "interview-setup" | "api-setup" | "audio-setup" | "interview") => void;
   setInterviewSession: (session: InterviewSession) => void;
@@ -208,6 +222,12 @@ interface CloakStore {
   setSettings: (settings: Settings) => void;
   setVoteCount: (count: { up: number; down: number }) => void;
   setNotes: (patch: Partial<NotesState>) => void;
+  setMeeting: (meeting: { app: string; id: string } | null) => void;
+  setMeetingEnded: (meeting: { app: string; id: string } | null) => void;
+  setAudioReady: (ready: boolean) => void;
+  setAutoStartLive: (pending: boolean) => void;
+  setEndCallRequested: (requested: boolean) => void;
+  setIsLive: (live: boolean) => void;
 }
 
 const ENV = {
@@ -250,9 +270,16 @@ export const useStore = create<CloakStore>((set) => ({
     audio16k: true,
     modelSpeed: {},
     answerFontSize: 16,
+    autoStartMeetings: false,
   },
   voteCount: { up: 0, down: 0 },
   notes: EMPTY_NOTES,
+  meeting: null,
+  meetingEnded: null,
+  audioReady: false,
+  autoStartLive: false,
+  endCallRequested: false,
+  isLive: false,
 
   setAppScreen: (appScreen) => set({ appScreen }),
   setInterviewSession: (session) => set({ interviewSession: session }),
@@ -274,4 +301,10 @@ export const useStore = create<CloakStore>((set) => ({
   setSettings: (settings) => set({ settings }),
   setVoteCount: (voteCount) => set({ voteCount }),
   setNotes: (patch) => set((s) => ({ notes: { ...s.notes, ...patch } })),
+  setMeeting: (meeting) => set({ meeting }),
+  setMeetingEnded: (meetingEnded) => set({ meetingEnded }),
+  setAudioReady: (audioReady) => set({ audioReady }),
+  setAutoStartLive: (autoStartLive) => set({ autoStartLive }),
+  setEndCallRequested: (endCallRequested) => set({ endCallRequested }),
+  setIsLive: (isLive) => set({ isLive }),
 }));

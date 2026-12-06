@@ -43,6 +43,24 @@ contextBridge.exposeInMainWorld("cloakiq", {
   exportTranscript: (fileName: string, content: string): Promise<{ ok: boolean; path?: string; error?: string }> =>
     ipcRenderer.invoke("cloakiq:export-transcript", { fileName, content }),
 
+  // Meeting detection and the audio-ready gate.
+  getAudioReady: (): Promise<boolean> => ipcRenderer.invoke("cloakiq:audio-ready"),
+  onAudioReady: (cb: () => void): (() => void) => {
+    const listener = (): void => cb();
+    ipcRenderer.on("cloakiq:audio-ready", listener);
+    return () => ipcRenderer.removeListener("cloakiq:audio-ready", listener);
+  },
+  onMeetingDetected: (cb: (meeting: { app: string; id: string; audioReady: boolean }) => void): (() => void) => {
+    const listener = (_: any, meeting: { app: string; id: string; audioReady: boolean }): void => cb(meeting);
+    ipcRenderer.on("cloakiq:meeting-detected", listener);
+    return () => ipcRenderer.removeListener("cloakiq:meeting-detected", listener);
+  },
+  onMeetingEnded: (cb: (meeting: { app: string; id: string }) => void): (() => void) => {
+    const listener = (_: any, meeting: { app: string; id: string }): void => cb(meeting);
+    ipcRenderer.on("cloakiq:meeting-ended", listener);
+    return () => ipcRenderer.removeListener("cloakiq:meeting-ended", listener);
+  },
+
   // The stealth read-back: what Windows reports for the overlay window.
   getStealthStatus: (): Promise<any> => ipcRenderer.invoke("cloakiq:stealth-status"),
   onStealthStatus: (cb: (status: any) => void): (() => void) => {

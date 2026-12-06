@@ -23,7 +23,9 @@ import {
   __setNativeApiForTests,
 } from "../../electron/stealth";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+// The test bundle runs from a temp folder, so the repository root is the
+// working directory the suite was started in.
+const root = process.cwd();
 
 const WDA_EXCLUDEFROMCAPTURE = 0x11;
 const WDA_MONITOR = 0x01;

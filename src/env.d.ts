@@ -38,6 +38,11 @@ interface Window {
     getHistory: () => Promise<any[]>;
     saveHistory: (history: any[]) => Promise<void>;
     exportTranscript: (fileName: string, content: string) => Promise<{ ok: boolean; path?: string; error?: string }>;
+    /** True once the main process has warmed the screen source. */
+    getAudioReady: () => Promise<boolean>;
+    onAudioReady: (cb: () => void) => () => void;
+    onMeetingDetected: (cb: (meeting: { app: string; id: string; audioReady: boolean }) => void) => () => void;
+    onMeetingEnded: (cb: (meeting: { app: string; id: string }) => void) => () => void;
     /** The most recent stealth read-back; null until the first check. */
     getStealthStatus: () => Promise<StealthStatus | null>;
     onStealthStatus: (cb: (status: StealthStatus) => void) => () => void;

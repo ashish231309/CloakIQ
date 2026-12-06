@@ -23,6 +23,8 @@ const mustHave = [
   ["user32.dll", mainText, "out/main/index.js"],
   ["SetWindowDisplayAffinity", mainText, "out/main/index.js"],
   ["GetWindowDisplayAffinity", mainText, "out/main/index.js"],
+  // Listening may only start on its own after this gate reports ready.
+  ["cloakiq:audio-ready", mainText, "out/main/index.js"],
   ["[CloakIQ Stealth]", mainText, "out/main/index.js"],
 ];
 for (const [marker, text, where] of mustHave) {
@@ -50,4 +52,4 @@ if (problems.length) {
   for (const p of problems) console.error(`  ✗ ${p}`);
   process.exit(1);
 }
-console.log("\nStealth check passed: 5 markers present, no updater, no native dialogs.");
+console.log("\nStealth check passed: 6 markers present, no updater, no native dialogs.");

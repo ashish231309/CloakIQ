@@ -396,6 +396,48 @@ check(
   heads.some((u) => u.includes("api.groq.com")) && heads.some((u) => u.includes("generativelanguage.googleapis.com")),
 );
 
+// 2b. The look: a bottom bar instead of top tabs, a transcript panel
+// beside the answer, and a status label on the answer panel.
+{
+  const q = (id: string) => document.querySelector(`[data-testid="${id}"]`);
+  const bar = q("bottom-bar");
+  const buttons = Array.from(bar?.querySelectorAll("button") ?? []).map((b) => (b.textContent ?? "").trim());
+  check("the controls sit in a bottom bar", !!bar && bar.getBoundingClientRect().top >= 0);
+  check("the bottom bar carries Listen, Answer, Screen, Chat, More and End", ["Listen", "Answer", "Screen", "Chat", "More", "End"].every((t) => buttons.some((b) => b === t)));
+  check("there are no top tabs", !byTitle("AI Answer") && !all("button").some((b) => (b.textContent ?? "").trim() === "AI Answer"));
+  check("the overlay window is a rounded, hairline-bordered surface", q("overlay-window")?.className.includes("rounded-[20px]") === true && (q("overlay-window") as HTMLElement)?.style.border.includes("0.5px") === true);
+  check("the transcript panel is beside the answer panel in a wide window", q("live-transcript")?.className.includes("w-[400px]") === true && q("answer-panel") !== null);
+  check("the answer panel says what it is doing", q("answer-status")?.textContent === "Ready");
+  check("the answer panel carries the text-size control", q("answer-size")?.textContent === "A16");
+
+  // Responsive: stacked in a medium window, no transcript in a narrow one.
+  const setWidth = async (w: number) => {
+    await act(async () => {
+      Object.defineProperty(window, "innerWidth", { value: w, configurable: true, writable: true });
+      window.dispatchEvent(new window.Event("resize"));
+    });
+  };
+  await setWidth(700);
+  check("in a 700 px window the transcript sits above the answer", q("live-transcript")?.className.includes("max-h-[38%]") === true);
+  await setWidth(420);
+  check("in a 420 px window the transcript panel collapses", q("live-transcript") === null && q("bottom-transcript") === null);
+  await setWidth(1024);
+  check("the transcript comes back when the window is widened", q("live-transcript") !== null);
+  await click(q("bottom-transcript") ?? undefined);
+  check("the transcript can be hidden by hand", await waitFor("transcript hidden", () => q("live-transcript") === null));
+  await click(q("bottom-transcript") ?? undefined);
+  check("and shown again", await waitFor("transcript shown", () => q("live-transcript") !== null));
+
+  // The text-size control cycles through the four sizes and saves the choice.
+  const size = () => q("answer-size")?.textContent ?? "";
+  await click(q("answer-size") ?? undefined);
+  check("the text-size control steps to 20 px and saves it", await waitFor("A20", () => size() === "A20") && useStore.getState().settings.answerFontSize === 20);
+  await click(q("answer-size") ?? undefined);
+  await click(q("answer-size") ?? undefined);
+  await click(q("answer-size") ?? undefined);
+  check("and back to 16 px", await waitFor("A16", () => size() === "A16") && useStore.getState().settings.answerFontSize === 16);
+}
+
 // 3. A follow-up question streams an answer into page 1.
 nextReplies = [{ chunks: ["Hello ", "streaming ", "world"] }];
 await type(byPlaceholder("Ask AI anything"), "what is a closure");
@@ -466,6 +508,8 @@ const say = async (transcript: string, opts: { speechFinal?: boolean; final?: bo
     });
   });
 };
+// Live listening is toggled from the bottom bar.
+const listen = () => click(document.querySelector('[data-testid="bottom-listen"]') ?? undefined);
 const utteranceEnd = async () => {
   const socket = sockets[sockets.length - 1];
   await act(async () => { socket.onmessage?.({ data: JSON.stringify({ type: "UtteranceEnd" }) }); });
@@ -477,7 +521,7 @@ const countIn = (needle: string) => strip().split(needle).length - 1;
 const marker = () => document.querySelector<HTMLElement>('[data-testid="live-question-marker"]');
 const forming = () => document.querySelector('[data-testid="forming-label"]');
 
-await click(byTitle("AI Answer"));
+await listen();
 check("live mode starts listening", await waitFor("Listening for interviewer", () => text().includes("Listening for interviewer")));
 check("the transcription socket opened", await waitFor("socket open", () => sockets.length > 0 && sockets[0].readyState === FakeSocket.OPEN));
 check("audio is captured at 16 kHz in 10 ms frames", contexts[0]?.sampleRate === 16000 && workletOptions[0]?.processorOptions?.target === 160);
@@ -511,7 +555,7 @@ await act(async () => { await sleep(2100); });
 nextReplies = [{ chunks: ["A ", "live ", "answer"] }];
 await say("what is a closure", { speechFinal: true });
 // The detected question is marked with the accent colour.
-check("a detected question is marked with the accent colour", marker()?.textContent === "Q" && marker()?.style.color === "rgb(167, 139, 250)");
+check("a detected question is marked with the accent colour", marker()?.textContent === "Q" && marker()?.style.color === "oklch(0.768 0.233 130.85)");
 // The question was shown on its own page while it was being formed.
 check("the question already has its page before the answer", text().includes("4 / 4") && chip() === "Forming question");
 check("the engine's end-of-speech starts the answer", await waitFor("A live answer", () => text().includes("A live answer")));
@@ -559,7 +603,7 @@ check("the pager shows the newest answer", text().includes("6 / 6"));
   const final = document.querySelector('[data-testid="live-final"]');
   check("interim words are shown while the speaker is talking", partial?.textContent === "tell me about your");
   check("interim words are styled lighter than final ones", (partial?.style.color ?? "").includes("0.36"));
-  check("interim words are not treated as final", !(final?.textContent ?? "").trim());
+  check("interim words are not treated as final", !(final?.textContent ?? "").includes("tell me about your"));
   await act(async () => { await sleep(3400); });
   check("interim words alone never start an answer", fetched.length === before);
 }
@@ -624,38 +668,39 @@ check("the idle timer answers when the engine sends nothing", await waitFor("Fou
 // A dropped connection is visible, recovers, and duplicates nothing.
 {
   const first = sockets[sockets.length - 1];
+  const linesBefore = all('[data-testid="transcript-line"]').length;
   await say("okay thanks", { final: false });
-  check("words are on screen before the drop", countIn("okay thanks") === 1);
+  check("words are on screen before the drop", document.querySelector('[data-testid="live-partial"]')?.textContent === "okay thanks" && all('[data-testid="transcript-line"]').length === linesBefore);
   await act(async () => { first.onclose?.({ wasClean: false }); });
   check("a dropped connection is visible", text().includes("Reconnecting…") && chip() === "Reconnecting…");
   check("the reconnect opens a new socket", await waitFor("second socket", () => sockets.length === 2 && sockets[1].readyState === FakeSocket.OPEN, 9000));
   check("the bar leaves the reconnecting state", !text().includes("Reconnecting…") && chip() === "Listening");
-  check("the old words are cleared", strip().includes("Listening for interviewer"));
+  check("the old words are cleared", strip().includes("Listening for interviewer") && !document.querySelector('[data-testid="live-partial"]'));
   await say("okay thanks", { final: true });
-  check("nothing is duplicated after the reconnect", countIn("okay thanks") === 1);
+  check("nothing is duplicated after the reconnect", all('[data-testid="transcript-line"]').length === linesBefore + 1 && countIn("okay thanks") === 2);
 }
 
 // Audio fallbacks: the setting off, and a browser that refuses a 16 kHz context.
-await click(byTitle("AI Answer"));
+await listen();
 check("live mode stops", await waitFor("Stop gone", () => !byText("button", "Stop")));
 await act(async () => { useStore.getState().updateSettings({ audio16k: false }); });
-await click(byTitle("AI Answer"));
+await listen();
 check("with the setting off the old capture path is used", await waitFor("second socket", () => sockets.length > 1) && contexts.at(-1)?.sampleRate === 48000 && workletOptions.at(-1)?.processorOptions?.target === 4800 && /sample_rate=48000/.test(sockets.at(-1)?.url ?? ""));
-await click(byTitle("AI Answer"));
+await listen();
 check("live mode stops again", await waitFor("Stop gone", () => !byText("button", "Stop")));
 refuse16k = true;
 await act(async () => { useStore.getState().updateSettings({ audio16k: true }); });
-await click(byTitle("AI Answer"));
+await listen();
 check("a refused 16 kHz context falls back automatically", await waitFor("third socket", () => sockets.length > 2) && contexts.at(-1)?.sampleRate === 48000 && workletOptions.at(-1)?.processorOptions?.target === 4800);
 refuse16k = false;
-await click(byTitle("AI Answer"));
+await listen();
 check("live mode stops for good", await waitFor("Stop gone", () => !byText("button", "Stop")));
 
 // Switching language mid-call reopens the transcription stream with the
 // new language; audio keeps flowing the whole time. The live bar carries
 // the opacity slider and its value is the same setting as the one in Settings.
 {
-  await click(byTitle("AI Answer"));
+  await listen();
   check("live mode starts for the language switch", await waitFor("socket", () => sockets.at(-1)?.readyState === FakeSocket.OPEN));
   const before = sockets.length;
   const old = sockets.at(-1)!;
@@ -690,7 +735,7 @@ check("live mode stops for good", await waitFor("Stop gone", () => !byText("butt
   const english = all<HTMLElement>('[data-testid="live-language-option"]').find((el) => el.textContent?.startsWith("English") && !el.textContent?.includes("("));
   await click(english);
   check("switching back reopens the stream again", await waitFor("third socket", () => sockets.length === before + 2 && sockets.at(-1)!.readyState === FakeSocket.OPEN) && /language=en(&|$)/.test(sockets.at(-1)!.url));
-  await click(byTitle("AI Answer"));
+  await listen();
   check("live mode stops after the language test", await waitFor("Stop gone", () => !byText("button", "Stop")));
 }
 
@@ -763,7 +808,7 @@ check("live mode stops for good", await waitFor("Stop gone", () => !byText("butt
 {
   const closeSettings = async () => {
     await act(async () => { window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-    await waitFor("settings closed", () => !text().includes("Auto-switch"));
+    await waitFor("settings closed", () => !document.querySelector('[role="dialog"]') && !!document.querySelector(".answer-text"));
   };
   const openMore = async () => {
     await click(byTitle("Settings"));
@@ -923,7 +968,7 @@ check("clearing removes them from the saved session", savedHistory[0].notes === 
 {
   await act(async () => { useStore.getState().setAppScreen("interview"); });
   await waitFor("interview", () => text().includes("CloakIQ is ready"));
-  await click(byTitle("AI Answer"));
+  await listen();
   await waitFor("socket", () => sockets.at(-1)?.readyState === FakeSocket.OPEN);
   await say("I worked on a payments service for three years and last quarter we migrated the database to a new cluster with zero downtime and no failed transactions", { final: true });
   await act(async () => { useStore.getState().updateSettings({ apiKeys: { groq: "", gemini: "", openai: "", anthropic: "", openrouter: "", nvidia: "", grok: "" } }); });
@@ -952,7 +997,7 @@ check("clearing removes them from the saved session", savedHistory[0].notes === 
     useStore.getState().setAppScreen("interview");
   });
   await waitFor("interview", () => text().includes("CloakIQ is ready"));
-  await click(byTitle("AI Answer"));
+  await listen();
   await waitFor("socket", () => sockets.at(-1)?.readyState === FakeSocket.OPEN);
   check("the live bar listens for the caller", text().includes("Listening for caller"));
   nextReplies = [{ chunks: ["- Lead with the per-seat price\n", "- Mention the annual discount"] }];
@@ -961,7 +1006,7 @@ check("clearing removes them from the saved session", savedHistory[0].notes === 
   const body = lastGroqBody();
   check("the call prompt asks for talking points, not a spoken answer", body.includes("short talking points") && body.includes("regular call (not a job interview)") && !body.includes("the candidate reads this aloud"));
   check("no resume facts are sent on a call", !body.includes("CANDIDATE RESUME FACTS") && !body.includes("Rahul") && !body.includes("FinPay") && !body.includes("Spring Boot"));
-  check("the answer is labelled Caller", text().includes("🎙️ Caller"));
+  check("the answer is labelled Caller", document.querySelector('[data-testid="question-speaker"]')?.textContent === "Caller");
   check("the call has no company or position requirement behind it", useStore.getState().interviewSession?.mode === "call");
 
   const exportedBefore = exported.length;
@@ -1050,7 +1095,7 @@ check("history can export the transcript", await waitFor("history export", () =>
   await act(async () => { emit("meeting-detected", { app: "Microsoft Teams", id: "teams", audioReady: true }); });
   check("with always-start, listening begins without a prompt", await waitFor("socket", () => sockets.length === socketsNow + 1 && sockets.at(-1)?.readyState === FakeSocket.OPEN) && !prompt());
   check("the interview screen is the one showing", useStore.getState().appScreen === "interview" && !!byText("button", "Stop"));
-  await click(byTitle("AI Answer"));
+  await listen();
   check("live mode stops at the end of the run", await waitFor("Stop gone", () => !byText("button", "Stop")));
   await act(async () => { useStore.getState().updateSettings({ autoStartMeetings: false }); });
 }

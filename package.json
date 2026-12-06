@@ -18,6 +18,8 @@
     "dist": "electron-vite build && electron-builder --config electron-builder.yml"
   },
   "dependencies": {
+    "@fontsource-variable/inter-tight": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "electron-store": "^8.2.0",
     "framer-motion": "^11.15.0",
     "koffi": "^2.15.1",

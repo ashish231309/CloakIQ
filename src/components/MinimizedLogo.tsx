@@ -1,6 +1,7 @@
 import React from "react";
 import { motion } from "framer-motion";
 import { CloakLogo } from "./CloakLogo";
+import { ACCENT } from "../lib/theme";
 
 interface Props {
   onExpand: () => void;
@@ -53,27 +54,27 @@ export const MinimizedLogo: React.FC<Props> = ({ onExpand, live = false, busy = 
         <motion.span
           aria-hidden
           className="absolute inset-[3px] rounded-[13px]"
-          style={{ background: "conic-gradient(from 0deg, transparent 0 60%, #a78bfa 100%)", WebkitMask: "radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px))", mask: "radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px))" }}
+          style={{ background: `conic-gradient(from 0deg, transparent 0 60%, ${ACCENT} 100%)`, WebkitMask: "radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px))", mask: "radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px))" }}
           animate={{ rotate: 360 }}
           transition={{ duration: 1.1, ease: "linear", repeat: Infinity }}
         />
       )}
       <span
         className="w-8 h-8 rounded-[10px] flex items-center justify-center"
-        style={{ background: "rgba(255,255,255,0.10)", border: "1px solid rgba(255,255,255,0.16)", boxShadow: "0 0 14px rgba(139,92,246,0.3)" }}
+        style={{ background: "rgba(255,255,255,0.08)", border: "0.5px solid rgba(255,255,255,0.16)" }}
       >
         <CloakLogo size={28} variant="calm" alt="" />
       </span>
       {live && (
         <span className="absolute bottom-1 right-1 flex w-2.5 h-2.5">
-          <span className="absolute inset-0 rounded-full bg-green-400 animate-ping opacity-60" />
-          <span className="relative w-2.5 h-2.5 rounded-full bg-green-500" style={{ border: "2px solid #0d0d13" }} />
+          <span className="absolute inset-0 rounded-full animate-ping opacity-60" style={{ background: ACCENT }} />
+          <span className="relative w-2.5 h-2.5 rounded-full" style={{ background: ACCENT, border: "2px solid #0c0c0e" }} />
         </span>
       )}
       {warn && (
         <span className="absolute bottom-1 right-1 flex w-2.5 h-2.5" data-testid="pill-warn">
           <span className="absolute inset-0 rounded-full bg-amber-400 animate-ping opacity-70" />
-          <span className="relative w-2.5 h-2.5 rounded-full bg-amber-400" style={{ border: "2px solid #0d0d13" }} />
+          <span className="relative w-2.5 h-2.5 rounded-full bg-amber-400" style={{ border: "2px solid #0c0c0e" }} />
         </span>
       )}
     </motion.button>

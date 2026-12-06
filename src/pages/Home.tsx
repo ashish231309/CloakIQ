@@ -20,7 +20,9 @@ import type { TranscriptSegment } from "../store/useStore";
 import { activeProviderKey, isProviderDisabled, usableApiKeys } from "../lib/providerState";
 import { buildPrompt, buildLiveInterviewPrompt, buildChatPrompt, buildFollowUpPrompt } from "../lib/prompts";
 import { v4 as uuidv4 } from "uuid";
-import { TopBar, type InterviewTab } from "../components/TopBar";
+import { BottomBar } from "../components/BottomBar";
+import { TranscriptPanel } from "../components/TranscriptPanel";
+import { AnswerPanel, type AnswerPage as QaPage, type InterviewTab } from "../components/AnswerPanel";
 import { HomeSettingsPanel } from "../components/HomeSettingsPanel";
 import { MinimizedLogo } from "../components/MinimizedLogo";
 import { useMinimizedClickThrough } from "../hooks/useMinimizedClickThrough";
@@ -28,65 +30,7 @@ import { SolutionCard } from "../components/SolutionCard";
 import { useInterviewAudio } from "../hooks/useInterviewAudio";
 import { compressScreenshot } from "../lib/utils/imageCompressor";
 import { CloakLogo } from "../components/CloakLogo";
-
-const CopyButton: React.FC<{ text: string }> = ({ text }) => {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      onClick={async () => {
-        try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch {}
-      }}
-      className="flex items-center gap-1 px-2 py-0.5 rounded-md text-[9px] font-bold transition-all"
-      style={copied
-        ? { background: "rgba(34,197,94,0.12)", color: "#4ade80", border: "1px solid rgba(34,197,94,0.25)" }
-        : { background: "rgba(255,255,255,0.04)", color: "rgba(255,255,255,0.3)", border: "1px solid rgba(255,255,255,0.07)" }
-      }
-    >
-      {copied ? "✓ Copied" : "Copy"}
-    </button>
-  );
-};
-
-/** One question and its answer. The page is created the moment the question is
- *  known and filled in as the answer streams, so a new answer never has to
- *  overwrite the one already on screen. */
-type QaPage = {
-  id: string;
-  question: string; // "" hides the question box (screen analysis)
-  answer: string;
-  streaming: boolean;
-  kind: "live" | "screen" | "follow-up";
-  /** Filled in as the answer arrives; drives the footer line. */
-  latency?: LatencyRecord;
-  /** The question is still being formed; no answer has been requested yet. */
-  pending?: boolean;
-  /** The user's verdict on this answer (stored with the session). */
-  vote?: AnswerVote;
-  /** Marked as important in the answer picker. */
-  marked?: boolean;
-};
-
-/** Spoken answers are plain sentences, so they are shown the way they will be
- *  said — a little larger, with room to breathe — instead of going through the
- *  markdown renderer meant for code and structured answers. */
-const SpokenAnswer: React.FC<{ text: string; streaming: boolean }> = ({ text, streaming }) => (
-  <div
-    className="px-5 py-4 flex flex-col gap-3"
-    style={{ userSelect: "text", WebkitUserSelect: "text" } as React.CSSProperties}
-  >
-    {text
-      .replace(/\*\*(.+?)\*\*/g, "$1")
-      .split(/\n{2,}/)
-      .map((para, i, all) => (
-        <p key={i} className="text-[15px] leading-[1.7] text-white/90 font-sans max-w-[68ch]">
-          {para}
-          {streaming && i === all.length - 1 && (
-            <span className="inline-block w-1.5 h-4 ml-1 align-text-bottom bg-violet-400 animate-pulse" />
-          )}
-        </p>
-      ))}
-  </div>
-);
+import { ACCENT, HAIRLINE, ON_ACCENT, RED, RED_BORDER, SURFACE_2, SURFACE_3, TEXT, TEXT_2, TEXT_3, WINDOW_BG } from "../lib/theme";
 
 /** A drag strip that resizes the overlay window. The window is frameless, so
  *  without these there is nothing to grab. `dir` is the edge: "e" right, "s"
@@ -1254,8 +1198,228 @@ export const Home: React.FC = () => {
     };
   }, [addPage, handleNextQuestion, handleManualSend, liveActive, audio.liveText, totalPages, interviewSession]);
 
+  // ── Overlay layout ──────────────────────────────────────────────────────────
+  // The window can be anything from 400×300 up to the whole screen, so the
+  // transcript panel is drawn beside the answer when there is room for both,
+  // above it when there is not, and not at all in a very narrow window.
+  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const [transcriptOpen, setTranscriptOpen] = useState(true);
+  const transcriptAvailable = windowWidth >= 560;
+  const transcriptVisible = transcriptOpen && transcriptAvailable;
+  const transcriptLayout = windowWidth >= 900 ? "side" : "stack";
+  const [timer, setTimer] = useState(0);
+  useEffect(() => {
+    const iv = setInterval(() => setTimer(t => t + 1), 1000);
+    return () => clearInterval(iv);
+  }, []);
+  const answerStatus = activePage?.streaming ? "answering"
+    : activePage?.pending ? "forming"
+    : liveActive ? "listening"
+    : totalPages > 0 ? "done"
+    : "ready";
+
+  const chatPanel = (
+    <div className="flex flex-col h-full">
+      {chatMessages.length === 0 ? (
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center">
+          <div className="text-3xl">💬</div>
+          <p className="text-[15px] font-semibold" style={{ color: TEXT_2 }}>Chat with CloakIQ</p>
+          <p className="text-[13px]" style={{ color: TEXT_3 }}>Ask anything — coding, interview prep, explanations...</p>
+        </div>
+      ) : (
+        <div className="answer-text flex flex-col gap-4 pb-2" style={{ fontSize: `${answerFontSize}px` }}>
+          {chatMessages.map((msg, i) => (
+            <div key={i} className={`flex flex-col gap-1.5 ${msg.role === "user" ? "items-end" : "items-start"}`}>
+              <span
+                className="text-[10px] font-semibold uppercase tracking-[0.08em]"
+                style={{ color: msg.role === "user" ? ACCENT : TEXT_3 }}
+              >
+                {msg.role === "user" ? "You" : <span className="inline-flex items-center gap-1"><CloakLogo size={14} variant="calm" alt="" /> CloakIQ</span>}
+              </span>
+              {msg.role === "user" ? (
+                <div
+                  className="max-w-[85%] rounded-[16px] rounded-tr-[4px] px-4 py-2.5 text-[0.93em] leading-relaxed"
+                  style={{ background: SURFACE_3, color: TEXT, border: `0.5px solid ${HAIRLINE}` }}
+                >
+                  {msg.text}
+                  {msg.files && msg.files.length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-1">
+                      {msg.files.map((f, j) => (
+                        <span key={j} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[0.7em]" style={{ color: TEXT_2, background: "rgba(255,255,255,0.06)" }}>📎 {f}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="w-full rounded-[16px] overflow-hidden" style={{ background: SURFACE_2, border: `0.5px solid ${HAIRLINE}` }}>
+                  <SolutionCard content={msg.text} isStreaming={chatStreaming && i === chatMessages.length - 1 && msg.text === ""} />
+                </div>
+              )}
+            </div>
+          ))}
+          {chatStreaming && chatMessages[chatMessages.length - 1]?.role === "assistant" && chatMessages[chatMessages.length - 1]?.text === "" && (
+            <div className="flex items-center gap-2">
+              <span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: ACCENT }} />
+              <span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: ACCENT, animationDelay: "0.2s" }} />
+              <span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: ACCENT, animationDelay: "0.4s" }} />
+            </div>
+          )}
+          <div ref={chatEndRef} />
+        </div>
+      )}
+    </div>
+  );
+
+  const inputStyle = {
+    background: SURFACE_2,
+    border: `0.5px solid ${HAIRLINE}`,
+    color: TEXT,
+  };
+  const inputClass = "w-full rounded-full pl-4 pr-12 py-2.5 text-[14px] placeholder:text-white/30 focus:outline-none transition-colors disabled:opacity-40";
+
+  const panelFooter = (
+    <div className="flex-none px-4 py-3" style={{ borderTop: `0.5px solid ${HAIRLINE}` }}>
+      {/* Export what has been said and answered so far. */}
+      {activeTab !== "chat" && (pages.length > 0 || audio.transcript.length > 0) && (
+        <div className="flex items-center gap-2 mb-2">
+          <button
+            data-testid="export-transcript"
+            onClick={() => { void handleExport(); }}
+            className="shrink-0 px-2.5 h-6 rounded-full text-[10px] font-medium transition-colors"
+            style={{ color: TEXT_2, border: `0.5px solid ${HAIRLINE}` }}
+          >⬇ Export transcript</button>
+          <button
+            onClick={() => { void handleCopyTranscript(); }}
+            className="shrink-0 px-2.5 h-6 rounded-full text-[10px] font-medium transition-colors"
+            style={{ color: transcriptCopied ? ACCENT : TEXT_2, border: `0.5px solid ${HAIRLINE}` }}
+          >{transcriptCopied ? "✓ Copied" : "📋 Copy"}</button>
+          {exportPath && (
+            <span data-testid="export-path" className="min-w-0 truncate text-[10px]" style={{ color: TEXT_3 }} title={exportPath}>Saved to {exportPath}</span>
+          )}
+          {exportError && (
+            <span className="min-w-0 truncate text-[10px]" style={{ color: RED }} title={exportError}>Export failed: {exportError}</span>
+          )}
+        </div>
+      )}
+      {activeTab === "chat" ? (
+        <div className="flex flex-col gap-1.5">
+          {/* The attached files, and anything that went wrong reading them. */}
+          {(attachments.length > 0 || attachError) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {attachments.map((a) => (
+                <span
+                  key={a.id}
+                  data-testid="attachment-chip"
+                  className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[10px] font-medium"
+                  style={{ color: TEXT, background: SURFACE_3, border: `0.5px solid ${HAIRLINE}` }}
+                >
+                  <span>📎</span>
+                  <span className="max-w-[160px] truncate">{a.name}</span>
+                  <span style={{ color: TEXT_3 }}>{formatBytes(a.size)}</span>
+                  <button
+                    data-testid="attachment-remove"
+                    type="button"
+                    title="Remove"
+                    onClick={() => setAttachments(prev => prev.filter(x => x.id !== a.id))}
+                    className="transition-colors"
+                    style={{ color: TEXT_3 }}
+                  >✕</button>
+                </span>
+              ))}
+              {attachError && (
+                <span data-testid="attachment-error" className="text-[10px]" style={{ color: RED }}>{attachError}</span>
+              )}
+            </div>
+          )}
+          {attachments.some(a => a.truncated) && (
+            <p data-testid="attachment-warning" className="text-[10px]" style={{ color: "#f5a524" }}>
+              A long file is attached: only its first 12,000 characters will be used.
+            </p>
+          )}
+          <form onSubmit={(e) => { e.preventDefault(); handleChatSend(chatInput, attachments); }} className="relative">
+            <input
+              ref={fileInputRef}
+              data-testid="chat-file"
+              type="file"
+              multiple
+              accept={ACCEPT_ATTR}
+              className="hidden"
+              onChange={(e) => {
+                const picked = Array.from(e.target.files ?? []);
+                e.target.value = "";
+                void handleAttachFiles(picked);
+              }}
+            />
+            <button
+              type="button"
+              data-testid="chat-attach"
+              title="Attach a PDF, Word file, text file or image"
+              disabled={chatStreaming || attachBusy}
+              onClick={() => fileInputRef.current?.click()}
+              className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center rounded-full transition-colors disabled:opacity-30"
+              style={{ color: TEXT_2 }}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+              </svg>
+            </button>
+            <input
+              type="text" value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              placeholder="Ask CloakIQ anything..."
+              disabled={chatStreaming}
+              className={`${inputClass} pl-10`}
+              style={inputStyle}
+            />
+            <button type="submit" disabled={chatStreaming || (!chatInput.trim() && !attachments.length)}
+              title="Send"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-full transition-colors disabled:opacity-30"
+              style={chatInput.trim() || attachments.length ? { background: ACCENT, color: ON_ACCENT } : { color: TEXT_3 }}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" />
+              </svg>
+            </button>
+          </form>
+        </div>
+      ) : (
+        <form onSubmit={(e) => { e.preventDefault(); handleFollowUpSubmit(followUpText); }} className="relative">
+          <input
+            type="text" value={followUpText}
+            onChange={(e) => setFollowUpText(e.target.value)}
+            placeholder="Ask AI anything..."
+            className={inputClass}
+            style={inputStyle}
+          />
+          <button type="submit" disabled={!followUpText.trim()}
+            title="Send"
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-full transition-colors disabled:opacity-30"
+            style={followUpText.trim() ? { background: ACCENT, color: ON_ACCENT } : { color: TEXT_3 }}
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" />
+            </svg>
+          </button>
+        </form>
+      )}
+    </div>
+  );
+
   return (
-    <div className="h-screen w-full bg-transparent text-white font-mono pointer-events-none flex flex-col" style={{ userSelect: "none", WebkitUserSelect: "none" } as React.CSSProperties}>
+    <div
+      className="h-screen w-full bg-transparent text-white flex flex-col pointer-events-none"
+      style={{
+        userSelect: "none",
+        WebkitUserSelect: "none",
+        fontFamily: "var(--font-sans)",
+        WebkitAppRegion: "drag",
+      } as React.CSSProperties}
+    >
       {/* Everything except the logo collapses toward the top-left corner. `visibility`
           (not just opacity) is switched off once the fade finishes so nothing invisible
           can still catch the mouse. */}
@@ -1267,517 +1431,157 @@ export const Home: React.FC = () => {
         onAnimationComplete={() => { if (collapsed) setFullyHidden(true); }}
         style={{ transformOrigin: "28px 28px", visibility: fullyHidden ? "hidden" : "visible" }}
       >
-      {/* ── TopBar ── */}
-      <div className="flex-none">
-        <TopBar
-          onOpenSettings={() => setSettingsOpen((v) => !v)}
-          settingsOpen={settingsOpen}
-          isLiveActive={liveActive}
-          onToggleLive={handleToggleLive}
-          onScreenAnalysis={handleScreenAnalysis}
-          liveText={audio.liveText}
-          liveFinal={audio.liveFinal}
-          livePartial={audio.livePartial}
-          liveState={isStreaming ? "answering" : pendingId ? "forming" : "listening"}
-          reconnecting={audio.reconnecting}
-          opacity={settings.opacity ?? 1}
-          onOpacityChange={handleOpacity}
-          mode={sessionMode(interviewSession)}
-          language={settings.deepgramLanguage ?? ""}
-          onLanguageChange={(code) => {
-            // The hook reopens the stream with the new language; the
-            // choice is saved so the next session starts with it.
-            updateSettings({ deepgramLanguage: code });
-            window.cloakiq.saveSettings(useStore.getState().settings);
-          }}
-          onMicSend={() => { void handleManualSend(); }}
-          onNextQuestion={handleNextQuestion}
-          showNext={liveActive && newerCount > 0}
-          activeTab={activeTab}
-          onTabChange={handleTabChange}
-          onStop={() => finishSession(true)}
-          autoAI={autoAI}
-          onToggleAutoAI={() => setAutoAI(v => !v)}
-          onMinimize={handleMinimize}
-        />
-      </div>
-
-      {/* ── Settings ── the same panel as the home screen (API keys with Active/Off,
-           shortcuts, opacity, audio test). Not wrapped in AnimatePresence: it plays
-           its own exit, and a parent-driven exit can hang behind its tab switcher.
-           topInset keeps it clear of the top bar above. */}
-      {settingsOpen && <HomeSettingsPanel onClose={() => setSettingsOpen(false)} topInset={56} />}
-
-      {/* ── Main Content ── */}
-      {!settingsOpen && (
-        <div className="flex-1 min-h-0 flex justify-center px-3 pb-3 mt-1 pointer-events-auto overflow-hidden">
-          <div className="w-full flex flex-col h-full">
+        {/* ── The overlay ── */}
+        <div
+            data-testid="overlay-window"
+            className="relative flex-1 min-h-0 m-2 flex flex-col rounded-[20px] overflow-hidden pointer-events-auto"
+            // Fully opaque. backdrop-filter can't blur whatever real window sits
+            // behind this transparent Electron overlay, and even a 0.94 alpha
+            // still let that window's text ghost through the card, so there's no
+            // transparency here at all (and no blur — it has nothing to blur).
+            style={{ background: WINDOW_BG, border: `0.5px solid ${HAIRLINE}` }}
+            onMouseEnter={() => window.cloakiq.enableMouse()}
+          >
+            {/* ── Title strip: the brand, and the drag region for the window ── */}
             <div
-              className="relative flex-1 min-h-0 flex flex-col rounded-2xl overflow-hidden"
-              // Fully opaque. backdrop-filter can't blur whatever real window sits
-              // behind this transparent Electron overlay, and even a 0.94 alpha
-              // still let that window's text ghost through the card, so there's no
-              // transparency here at all (and no blur — it has nothing to blur).
-              style={{ background: "#0e0e12", border: "1px solid rgba(255,255,255,0.07)", boxShadow: "0 20px 50px rgba(0,0,0,0.45)" }}
-              onMouseEnter={() => window.cloakiq.enableMouse()}
+              className="flex-none flex items-center gap-2 px-3 h-7"
+              style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
             >
-              {/* The answer picker covers the card while it is open. */}
-              <AnswerPicker
-                open={pickerOpen}
-                items={pickerItems}
-                activeId={activePage?.id ?? null}
-                onClose={() => setPickerOpen(false)}
-                onJump={(id) => {
-                  const idx = pages.findIndex(p => p.id === id);
-                  if (idx >= 0) setPageIndex(idx);
-                }}
-                onToggleMark={toggleMark}
-              />
-
-              {/* ── Card Header ── */}
-              <div className="flex items-center justify-between px-4 h-11 flex-shrink-0"
-                style={{ WebkitAppRegion: "drag", borderBottom: "1px solid rgba(255,255,255,0.06)" } as React.CSSProperties}>
-
-                {activeTab === "chat" ? (
-                  /* Chat header */
-                  <>
-                    <div className="flex items-center gap-2" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
-                      <span className="text-[11px] font-semibold text-white/50 font-sans">Chat</span>
-                      {chatMessages.length > 0 && (
-                        <button onClick={() => setChatMessages([])}
-                          className="text-[10px] text-white/25 hover:text-red-400 transition-colors font-sans">Clear</button>
-                      )}
-                    </div>
-                    <div style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties} />
-                  </>
-                ) : (
-                <>
-                  <div className="flex items-center gap-1.5" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
-                    <button onClick={() => setPageIndex(p => Math.max(0, p - 1))}
-                      disabled={safePageIndex === 0 || totalPages === 0}
-                      title="Previous answer (Ctrl+8)"
-                      className="w-6 h-6 flex items-center justify-center rounded-lg hover:bg-white/10 text-white/30 hover:text-white/70 disabled:opacity-20 transition-colors text-sm">‹</button>
-                    <span className="text-[11px] text-white/30 font-mono tabular-nums min-w-[40px] text-center">
-                      {totalPages === 0 ? "—" : `${safePageIndex + 1} / ${totalPages}`}
-                    </span>
-                    <button onClick={() => setPageIndex(p => Math.min(Math.max(0, totalPages - 1), p + 1))}
-                      disabled={safePageIndex >= totalPages - 1 || totalPages === 0}
-                      title="Next answer (Ctrl+2)"
-                      className="w-6 h-6 flex items-center justify-center rounded-lg hover:bg-white/10 text-white/30 hover:text-white/70 disabled:opacity-20 transition-colors text-sm">›</button>
-                  </div>
-
-                  {/* Newer answers are waiting off-screen. The reply on screen stays
-                      put until the user comes for them. */}
-                  {newerCount > 0 && (
-                    <button
-                      onClick={handleNextQuestion}
-                      title="Go to the newest answer (Ctrl+N)"
-                      className="flex items-center gap-1.5 px-2 h-6 rounded-full text-[10px] font-bold font-sans whitespace-nowrap transition-all hover:brightness-125"
-                      style={{ WebkitAppRegion: "no-drag", background: "rgba(139,92,246,0.16)", border: "1px solid rgba(139,92,246,0.38)", color: "#c4b5fd" } as React.CSSProperties}
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full bg-violet-400 animate-pulse" />
-                      {newerCount} new<span className="hidden min-[520px]:inline"> · Ctrl+N</span>
-                    </button>
-                  )}
-
-                  {/* Dots — the last ten pages; unread ones are violet, a page still
-                      being written pulses green. */}
-                  {totalPages > 1 && (
-                    <div className="hidden min-[600px]:flex gap-1.5 items-center" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
-                      {pages.slice(-10).map((p, i) => {
-                        const idx = Math.max(0, totalPages - 10) + i;
-                        const on = idx === safePageIndex;
-                        const unread = idx > safePageIndex;
-                        return (
-                          <button key={p.id} onClick={() => setPageIndex(idx)}
-                            className={`rounded-full transition-all ${
-                              on ? "w-5 h-1.5 bg-violet-400" :
-                              unread && p.pending ? "w-1.5 h-1.5 bg-amber-400 animate-pulse" :
-                              unread && p.streaming ? "w-1.5 h-1.5 bg-green-400 animate-pulse" :
-                              unread ? "w-1.5 h-1.5 bg-violet-400/70" :
-                              "w-1.5 h-1.5 bg-white/20 hover:bg-white/40"
-                            }`} />
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* Right controls */}
-                  <div className="flex items-center gap-2" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
-                    {/* Every answer of the session, with search and marks. */}
-                    <button
-                      data-testid="open-answer-picker"
-                      onClick={() => setPickerOpen(true)}
-                      title="All answers — search and mark"
-                      className="flex items-center gap-1.5 px-2 h-7 rounded-lg hover:bg-white/10 text-white/35 hover:text-white/75 transition-colors text-[10px] font-bold"
-                    >
-                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg>
-                      <span className="hidden min-[480px]:inline">Answers</span>
-                    </button>
-                    <div className="w-px h-4 bg-white/10" />
-                    <button onClick={() => finishSession(false)} title="Clear session"
-                      className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-white/10 text-white/30 hover:text-white/70 transition-colors">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                        <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.59-9.21L21.5 8" />
-                      </svg>
-                    </button>
-                  </div>
-                </>
-                )} {/* end chat/normal header */}
-              </div>
-
-              {/* ── Card Body ── */}
-              <div ref={bodyRef} className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
-                {activeTab === "chat" ? (
-
-                  /* ── CHAT PANEL ── */
-                  <div className="flex flex-col h-full">
-                    {chatMessages.length === 0 ? (
-                      <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center">
-                        <div className="text-4xl">💬</div>
-                        <p className="text-[14px] font-semibold text-white/40 font-sans">Chat with CloakIQ</p>
-                        <p className="text-[12px] text-white/20 font-sans">Ask anything — coding, interview prep, explanations...</p>
-                      </div>
-                    ) : (
-                      <div className="answer-text flex flex-col gap-4 pb-2" style={{ fontSize: `${answerFontSize}px` }}>
-                        {chatMessages.map((msg, i) => (
-                          <div key={i} className={`flex flex-col gap-1.5 ${msg.role === "user" ? "items-end" : "items-start"}`}>
-                            <span className={`text-[9px] font-bold uppercase tracking-widest ${
-                              msg.role === "user" ? "text-violet-400/60" : "text-blue-400/60"
-                            }`}>
-                              {msg.role === "user" ? "You" : <span className="inline-flex items-center gap-1"><CloakLogo size={16} variant="calm" alt="" /> CloakIQ</span>}
-                            </span>
-                            {msg.role === "user" ? (
-                              <div className="max-w-[85%] bg-violet-500/15 border border-violet-500/20 rounded-2xl rounded-tr-sm px-4 py-2.5 text-[13px] text-white/85 font-sans leading-relaxed">
-                                {msg.text}
-                                {msg.files && msg.files.length > 0 && (
-                                  <div className="flex flex-wrap gap-1 mt-1">
-                                    {msg.files.map((f, j) => (
-                                      <span key={j} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9.5px] text-white/60 bg-white/[0.06]">📎 {f}</span>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            ) : (
-                              <div className="w-full rounded-xl overflow-hidden border border-white/[0.05]" style={{ background: "rgba(8,8,10,0.7)" }}>
-                                <SolutionCard content={msg.text} isStreaming={chatStreaming && i === chatMessages.length - 1 && msg.text === ""} />
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                        {chatStreaming && chatMessages[chatMessages.length - 1]?.role === "assistant" && chatMessages[chatMessages.length - 1]?.text === "" && (
-                          <div className="flex items-center gap-2 text-white/30 text-[12px] font-sans">
-                            <span className="w-1.5 h-1.5 bg-violet-400 rounded-full animate-pulse" />
-                            <span className="w-1.5 h-1.5 bg-violet-400 rounded-full animate-pulse" style={{ animationDelay: "0.2s" }} />
-                            <span className="w-1.5 h-1.5 bg-violet-400 rounded-full animate-pulse" style={{ animationDelay: "0.4s" }} />
-                          </div>
-                        )}
-                        <div ref={chatEndRef} />
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                <AnimatePresence mode="wait">
-                  {totalPages === 0 ? (
-                    liveActive ? (
-                      /* Listening — nothing has been asked yet */
-                      <motion.div key="listening" initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-                        className="h-full flex flex-col items-center justify-center gap-3 py-12 text-center px-4">
-                        <span className="text-3xl">🎙️</span>
-                        <div className="flex items-center gap-2">
-                          <span className="w-1.5 h-1.5 bg-green-400/60 rounded-full animate-pulse" />
-                          <span className="text-[13px] text-white/25 font-sans">
-                            Listening… the answer appears here when the {otherSpeaker(sessionMode(interviewSession)).toLowerCase()} asks something
-                          </span>
-                        </div>
-                        {/* Was previously silent — an active session with zero
-                            audio detected for 12s now surfaces exactly why
-                            instead of leaving the user staring at nothing. */}
-                        {audio.statusWarning && (
-                          <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl border border-amber-400/25 max-w-[380px]"
-                            style={{ background: "rgba(251,191,36,0.08)" }}>
-                            <span className="text-[13px] shrink-0">⚠️</span>
-                            <p className="text-[10.5px] text-amber-200/85 font-sans leading-relaxed text-left">{audio.statusWarning}</p>
-                          </div>
-                        )}
-                      </motion.div>
-                    ) : (
-                    /* Empty state */
-                    <motion.div key="empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-                      className="h-full flex flex-col items-center justify-center gap-4 text-center py-8">
-                      <CloakLogo size={84} variant="hello" alt="" />
-                      <div>
-                        <p className="text-[15px] font-semibold text-white/50 font-sans mb-2">CloakIQ is ready</p>
-                        <p className="text-[12px] text-white/25 font-sans leading-relaxed">
-                          Click <span className="text-violet-400 font-semibold">AI Answer</span> to start live transcription<br />
-                          or <span className="text-white/40 font-semibold">Analyze Screen</span> to capture & solve
-                        </p>
-                      </div>
-                      {!audio.isModelReady && (
-                        audio.downloadProgress !== null ? (
-                          <div className="flex items-center gap-2 px-3 py-1.5 bg-blue-500/10 border border-blue-500/20 rounded-full mt-2">
-                            <span className="w-1.5 h-1.5 bg-blue-400 rounded-full animate-pulse" />
-                            <span className="text-[10px] text-blue-400/80">
-                              {`Loading engine... ${audio.downloadProgress}%`}
-                            </span>
-                          </div>
-                        ) : (
-                          <button
-                            onClick={() => setSettingsOpen(true)}
-                            className="flex items-center gap-2 px-3 py-1.5 bg-amber-500/10 border border-amber-500/25 rounded-full mt-2 hover:bg-amber-500/15 transition-colors"
-                          >
-                            <span className="w-1.5 h-1.5 bg-amber-400 rounded-full" />
-                            <span className="text-[10px] text-amber-400/90">Deepgram API key missing — open Settings</span>
-                          </button>
-                        )
-                      )}
-                    </motion.div>
-                    )
-                  ) : (
-                    <motion.div key={activePage?.id ?? "none"}
-                      initial={{ opacity: 0, x: 6 }} animate={{ opacity: 1, x: 0 }}
-                      exit={{ opacity: 0, x: -6 }} transition={{ duration: 0.1 }}
-                      className="flex flex-col gap-5">
-
-                      {/* ── Interviewer Question ── hidden for screen analysis,
-                          which has no spoken question to show. */}
-                      {activePage?.question && (
-                        <div>
-                          <div className="flex items-center justify-between mb-2">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[10px] font-bold text-yellow-400/60 uppercase tracking-widest">🎙️ {otherSpeaker(sessionMode(interviewSession))}</span>
-                              <span className="text-[9px] text-white/20 font-mono">Q{safePageIndex + 1}</span>
-                              {activePage?.pending && (
-                                <span data-testid="forming-label" className="flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[8.5px] font-bold uppercase tracking-wider bg-amber-400/10 text-amber-300/90 border border-amber-400/25">
-                                  <span className="w-1 h-1 rounded-full bg-amber-400 animate-pulse" /> Forming question
-                                </span>
-                              )}
-                            </div>
-                            <CopyButton text={activePage.question} />
-                          </div>
-                          <div className="text-[13px] text-white/80 leading-relaxed font-sans bg-white/[0.03] rounded-xl px-4 py-3 border border-white/[0.05]">
-                            {activePage.question}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* ── AI Answer ── clean main area ── */}
-                      <div>
-                        <div className="flex items-center justify-between mb-2">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[10px] font-bold text-violet-400/80 uppercase tracking-widest">🤖 CloakIQ Answer</span>
-                            {activePage?.streaming && (
-                              <span className="w-1.5 h-1.5 bg-violet-400 rounded-full animate-pulse" />
-                            )}
-                          </div>
-                          {!activePage?.streaming && !!activePage?.answer && (
-                            <CopyButton text={activePage.answer} />
-                          )}
-                        </div>
-                        <div className="answer-text rounded-xl overflow-hidden border border-violet-500/15 shadow-2xl"
-                          style={{ background: "rgba(10,10,14,0.75)", fontSize: `${answerFontSize}px` }}>
-                          {activePage?.answer ? (
-                            /* Key steps / Code / Explanation render as
-                               collapsible sections; everything else as before. */
-                            sectioned ? (
-                              <AnswerSections parsed={sectioned} isStreaming={!!activePage.streaming} />
-                            ) : activePage.kind !== "screen" && !activePage.answer.includes("```") ? (
-                              <SpokenAnswer text={activePage.answer} streaming={!!activePage.streaming} />
-                            ) : (
-                              <SolutionCard
-                                content={activePage.answer}
-                                isStreaming={!!activePage.streaming}
-                              />
-                            )
-                          ) : activePage?.pending ? (
-                            /* The question is still being formed */
-                            <div className="flex items-center gap-2 px-5 py-4 text-amber-200/70 text-[12px] font-sans">
-                              <span className="w-1.5 h-1.5 bg-amber-400 rounded-full animate-pulse" />
-                              Forming question…
-                            </div>
-                          ) : (
-                            /* First token has not arrived yet */
-                            <div className="flex items-center gap-2 px-5 py-4 text-white/30 text-[12px] font-sans">
-                              <span className="w-1.5 h-1.5 bg-violet-400 rounded-full animate-pulse" />
-                              <span className="w-1.5 h-1.5 bg-violet-400 rounded-full animate-pulse" style={{ animationDelay: "0.2s" }} />
-                              <span className="w-1.5 h-1.5 bg-violet-400 rounded-full animate-pulse" style={{ animationDelay: "0.4s" }} />
-                            </div>
-                          )}
-                        </div>
-                        <div ref={answerEndRef} />
-                        {activePage && !activePage.streaming && !!activePage.answer && (
-                          <div className="mt-2 flex items-center justify-between gap-2">
-                            {/* How long this answer took to start; red when
-                                another provider had to answer. */}
-                            <p
-                              data-testid="answer-footer"
-                              className={`text-[9.5px] font-mono truncate ${activePage.latency?.fallback ? "text-red-400/80" : "text-white/25"}`}
-                              title={activePage.latency ? `${activePage.latency.model} · ${activePage.latency.reason}` : undefined}
-                            >
-                              {latencyFooter(activePage.latency)}
-                            </p>
-                            {/* The user's verdict on this answer. */}
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                data-testid="vote-up"
-                                aria-pressed={activePage.vote === "up"}
-                                title="Helpful"
-                                onClick={() => setVote(activePage.id, activePage.vote === "up" ? undefined : "up")}
-                                className={`w-6 h-6 rounded-lg text-[11px] leading-none transition-colors border ${activePage.vote === "up" ? "bg-green-500/15 border-green-500/30" : "border-transparent hover:bg-white/[0.06] opacity-50 hover:opacity-100"}`}
-                              >👍</button>
-                              <button
-                                data-testid="vote-down"
-                                aria-pressed={activePage.vote === "down"}
-                                title="Not helpful"
-                                onClick={() => setVote(activePage.id, activePage.vote === "down" ? undefined : "down")}
-                                className={`w-6 h-6 rounded-lg text-[11px] leading-none transition-colors border ${activePage.vote === "down" ? "bg-red-500/15 border-red-500/30" : "border-transparent hover:bg-white/[0.06] opacity-50 hover:opacity-100"}`}
-                              >👎</button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-                )} {/* end chat conditional */}
-              </div>
-
-              {/* ── Resize handles ── the window is frameless, so these are the
-                  only edges the mouse can grab. */}
-              <ResizeHandle dir="e" onDrag={(on) => { resizingRef.current = on; }} onSize={setResizeSize} />
-              <ResizeHandle dir="s" onDrag={(on) => { resizingRef.current = on; }} onSize={setResizeSize} />
-              <ResizeHandle dir="se" onDrag={(on) => { resizingRef.current = on; }} onSize={setResizeSize} />
-
-              {/* ── Input Footer ── */}
-              <div className="flex-shrink-0 px-4 py-3 border-t border-white/[0.05]"
-                style={{ background: "rgba(10,10,12,0.6)" }}>
-                {/* Export what has been said and answered so far. */}
-                {activeTab !== "chat" && (pages.length > 0 || audio.transcript.length > 0) && (
-                  <div className="flex items-center gap-2 mb-2">
-                    <button
-                      data-testid="export-transcript"
-                      onClick={() => { void handleExport(); }}
-                      className="shrink-0 px-2 py-1 rounded-lg text-[9.5px] font-semibold text-white/45 hover:text-white/80 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] transition-colors"
-                    >⬇ Export transcript</button>
-                    <button
-                      onClick={() => { void handleCopyTranscript(); }}
-                      className="shrink-0 px-2 py-1 rounded-lg text-[9.5px] font-semibold text-white/45 hover:text-white/80 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] transition-colors"
-                    >{transcriptCopied ? "✓ Copied" : "📋 Copy"}</button>
-                    {exportPath && (
-                      <span data-testid="export-path" className="min-w-0 truncate text-[9.5px] text-white/35" title={exportPath}>Saved to {exportPath}</span>
-                    )}
-                    {exportError && (
-                      <span className="min-w-0 truncate text-[9.5px] text-red-300/80" title={exportError}>Export failed: {exportError}</span>
-                    )}
-                  </div>
-                )}
-                {activeTab === "chat" ? (
-                  <div className="flex flex-col gap-1.5">
-                    {/* The attached files, and anything that went wrong reading them. */}
-                    {(attachments.length > 0 || attachError) && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {attachments.map((a) => (
-                          <span
-                            key={a.id}
-                            data-testid="attachment-chip"
-                            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[10px] font-medium text-white/75 bg-white/[0.06] border border-white/[0.08]"
-                          >
-                            <span>📎</span>
-                            <span className="max-w-[160px] truncate">{a.name}</span>
-                            <span className="text-white/40">{formatBytes(a.size)}</span>
-                            <button
-                              data-testid="attachment-remove"
-                              type="button"
-                              title="Remove"
-                              onClick={() => setAttachments(prev => prev.filter(x => x.id !== a.id))}
-                              className="text-white/35 hover:text-white/80 transition-colors"
-                            >✕</button>
-                          </span>
-                        ))}
-                        {attachError && (
-                          <span data-testid="attachment-error" className="text-[9.5px] text-red-300/85">{attachError}</span>
-                        )}
-                      </div>
-                    )}
-                    {attachments.some(a => a.truncated) && (
-                      <p data-testid="attachment-warning" className="text-[9.5px] text-amber-300/80">
-                        A long file is attached: only its first 12,000 characters will be used.
-                      </p>
-                    )}
-                  <form onSubmit={(e) => { e.preventDefault(); handleChatSend(chatInput, attachments); }} className="relative">
-                    <input
-                      ref={fileInputRef}
-                      data-testid="chat-file"
-                      type="file"
-                      multiple
-                      accept={ACCEPT_ATTR}
-                      className="hidden"
-                      onChange={(e) => {
-                        const picked = Array.from(e.target.files ?? []);
-                        e.target.value = "";
-                        void handleAttachFiles(picked);
-                      }}
-                    />
-                    <button
-                      type="button"
-                      data-testid="chat-attach"
-                      title="Attach a PDF, Word file, text file or image"
-                      disabled={chatStreaming || attachBusy}
-                      onClick={() => fileInputRef.current?.click()}
-                      className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center rounded-lg text-white/35 hover:text-white/80 hover:bg-white/[0.06] transition-colors disabled:opacity-30"
-                    >
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-                      </svg>
-                    </button>
-                    <input
-                      type="text" value={chatInput}
-                      onChange={(e) => setChatInput(e.target.value)}
-                      placeholder="Ask CloakIQ anything..."
-                      disabled={chatStreaming}
-                      className="w-full bg-white/[0.05] border border-white/[0.07] hover:border-white/[0.14] focus:border-violet-400/50 rounded-xl pl-10 pr-12 py-2.5 text-[13px] font-sans text-white/90 placeholder:text-white/25 focus:outline-none transition-colors disabled:opacity-40"
-                    />
-                    <button type="submit" disabled={chatStreaming || (!chatInput.trim() && !attachments.length)}
-                      className={`absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-xl transition-all ${chatInput.trim() ? "bg-violet-500 text-white hover:bg-violet-400 shadow-md" : "text-white/20"}`}>
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                        <line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" />
-                      </svg>
-                    </button>
-                  </form>
-                  </div>
-                ) : (
-                  <form onSubmit={(e) => { e.preventDefault(); handleFollowUpSubmit(followUpText); }} className="relative">
-                    <input
-                      type="text" value={followUpText}
-                      onChange={(e) => setFollowUpText(e.target.value)}
-                      placeholder="Ask AI anything..."
-                      className="w-full bg-white/[0.05] border border-white/[0.07] hover:border-white/[0.14] focus:border-violet-400/50 rounded-xl pl-4 pr-12 py-2.5 text-[13px] font-sans text-white/90 placeholder:text-white/25 focus:outline-none transition-colors disabled:opacity-40"
-                    />
-                    <button type="submit" disabled={!followUpText.trim()}
-                      className={`absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-xl transition-all ${followUpText.trim() ? "bg-violet-500 text-white hover:bg-violet-400 shadow-md" : "text-white/20"}`}>
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                        <line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" />
-                      </svg>
-                    </button>
-                  </form>
-                )}
-              </div>
+              <button
+                onClick={handleMinimize}
+                title="Minimize — collapse to the logo (click the logo to reopen)"
+                aria-label="Minimize CloakIQ"
+                className="flex items-center gap-1.5 rounded-full pr-2 outline-none transition-opacity hover:opacity-100 opacity-80"
+                style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+              >
+                <CloakLogo size={16} variant="calm" alt="" />
+                <span className="text-[11px] font-semibold tracking-tight" style={{ color: TEXT_2 }}>CloakIQ</span>
+              </button>
             </div>
-          </div>
-        </div>
-      )}
 
+            {/* ── Settings ── the same panel as the home screen (API keys with
+                 Active/Off, shortcuts, opacity, audio test). It takes the place
+                 of the transcript and answer panels; the bottom bar stays, so
+                 the call can still be ended from here. */}
+            {settingsOpen && (
+              <div className="relative flex-1 min-h-0">
+                <HomeSettingsPanel contained onClose={() => setSettingsOpen(false)} />
+              </div>
+            )}
+
+            {/* ── Transcript + answer ── */}
+            {!settingsOpen && (
+            <div className="flex-1 min-h-0 flex flex-col min-[900px]:flex-row">
+              {transcriptVisible && (
+                <TranscriptPanel
+                  segments={audio.transcript}
+                  partial={audio.livePartial}
+                  isLiveActive={liveActive}
+                  reconnecting={audio.reconnecting}
+                  language={settings.deepgramLanguage ?? ""}
+                  mode={sessionMode(interviewSession)}
+                  layout={transcriptLayout}
+                  onSend={() => { void handleManualSend(); }}
+                  canSend={liveActive && !!audio.liveText.trim()}
+                />
+              )}
+              <AnswerPanel
+                activeTab={activeTab}
+                page={activePage}
+                pageIndex={safePageIndex}
+                totalPages={totalPages}
+                onPrev={() => setPageIndex(p => Math.max(0, p - 1))}
+                onNext={() => setPageIndex(p => Math.min(Math.max(0, totalPages - 1), p + 1))}
+                newerCount={newerCount}
+                onNewest={handleNextQuestion}
+                onClearSession={() => finishSession(false)}
+                onOpenPicker={() => setPickerOpen(true)}
+                overlay={
+                  <AnswerPicker
+                    open={pickerOpen}
+                    items={pickerItems}
+                    activeId={activePage?.id ?? null}
+                    onClose={() => setPickerOpen(false)}
+                    onJump={(id) => {
+                      const idx = pages.findIndex(p => p.id === id);
+                      if (idx >= 0) setPageIndex(idx);
+                    }}
+                    onToggleMark={toggleMark}
+                  />
+                }
+                isLiveActive={liveActive}
+                status={answerStatus}
+                mode={sessionMode(interviewSession)}
+                fontSize={answerFontSize}
+                onFontSizeChange={(size) => {
+                  // The size chosen here is the same setting as in Settings.
+                  updateSettings({ answerFontSize: size });
+                  window.cloakiq.saveSettings(useStore.getState().settings);
+                }}
+                sectioned={sectioned}
+                onVote={(vote) => { if (activePage) setVote(activePage.id, vote); }}
+                statusWarning={audio.statusWarning}
+                engineMissing={!audio.isModelReady}
+                downloadProgress={audio.downloadProgress}
+                onOpenSettings={() => setSettingsOpen(true)}
+                chat={chatPanel}
+                onClearChat={() => setChatMessages([])}
+                footer={panelFooter}
+                bodyRef={bodyRef}
+                answerEndRef={answerEndRef}
+              />
+            </div>
+            )}
+
+            <BottomBar
+              isLiveActive={liveActive}
+              onToggleLive={handleToggleLive}
+              onScreenAnalysis={() => { handleTabChange("screen"); void handleScreenAnalysis(); }}
+              activeTab={activeTab}
+              onTabChange={handleTabChange}
+              onStop={() => finishSession(true)}
+              onOpenSettings={() => setSettingsOpen((v) => !v)}
+              onMinimize={handleMinimize}
+              liveState={isStreaming ? "answering" : pendingId ? "forming" : "listening"}
+              reconnecting={audio.reconnecting}
+              timer={timer}
+              autoAI={autoAI}
+              onToggleAutoAI={() => setAutoAI(v => !v)}
+              opacity={settings.opacity ?? 1}
+              onOpacityChange={handleOpacity}
+              language={settings.deepgramLanguage ?? ""}
+              onLanguageChange={(code) => {
+                // The hook reopens the stream with the new language; the
+                // choice is saved so the next session starts with it.
+                updateSettings({ deepgramLanguage: code });
+                window.cloakiq.saveSettings(useStore.getState().settings);
+              }}
+              mode={sessionMode(interviewSession)}
+              transcriptVisible={transcriptVisible}
+              transcriptAvailable={transcriptAvailable}
+              onToggleTranscript={() => setTranscriptOpen((v) => !v)}
+            />
+
+            {/* ── Resize handles ── the window is frameless, so these are the
+                only edges the mouse can grab. */}
+            <ResizeHandle dir="e" onDrag={(on) => { resizingRef.current = on; }} onSize={setResizeSize} />
+            <ResizeHandle dir="s" onDrag={(on) => { resizingRef.current = on; }} onSize={setResizeSize} />
+            <ResizeHandle dir="se" onDrag={(on) => { resizingRef.current = on; }} onSize={setResizeSize} />
+        </div>
       </motion.div>
 
-      {/* ── Minimized: just the logo, in the spot the top bar's brand was ── */}
+      {/* ── Minimized: just the logo, in the spot the title strip's brand was ── */}
       <AnimatePresence>
         {collapsed && <MinimizedLogo key="minimized-logo" onExpand={handleExpand} live={liveActive} busy={isStreaming} />}
       </AnimatePresence>
 
       {/* ── Size readout while a resize handle is held ── */}
       {resizeSize && (
-        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-lg pointer-events-none bg-black/90 border border-white/15 shadow-xl">
-          <span className="text-[11px] font-mono tabular-nums text-white/80">{resizeSize.width} × {resizeSize.height}</span>
+        <div
+          className="absolute bottom-5 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full pointer-events-none"
+          style={{ background: "#000", border: `0.5px solid ${HAIRLINE}` }}
+        >
+          <span className="text-[11px] tabular-nums" style={{ color: TEXT, fontFamily: "var(--font-mono)" }}>{resizeSize.width} × {resizeSize.height}</span>
         </div>
       )}
 
@@ -1786,10 +1590,11 @@ export const Home: React.FC = () => {
       <AnimatePresence>
         {fallbackNotice && !error && (
           <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-            className="absolute bottom-3 left-1/2 -translate-x-1/2 px-4 py-2 rounded-xl pointer-events-auto bg-violet-500/15 border border-violet-500/25 backdrop-blur-md shadow-xl">
-            <p className="text-[12px] text-violet-200/90 font-sans flex gap-2 items-center">
+            className="absolute bottom-16 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full pointer-events-auto"
+            style={{ background: "#18181b", border: `0.5px solid ${HAIRLINE}` }}>
+            <p className="text-[12px] flex gap-2 items-center" style={{ color: TEXT }}>
               {fallbackNotice}
-              <button onClick={() => setFallbackNotice(null)} className="ml-2 text-violet-300/50 hover:text-violet-200 transition-colors">✕</button>
+              <button onClick={() => setFallbackNotice(null)} className="ml-2 transition-colors" style={{ color: TEXT_3 }}>✕</button>
             </p>
           </motion.div>
         )}
@@ -1799,10 +1604,11 @@ export const Home: React.FC = () => {
       <AnimatePresence>
         {error && (
           <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-            className="absolute bottom-3 left-1/2 -translate-x-1/2 px-4 py-2 rounded-xl pointer-events-auto bg-red-500/15 border border-red-500/25 backdrop-blur-md shadow-xl">
-            <p className="text-[12px] text-red-200/90 font-sans flex gap-2 items-start whitespace-pre-line">
+            className="absolute bottom-16 left-1/2 -translate-x-1/2 px-4 py-2 rounded-[16px] pointer-events-auto"
+            style={{ background: "#18181b", border: `0.5px solid ${RED_BORDER}` }}>
+            <p className="text-[12px] flex gap-2 items-start whitespace-pre-line" style={{ color: "#fecaca" }}>
               <span>⚠️</span> {error}
-              <button onClick={() => setError(null)} className="ml-2 text-red-300/50 hover:text-red-200 transition-colors">✕</button>
+              <button onClick={() => setError(null)} className="ml-2 transition-colors" style={{ color: "#fca5a5" }}>✕</button>
             </p>
           </motion.div>
         )}

@@ -392,3 +392,47 @@ capture exclusion in the middle of a call.
 Not measurable in this environment: the `tasklist` titles of the meeting apps
 and the one-time screen-source warm-up that gates auto-start. Both need a
 Windows machine with a real meeting.
+
+## The new look
+
+The overlay was rebuilt around three components; the top tab bar is gone.
+
+- **Design tokens** (`src/lib/theme.ts`): one accent, Lime 500
+  `oklch(76.8% .233 130.85)`; neutral grey surfaces; 0.5 px hairlines; no
+  shadows; radii 20 (window) / 16 (card) / 24 (button); Red 500 for recording
+  and errors. A test pins the values, and checks that no overlay component
+  hard-codes the old violet.
+- **Fonts are bundled.** Inter Tight Variable and JetBrains Mono Variable are
+  packaged with the app (`@fontsource-variable/*`); the Google Fonts link is
+  removed from `index.html` and `global.css`, so nothing is requested from a
+  third party at start-up. Base size is 14 px.
+- **Bottom bar** (`src/components/BottomBar.tsx`): Listen / Stop and Auto on
+  the left; Answer, Screen and Chat in the middle; drag region, live state,
+  timer, language, opacity, Hide, More and End call on the right.
+- **Transcript panel** (`src/components/TranscriptPanel.tsx`): about 400 px
+  wide beside the answer in a wide window, stacked above it in a medium one
+  and hidden in a narrow one; question markers, speaker label, the current
+  language and a Send button.
+- **Answer panel** (`src/components/AnswerPanel.tsx`): status label
+  (Ready / Listening / Forming question / Answering / Done), the “N new”
+  badge, pager, text-size control, answer list, Clear, the quoted question,
+  the answer, then latency, Copy and thumbs.
+- **Settings** opens between the title strip and the bottom bar, so the call
+  can still be ended while it is open.
+- Kept as they were: the resize handles, minimise-to-logo, click-through, the
+  opacity range and default, the pager and the follow-up box. The window title
+  and tray tooltip are still “CloakIQ”, and there are still no native dialogs.
+- The light setup screens (home, API keys, interview setup, audio setup) keep
+  their own palette; the new look is for the overlay.
+
+| Check | Result |
+| --- | --- |
+| Type-check | pass |
+| Unit tests | 143 pass, 0 fail (adds 6 theme) |
+| Smoke tests | 207 pass, 0 fail (adds the bottom bar, the three layouts, the transcript toggle, the text-size control, the status label) |
+| Bundle | pass (fonts in `out/renderer/assets`) |
+| Stealth guard | pass (6 markers, no updater, no native dialogs, fonts bundled, no font host in the page or stylesheet) |
+
+Not measurable in this environment: how the new layout looks on a real screen
+at each window size (there is no browser here, only jsdom), and the legibility
+of the 14 px base on a high-DPI display.

@@ -459,9 +459,12 @@ interface HomeSettingsPanelProps {
   onClose: () => void;
   // Pixels reserved above the card (the interview screen's top bar).
   topInset?: number;
+  /** Drawn inside the overlay's own layout (between the title strip
+   *  and the bottom bar) instead of centred over the whole window. */
+  contained?: boolean;
 }
 
-export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, topInset = 0 }) => {
+export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, topInset = 0, contained = false }) => {
   const { settings, updateSettings } = useStore();
   // How the answers of the current session were voted (local only).
   const voteCount = useStore((s) => s.voteCount);
@@ -682,8 +685,10 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
 
   return (
     <div
-      className="fixed inset-0 flex items-center justify-center z-[999] p-4"
-      style={{ pointerEvents: "none", paddingTop: 16 + topInset, fontFamily: "'Inter', -apple-system, sans-serif" }}
+      className={contained
+        ? "absolute inset-0 flex items-center justify-center z-30 p-3"
+        : "fixed inset-0 flex items-center justify-center z-[999] p-4"}
+      style={{ pointerEvents: "none", paddingTop: contained ? 0 : 16 + topInset, fontFamily: "var(--font-sans)" }}
     >
       <motion.div
         initial={{ opacity: 0, y: 14, scale: 0.96 }}
@@ -697,7 +702,7 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
         className="w-full max-w-[400px] flex flex-col"
         style={{
           pointerEvents: closing ? "none" : "auto",
-          maxHeight: topInset ? `calc(100vh - ${32 + topInset}px)` : "88vh",
+          maxHeight: contained ? "100%" : topInset ? `calc(100vh - ${32 + topInset}px)` : "88vh",
           background: "#ffffff",
           borderRadius: "24px",
           border: `1px solid ${BORDER}`,

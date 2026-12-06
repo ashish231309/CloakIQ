@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { MAX_MARKS, answerSnippet, canMark, filterAnswers, type PickerItem } from "../lib/answerPicker";
+import { ACCENT, ACCENT_SOFT, ON_ACCENT } from "../lib/theme";
 
 interface AnswerPickerProps {
   open: boolean;
@@ -36,10 +37,10 @@ export const AnswerPicker: React.FC<AnswerPickerProps> = ({ open, items, activeI
     <div
       data-testid="answer-picker"
       className="absolute inset-0 z-30 flex flex-col"
-      style={{ background: "rgba(8,8,10,0.97)", border: "1px solid rgba(255,255,255,0.07)" }}
+      style={{ background: "#0c0c0e", borderBottom: "0.5px solid rgba(255,255,255,0.08)" }}
     >
       {/* Header: search, marked filter, close */}
-      <div className="flex items-center gap-2 px-3 py-2.5 border-b border-white/[0.06]">
+      <div className="flex items-center gap-2 px-3 py-2.5" style={{ borderBottom: "0.5px solid rgba(255,255,255,0.08)" }}>
         <input
           ref={inputRef}
           data-testid="answer-search"
@@ -48,14 +49,16 @@ export const AnswerPicker: React.FC<AnswerPickerProps> = ({ open, items, activeI
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}
           placeholder="Search questions and answers…"
-          className="flex-1 min-w-0 bg-white/[0.05] border border-white/[0.08] focus:border-violet-400/50 rounded-lg px-2.5 py-1.5 text-[11.5px] font-sans text-white/90 placeholder:text-white/25 focus:outline-none"
+          className="flex-1 min-w-0 rounded-full px-3 py-1.5 text-[12px] text-white/90 placeholder:text-white/30 focus:outline-none"
+          style={{ background: "rgba(255,255,255,0.05)", border: "0.5px solid rgba(255,255,255,0.12)" }}
         />
         <button
           data-testid="answer-marked-only"
           aria-pressed={markedOnly}
           onClick={() => setMarkedOnly((v) => !v)}
           title="Show only marked answers"
-          className={`shrink-0 px-2 py-1.5 rounded-lg text-[10px] font-bold border transition-colors ${markedOnly ? "bg-amber-400/15 border-amber-400/35 text-amber-300" : "bg-white/[0.04] border-white/[0.07] text-white/45 hover:text-white/80"}`}
+          className="shrink-0 px-2.5 h-7 rounded-full text-[10px] font-semibold transition-colors"
+          style={markedOnly ? { background: ACCENT, color: ON_ACCENT } : { border: "0.5px solid rgba(255,255,255,0.12)", color: "rgba(255,255,255,0.6)" }}
         >
           ★ {markedCount}
         </button>
@@ -63,7 +66,7 @@ export const AnswerPicker: React.FC<AnswerPickerProps> = ({ open, items, activeI
           data-testid="answer-picker-close"
           onClick={onClose}
           title="Close"
-          className="shrink-0 w-7 h-7 flex items-center justify-center rounded-lg text-white/40 hover:text-white/80 hover:bg-white/[0.06] transition-colors"
+          className="shrink-0 w-7 h-7 flex items-center justify-center rounded-full text-white/40 hover:text-white/80 hover:bg-white/[0.06] transition-colors"
         >✕</button>
       </div>
 
@@ -82,7 +85,8 @@ export const AnswerPicker: React.FC<AnswerPickerProps> = ({ open, items, activeI
             <div
               key={item.id}
               data-testid="answer-row"
-              className={`group flex items-start gap-2 rounded-lg px-2.5 py-2 border transition-colors ${on ? "bg-violet-500/10 border-violet-500/25" : "bg-white/[0.02] border-white/[0.04] hover:bg-white/[0.05]"}`}
+              className="group flex items-start gap-2 rounded-[16px] px-3 py-2 transition-colors"
+              style={on ? { background: "rgba(255,255,255,0.07)", border: `0.5px solid ${ACCENT}` } : { border: "0.5px solid rgba(255,255,255,0.06)" }}
             >
               <button
                 onClick={() => { onJump(item.id); onClose(); }}
@@ -92,8 +96,8 @@ export const AnswerPicker: React.FC<AnswerPickerProps> = ({ open, items, activeI
                   Q{index + 1}
                   {item.pending ? " · forming" : item.streaming ? " · answering" : ""}
                 </p>
-                <p className="text-[11.5px] font-medium text-white/85 truncate">{item.question || "Screen Analysis"}</p>
-                <p className="text-[10.5px] text-white/40 truncate">{item.answer ? answerSnippet(item.answer) : "—"}</p>
+                <p className="text-[13px] font-medium text-white/90 truncate">{item.question || "Screen Analysis"}</p>
+                <p className="text-[11px] text-white/45 truncate">{item.answer ? answerSnippet(item.answer) : "—"}</p>
               </button>
               <button
                 data-testid="answer-mark"
@@ -101,7 +105,8 @@ export const AnswerPicker: React.FC<AnswerPickerProps> = ({ open, items, activeI
                 disabled={starDisabled}
                 title={item.marked ? "Remove mark" : starDisabled ? `Up to ${MAX_MARKS} marks` : "Mark as important"}
                 onClick={() => onToggleMark(item.id)}
-                className={`shrink-0 w-6 h-6 rounded-md text-[12px] leading-none transition-colors ${item.marked ? "text-amber-300 bg-amber-400/10" : "text-white/25 hover:text-white/60 hover:bg-white/[0.05]"} disabled:opacity-25 disabled:cursor-not-allowed`}
+                className={`shrink-0 w-6 h-6 rounded-full text-[12px] leading-none transition-colors disabled:opacity-25 disabled:cursor-not-allowed`}
+                style={item.marked ? { color: ACCENT, background: ACCENT_SOFT } : { color: "rgba(255,255,255,0.3)" }}
               >★</button>
             </div>
           );
@@ -109,7 +114,7 @@ export const AnswerPicker: React.FC<AnswerPickerProps> = ({ open, items, activeI
       </div>
 
       {/* Footer: the mark limit */}
-      <div className="px-3 py-1.5 border-t border-white/[0.05] flex items-center justify-between">
+      <div className="px-3 py-1.5 flex items-center justify-between" style={{ borderTop: "0.5px solid rgba(255,255,255,0.08)" }}>
         <span className="text-[9.5px] text-white/30 font-sans">
           {visible.length} of {items.length} answer{items.length === 1 ? "" : "s"}
         </span>

@@ -1,9 +1,9 @@
 name: Build
 
-# Every push and pull request is type-checked and bundled. Pushing a tag that
-# matches the version in package.json (for example v3.5.2) additionally builds
-# the Windows installer and publishes it as a GitHub release, which is also
-# where the app's built-in updater looks for new versions.
+# Every push and pull request is type-checked, tested and bundled. Pushing a tag that
+# matches the version in package.json (for example v4.0.0) additionally builds
+# the Windows installer and publishes it as a GitHub release. The app has no
+# built-in updater, so the release is the only distribution channel.
 
 on:
   push:
@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   check:
-    name: Type-check and bundle
+    name: Type-check, test and bundle
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,7 +31,22 @@ jobs:
 
       - run: npm run typecheck
 
+      - run: npm test
+
       - run: npm run build
+
+      # The same markers scripts/check-stealth.mjs looks for: the overlay must
+      # still be excluded from capture in every build that ships.
+      - name: Stealth guard
+        shell: pwsh
+        run: |
+          $main = Get-Content out/main/index.js -Raw
+          foreach ($marker in @('setContentProtection', 'user32.dll', 'SetWindowDisplayAffinity', 'GetWindowDisplayAffinity', 'cloakiq:audio-ready', '[CloakIQ Stealth]')) {
+            if ($main -notmatch [regex]::Escape($marker)) {
+              Write-Error "Stealth marker missing from the build: $marker"
+              exit 1
+            }
+          }
 
   installer:
     name: Windows installer
@@ -51,9 +66,9 @@ jobs:
 
       - run: npm ci
 
-      # The updater compares the version in latest.yml with the running app's,
-      # so a tag that disagrees with package.json would ship an update nobody
-      # ever receives. Fail before building rather than after publishing.
+      # The release name and the installer file name come from the tag, so a tag
+      # that disagrees with package.json would publish a mislabelled installer.
+      # Fail before building rather than after publishing.
       - name: Check the tag matches the app version
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
@@ -74,10 +89,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: cloakiq-windows-installer
-          path: |
-            dist/*.exe
-            dist/latest.yml
-            dist/*.blockmap
+          path: dist/*.exe
           if-no-files-found: error
 
       - name: Publish the release
@@ -86,7 +98,4 @@ jobs:
         with:
           name: CloakIQ ${{ github.ref_name }}
           generate_release_notes: true
-          files: |
-            dist/*.exe
-            dist/latest.yml
-            dist/*.blockmap
+          files: dist/*.exe

@@ -1,11 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useStore, type Settings } from "../store/useStore";
+import { useStore, ANSWER_FONT_SIZES, type Settings } from "../store/useStore";
 import { AI_PROVIDERS, testApiKey, type AIProviderConfig } from "../pages/ApiSetupPage";
 import { REMAPPABLE_SHORTCUTS, formatAccelerator, keyEventToAccelerator } from "../lib/shortcuts";
 import { isProviderDisabled, withoutDisabled } from "../lib/providerState";
 import { AudioDiagnostics } from "./AudioDiagnostics";
 import { CloakLogo } from "./CloakLogo";
+import { SpeedLog } from "./SpeedLog";
+import { getModelSpeed, groupModelsByTier, hasMeasurements, pickFastestGood, speedBand, speedLabel } from "../lib/ai/speed";
+import { applyFastestDefault, markModelChosen, timeProviderModels } from "../lib/modelTiming";
 
 // Light-theme Settings reachable straight from HomePage — API Keys (with a
 // per-provider Active switch), Keyboard Shortcuts, and app info in one place a
@@ -189,9 +192,29 @@ function ResultLine({ test, okHint }: { test: TestState; okHint?: string }) {
 
 // Inline (not a native <select>): a native popup is a separate OS widget, which
 // fights with this window's click-through toggling when the pointer moves onto it.
-function ModelPicker({ provider, value, onChange }: { provider: AIProviderConfig; value: string; onChange: (m: string) => void }) {
+function ModelPicker({ provider, value, onChange, speed }: {
+  provider: AIProviderConfig;
+  value: string;
+  onChange: (m: string) => void;
+  speed?: Record<string, number>;
+}) {
   const [open, setOpen] = useState(false);
   const label = provider.modelLabels[value] || value;
+  const currentMs = getModelSpeed(speed, provider.id, value);
+  const fastest = pickFastestGood(provider.id, provider.models, speed, provider.modelQuality);
+  const fastestMs = fastest ? getModelSpeed(speed, provider.id, fastest) : null;
+  const canGoFaster = !!fastest && fastest !== value && fastestMs !== null && (currentMs === null || fastestMs < currentMs);
+  const bandColor = (ms: number | null) => {
+    const band = speedBand(ms);
+    return band === "fast" ? GREEN : band === "balanced" ? AMBER : band === "slow" ? RED : FAINT;
+  };
+  // Once something has been measured, the models are shown in three
+  // bands (Fastest / Balanced / Most capable) with their measured time; until
+  // then the plain list is kept, with nothing invented.
+  const measured = hasMeasurements(speed, provider.id, provider.models);
+  const groups = measured
+    ? groupModelsByTier(provider.models, provider.modelQuality, speed, provider.id)
+    : [{ label: "", models: provider.models }];
   return (
     <div>
       <button
@@ -201,7 +224,10 @@ function ModelPicker({ provider, value, onChange }: { provider: AIProviderConfig
         style={{ background: "#fff", border: `1px solid ${open ? ACCENT_BORDER : BORDER}`, color: INK }}
       >
         <span className="truncate text-left"><span style={{ color: FAINT }}>Model · </span>{label}</span>
-        <span style={{ color: FAINT }}><Chevron open={open} /></span>
+        <span className="shrink-0 flex items-center gap-1.5">
+          {currentMs !== null && <span className="text-[9px] font-bold" style={{ color: bandColor(currentMs) }}>{speedLabel(currentMs)}</span>}
+          <span style={{ color: FAINT }}><Chevron open={open} /></span>
+        </span>
       </button>
       <AnimatePresence initial={false}>
         {open && (
@@ -210,25 +236,48 @@ function ModelPicker({ provider, value, onChange }: { provider: AIProviderConfig
             transition={{ duration: 0.18, ease: "easeInOut" }}
             className="overflow-hidden"
           >
-            <div className="mt-1.5 rounded-xl p-1 max-h-[148px] overflow-y-auto" style={{ background: "#fff", border: `1px solid ${BORDER}`, scrollbarWidth: "thin" }}>
-              {provider.models.map((m) => {
-                const sel = m === value;
-                return (
-                  <button
-                    key={m}
-                    onClick={() => { onChange(m); setOpen(false); }}
-                    className="w-full flex items-center justify-between gap-2 text-left px-2.5 py-1.5 rounded-lg text-[10.5px] font-semibold transition-colors hover:bg-[#f7f7fa]"
-                    style={{ color: sel ? ACCENT : INK, background: sel ? ACCENT_BG : undefined }}
-                  >
-                    <span className="truncate">{provider.modelLabels[m] || m}</span>
-                    {sel && <span className="shrink-0">✓</span>}
-                  </button>
-                );
-              })}
+            <div className="mt-1.5 rounded-xl p-1 max-h-[168px] overflow-y-auto" style={{ background: "#fff", border: `1px solid ${BORDER}`, scrollbarWidth: "thin" }}>
+              {groups.map((group) => (
+                <div key={group.label || "all"}>
+                  {group.label && (
+                    <p data-testid="model-group" className="px-2.5 pt-1.5 pb-0.5 text-[8.5px] font-black uppercase tracking-[0.12em]" style={{ color: SUBTLE }}>
+                      {group.label}
+                    </p>
+                  )}
+                  {group.models.map((m) => {
+                    const sel = m === value;
+                    const ms = getModelSpeed(speed, provider.id, m);
+                    return (
+                      <button
+                        key={m}
+                        onClick={() => { onChange(m); setOpen(false); }}
+                        className="w-full flex items-center justify-between gap-2 text-left px-2.5 py-1.5 rounded-lg text-[10.5px] font-semibold transition-colors hover:bg-[#f7f7fa]"
+                        style={{ color: sel ? ACCENT : INK, background: sel ? ACCENT_BG : undefined }}
+                      >
+                        <span className="truncate">{provider.modelLabels[m] || m}</span>
+                        <span className="shrink-0 flex items-center gap-1.5">
+                          {/* The measured first-token time, never a guess. */}
+                          <span className="text-[9px] font-bold" style={{ color: bandColor(ms) }}>{speedLabel(ms)}</span>
+                          {sel && <span>✓</span>}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
             </div>
           </motion.div>
         )}
       </AnimatePresence>
+      {canGoFaster && (
+        <button
+          onClick={() => onChange(fastest!)}
+          className="mt-1.5 text-[9.5px] font-bold hover:underline"
+          style={{ color: ACCENT }}
+        >
+          Use fastest: {provider.modelLabels[fastest!] || fastest} · {speedLabel(fastestMs)}
+        </button>
+      )}
     </div>
   );
 }
@@ -246,6 +295,8 @@ interface ProviderCardProps {
   onKeyChange: (v: string) => void;
   model: string;
   onModelChange: (m: string) => void;
+  speed?: Record<string, number>;
+  timing?: string;
   test: TestState;
   onTest: () => void;
   onActivate: () => void;
@@ -253,7 +304,7 @@ interface ProviderCardProps {
 }
 
 const ProviderCard: React.FC<ProviderCardProps> = ({
-  p, state, isOpen, onToggle, apiKey, showKey, onToggleShow, onKeyChange, model, onModelChange, test, onTest, onActivate, onDeactivate,
+  p, state, isOpen, onToggle, apiKey, showKey, onToggleShow, onKeyChange, model, onModelChange, speed, timing, test, onTest, onActivate, onDeactivate,
 }) => {
   const hasKey = state !== "empty";
   const [nudge, setNudge] = useState(false);
@@ -385,10 +436,15 @@ const ProviderCard: React.FC<ProviderCardProps> = ({
               </div>
 
               <ResultLine test={test} okHint={state === "active" ? undefined : "press Activate to use it"} />
+              {timing && (
+                <p className="text-[9.5px] font-bold flex items-center gap-1.5" style={{ color: SUBTLE }}>
+                  <Spinner size={9} /> {timing}
+                </p>
+              )}
 
               <p className="text-[9.5px] font-semibold leading-snug px-0.5 transition-colors" style={{ color: hint.color }}>{hint.text}</p>
 
-              {hasKey && <ModelPicker provider={p} value={model} onChange={onModelChange} />}
+              {hasKey && <ModelPicker provider={p} value={model} onChange={onModelChange} speed={speed} />}
             </div>
           </motion.div>
         )}
@@ -403,10 +459,15 @@ interface HomeSettingsPanelProps {
   onClose: () => void;
   // Pixels reserved above the card (the interview screen's top bar).
   topInset?: number;
+  /** Drawn inside the overlay's own layout (between the title strip
+   *  and the bottom bar) instead of centred over the whole window. */
+  contained?: boolean;
 }
 
-export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, topInset = 0 }) => {
+export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, topInset = 0, contained = false }) => {
   const { settings, updateSettings } = useStore();
+  // How the answers of the current session were voted (local only).
+  const voteCount = useStore((s) => s.voteCount);
   const [tab, setTab] = useState<Tab>("keys");
   // The exit animation lives here (not in an outer AnimatePresence): with the
   // tab switcher's own AnimatePresence nested inside, a parent-driven exit could
@@ -422,14 +483,9 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
     return () => window.clearTimeout(t);
   }, [closing, onClose]);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
-  const [checkStatus, setCheckStatus] = useState<"idle" | "checking" | "latest">("idle");
+  // What the main process last read back from Windows (null = not checked yet).
+  const [stealth, setStealth] = useState<StealthStatus | null>(null);
   const version = window.cloakiq.getVersion();
-
-  const handleCheckUpdate = () => {
-    setCheckStatus("checking");
-    window.cloakiq.checkForUpdates();
-    setTimeout(() => setCheckStatus((s) => (s === "checking" ? "latest" : s)), 8000);
-  };
 
   // Debounced save (the old panel saved on every keystroke); a pending save is
   // flushed when the panel closes so nothing typed is ever lost.
@@ -465,6 +521,8 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
   const [showKeys, setShowKeys] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
   const [testStatus, setTestStatus] = useState<Record<string, TestState>>({});
+  // Progress of the model timing that follows a successful key test.
+  const [timing, setTiming] = useState<Record<string, string>>({});
   const runTest = async (providerId: string, apiKey: string) => {
     if (!apiKey.trim()) {
       setTestStatus((prev) => ({ ...prev, [providerId]: { status: "invalid", message: "Enter an API key first" } }));
@@ -473,6 +531,18 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
     setTestStatus((prev) => ({ ...prev, [providerId]: { status: "testing" } }));
     const result = await testApiKey(providerId, apiKey, selModel[providerId]);
     setTestStatus((prev) => ({ ...prev, [providerId]: result }));
+    const p = AI_PROVIDERS.find((x) => x.id === providerId);
+    if (result.status === "valid" && p) {
+      // Time a tiny prompt against every model of this provider so the picker
+      // can label them by measured speed, then make the fastest good one the
+      // live default unless a model was chosen by hand.
+      const speed = await timeProviderModels(p, apiKey, (text) =>
+        setTiming((prev) => ({ ...prev, [providerId]: text })),
+      );
+      const switched = applyFastestDefault(p, speed);
+      if (switched) setSelModel((prev) => ({ ...prev, [providerId]: switched }));
+      persist();
+    }
   };
 
   const onDeepgramChange = (v: string) => {
@@ -520,6 +590,9 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
 
   const onModelChange = (id: string, m: string) => {
     setSelModel((prev) => ({ ...prev, [id]: m }));
+    const p = AI_PROVIDERS.find((x) => x.id === id);
+    // A model picked by hand is never replaced by the fastest-good default.
+    if (p) markModelChosen(p);
     if (id === useStore.getState().settings.activeProvider) updateSettings({ activeModel: m });
     persist();
   };
@@ -542,6 +615,14 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
   const [resetDone, setResetDone] = useState(false);
 
   useEffect(() => { window.cloakiq.getShortcuts().then(setShortcuts); }, []);
+
+  // The shield: Windows' own answer to "is this window excluded from capture?".
+  useEffect(() => {
+    let alive = true;
+    window.cloakiq.getStealthStatus?.().then((status) => { if (alive) setStealth(status ?? null); }).catch(() => {});
+    const off = window.cloakiq.onStealthStatus?.((status) => { if (alive) setStealth(status); });
+    return () => { alive = false; off?.(); };
+  }, []);
 
   useEffect(() => {
     if (!recordingAction) return;
@@ -604,8 +685,10 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
 
   return (
     <div
-      className="fixed inset-0 flex items-center justify-center z-[999] p-4"
-      style={{ pointerEvents: "none", paddingTop: 16 + topInset, fontFamily: "'Inter', -apple-system, sans-serif" }}
+      className={contained
+        ? "absolute inset-0 flex items-center justify-center z-30 p-3"
+        : "fixed inset-0 flex items-center justify-center z-[999] p-4"}
+      style={{ pointerEvents: "none", paddingTop: contained ? 0 : 16 + topInset, fontFamily: "var(--font-sans)" }}
     >
       <motion.div
         initial={{ opacity: 0, y: 14, scale: 0.96 }}
@@ -619,7 +702,7 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
         className="w-full max-w-[400px] flex flex-col"
         style={{
           pointerEvents: closing ? "none" : "auto",
-          maxHeight: topInset ? `calc(100vh - ${32 + topInset}px)` : "88vh",
+          maxHeight: contained ? "100%" : topInset ? `calc(100vh - ${32 + topInset}px)` : "88vh",
           background: "#ffffff",
           borderRadius: "24px",
           border: `1px solid ${BORDER}`,
@@ -763,7 +846,7 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                     style={{ background: PANEL_BG, border: `1px solid ${BORDER}`, color: INK }}
                   />
                   <p className="text-[9px] font-medium leading-snug px-0.5" style={{ color: FAINT }}>
-                    Blank = English. For Hindi + English interviews try <b>multi</b> (needs Deepgram plan support).
+                    Custom code — the live bar has a dropdown of the listed languages. Blank = English. For Hindi + English interviews try <b>multi</b> (needs Deepgram plan support).
                   </p>
                 </div>
 
@@ -785,6 +868,8 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                       onKeyChange={(v) => onKeyChange(p.id, v)}
                       model={selModel[p.id] || p.models[0]}
                       onModelChange={(m) => onModelChange(p.id, m)}
+                      speed={settings.modelSpeed}
+                      timing={timing[p.id]}
                       test={testStatus[p.id] || { status: "idle" }}
                       onTest={() => runTest(p.id, aiKeys[p.id] || "")}
                       onActivate={() => activate(p.id)}
@@ -795,14 +880,14 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                   {/* Auto-switch: only ever uses providers that are Ready (Off ones are excluded). */}
                   <div className="rounded-2xl px-3.5 py-3 flex items-center gap-3 mt-1" style={{ background: PANEL_BG, border: `1px solid ${BORDER}` }}>
                     <div className="min-w-0 flex-1">
-                      <p className="text-[11px] font-bold" style={{ color: INK }}>Auto-switch on rate limit</p>
+                      <p className="text-[11px] font-bold" style={{ color: INK }}>Auto-switch provider on errors</p>
                       <p className="text-[9.5px] font-medium leading-snug mt-0.5" style={{ color: FAINT }}>
-                        If the active provider hits its limit, that one answer is retried with another <b>Ready</b> provider. Off providers are never used.
+                        If the active provider fails for any reason — rate limit, server error, bad key, model gone, network — that one answer is retried with another <b>Ready</b> provider. Off providers are never used.
                       </p>
                     </div>
                     <Switch
                       on={settings.autoSwitchProvider ?? true}
-                      label="Auto-switch on rate limit"
+                      label="Auto-switch provider on errors"
                       onChange={(v) => { updateSettings({ autoSwitchProvider: v }); persist(); }}
                     />
                   </div>
@@ -877,19 +962,6 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                     <p className="text-[14px] font-extrabold" style={{ color: INK }}>CloakIQ</p>
                     <p className="text-[10.5px] font-semibold mt-0.5" style={{ color: SUBTLE }}>Version {version}</p>
                   </div>
-                  <motion.button
-                    whileTap={{ scale: 0.97 }}
-                    onClick={handleCheckUpdate}
-                    disabled={checkStatus === "checking"}
-                    className="h-9 px-3.5 rounded-xl text-[10.5px] font-extrabold flex items-center gap-1.5 shrink-0 transition-colors"
-                    style={
-                      checkStatus === "latest"
-                        ? { background: GREEN_BG, border: `1px solid ${GREEN_BORDER}`, color: GREEN }
-                        : { background: INK, border: `1px solid ${INK}`, color: "#fff" }
-                    }
-                  >
-                    {checkStatus === "checking" ? <><Spinner size={11} color="#fff" /> Checking</> : checkStatus === "latest" ? "✓ Up to date" : "Check for updates"}
-                  </motion.button>
                 </div>
 
                 <div className="rounded-2xl px-3.5 py-3" style={{ background: PANEL_BG, border: `1px solid ${BORDER}` }}>
@@ -898,6 +970,7 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                     <span className="text-[11px] font-bold font-mono" style={{ color: ACCENT }}>{Math.round((settings.opacity ?? 1) * 100)}%</span>
                   </div>
                   <input
+                    data-testid="settings-opacity"
                     type="range" min="20" max="100"
                     value={Math.round((settings.opacity ?? 1) * 100)}
                     onChange={(e) => {
@@ -909,6 +982,129 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                     className="w-full h-1.5 rounded-full cursor-pointer"
                     style={{ accentColor: ACCENT }}
                   />
+                </div>
+
+                {/* The four answer text sizes. */}
+                <div className="rounded-2xl px-3.5 py-3" style={{ background: PANEL_BG, border: `1px solid ${BORDER}` }}>
+                  <div className="flex items-center justify-between mb-2.5">
+                    <span className="text-[11px] font-bold" style={{ color: INK }}>🔤 Answer text size</span>
+                    <span className="text-[11px] font-bold font-mono" style={{ color: ACCENT }}>{settings.answerFontSize ?? 16} px</span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {ANSWER_FONT_SIZES.map((size) => {
+                      const on = (settings.answerFontSize ?? 16) === size;
+                      return (
+                        <button
+                          key={size}
+                          data-testid={`answer-font-${size}`}
+                          aria-pressed={on}
+                          onClick={() => { updateSettings({ answerFontSize: size }); persist(); }}
+                          className="h-8 rounded-xl text-[11px] font-extrabold transition-colors"
+                          style={on
+                            ? { background: INK, color: "#fff" }
+                            : { background: "#fff", color: INK, border: `1px solid ${BORDER}` }}
+                        >
+                          {size}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Speed settings — every one of these can be turned off without a rebuild. */}
+                <div className="flex flex-col gap-2">
+                  <SectionLabel>⚡ Answer speed</SectionLabel>
+                  {([
+                    {
+                      key: "autoJumpAnswers" as const,
+                      title: "Show new answers automatically",
+                      text: "When an answer picked up from the conversation arrives, move to it if you are on the newest answer and have not touched anything for 2 seconds. Off: it waits behind the “N new” badge until Ctrl+N.",
+                    },
+                    {
+                      key: "hedgeAnswers" as const,
+                      title: "Hedge slow answers",
+                      text: "If a live or screen answer has shown nothing after 3 seconds, a second request starts and whichever answers first wins. Uses more tokens on slow answers.",
+                    },
+                    {
+                      key: "audio16k" as const,
+                      title: "16 kHz audio capture",
+                      text: "Send speech at the rate the speech model expects, in 10 ms frames, so transcripts finalise sooner. Falls back to the previous path automatically if the device refuses.",
+                    },
+                  ]).map((item) => (
+                    <div key={item.key} className="rounded-2xl px-3.5 py-3 flex items-center gap-3" style={{ background: PANEL_BG, border: `1px solid ${BORDER}` }}>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-bold" style={{ color: INK }}>{item.title}</p>
+                        <p className="text-[9.5px] font-medium leading-snug mt-0.5" style={{ color: FAINT }}>{item.text}</p>
+                      </div>
+                      <Switch
+                        on={settings[item.key] ?? true}
+                        label={item.title}
+                        onChange={(v) => { updateSettings({ [item.key]: v }); persist(); }}
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                {/* What to do when a meeting app starts a call. */}
+                <div className="flex flex-col gap-2">
+                  <SectionLabel>📞 Meetings</SectionLabel>
+                  <div className="rounded-2xl px-3.5 py-3 flex items-center gap-3" style={{ background: PANEL_BG, border: `1px solid ${BORDER}` }}>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[11px] font-bold" style={{ color: INK }}>Start listening when a meeting is detected</p>
+                      <p className="text-[9.5px] font-medium leading-snug mt-0.5" style={{ color: FAINT }}>
+                        Zoom, Teams, Webex, Slack, Discord, WhatsApp, Lark and Chime are noticed on Windows. Off: a prompt asks first. Listening never starts before the audio source is ready.
+                      </p>
+                    </div>
+                    <Switch
+                      on={settings.autoStartMeetings ?? false}
+                      label="Start listening when a meeting is detected"
+                      onChange={(v) => { updateSettings({ autoStartMeetings: v }); persist(); }}
+                    />
+                  </div>
+                </div>
+
+                {/* The stealth self-check. There is no switch: the check only reports. */}
+                {(() => {
+                  const ok = stealth?.verified === true;
+                  const bad = !!stealth && !stealth.verified && stealth.state !== "unsupported";
+                  const tone = ok ? GREEN : bad ? RED : SUBTLE;
+                  const label = !stealth
+                    ? "Checking…"
+                    : ok ? "Stealth verified"
+                    : stealth.state === "unsupported" ? "Stealth on (read-back is Windows-only)"
+                    : stealth.state === "unreadable" ? "Stealth could not be read back"
+                    : "Stealth not verified";
+                  return (
+                    <div
+                      data-testid="stealth-shield"
+                      data-status={ok ? "verified" : bad ? "unverified" : stealth ? "unsupported" : "checking"}
+                      className="rounded-2xl px-3.5 py-3 flex items-start gap-3"
+                      style={{ background: ok ? GREEN_BG : bad ? "#fef2f2" : PANEL_BG, border: `1px solid ${ok ? GREEN_BORDER : bad ? "#fecaca" : BORDER}` }}
+                    >
+                      <span
+                        className="w-8 h-8 rounded-xl flex items-center justify-center text-[15px] shrink-0"
+                        style={{ background: "#fff", border: `1px solid ${ok ? GREEN_BORDER : bad ? "#fecaca" : BORDER}`, color: tone }}
+                        aria-hidden
+                      >🛡️</span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-bold" style={{ color: tone }}>{label}</p>
+                        <p className="text-[9.5px] font-medium leading-snug mt-0.5" style={{ color: SUBTLE }}>
+                          {stealth?.detail ?? "Reading the capture-exclusion flag from Windows…"}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* The last 50 answer calls with their measured timings. */}
+                <SpeedLog />
+
+                {/* The votes cast on this session's answers. Nothing is sent anywhere. */}
+                <div className="rounded-2xl px-3.5 py-3 flex items-center justify-between gap-3" style={{ background: PANEL_BG, border: `1px solid ${BORDER}` }}>
+                  <span className="text-[11px] font-bold" style={{ color: INK }}>👍 Answer votes</span>
+                  <span data-testid="vote-count" className="text-[11px] font-bold font-mono" style={{ color: ACCENT }}>
+                    👍 {voteCount.up} · 👎 {voteCount.down}
+                  </span>
                 </div>
 
                 <button

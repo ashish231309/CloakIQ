@@ -1,5 +1,5 @@
 import type { AIProvider, AIRequestOptions } from "./types";
-import { rateLimitError, extractApiErrorMessage } from "./types";
+import { ApiError, toTransportError, extractApiErrorMessage } from "./types";
 
 export const NVIDIA_MODELS = [
   // All 3 of this list's previous IDs had reached end of life and were pulled from
@@ -46,15 +46,22 @@ export class NvidiaProvider implements AIProvider {
       console.log("[NVIDIA] Calling via Electron proxy");
       console.log("[NVIDIA] Model:", model);
 
-      const result = await window.cloakiq.nvidiaApiCall(apiKey, body);
+      let result: Awaited<ReturnType<typeof window.cloakiq.nvidiaApiCall>>;
+      try {
+        result = await window.cloakiq.nvidiaApiCall(apiKey, body);
+      } catch (err) {
+        throw toTransportError(err, "NVIDIA");
+      }
 
       console.log("[NVIDIA] Response status:", result.status);
 
       if (!result.ok) {
         console.error("[NVIDIA] API error:", result.data);
-        const message = extractApiErrorMessage(result.data, "NVIDIA", result.status);
-        if (result.status === 429) throw rateLimitError(message);
-        throw new Error(message);
+        throw new ApiError(
+          extractApiErrorMessage(result.data, "NVIDIA", result.status),
+          result.status,
+          "nvidia",
+        );
       }
 
       const response = JSON.parse(result.data);

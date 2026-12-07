@@ -1,5 +1,5 @@
 import type { AIProvider, AIRequestOptions } from "./types";
-import { rateLimitError } from "./types";
+import { ApiError, toTransportError } from "./types";
 
 export class GroqProvider implements AIProvider {
   name = "groq";
@@ -21,7 +21,7 @@ export class GroqProvider implements AIProvider {
   }
 
   async *streamSolution(options: AIRequestOptions): AsyncGenerator<string> {
-    const { base64Image, prompt, messages = [], model, apiKey, maxTokens = 4096, signal } = options;
+    const { base64Image, prompt, messages = [], model, apiKey, maxTokens = 4096, signal, reasoningEffort } = options;
 
     const apiMessages: any[] = messages.map((m) => ({
       role: m.role,
@@ -41,32 +41,45 @@ export class GroqProvider implements AIProvider {
       apiMessages.push({ role: "user", content: prompt });
     }
 
-    const response = await fetch(
-      "https://api.groq.com/openai/v1/chat/completions",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
+    let response: Response;
+    try {
+      response = await fetch(
+        "https://api.groq.com/openai/v1/chat/completions",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model,
+            max_tokens: maxTokens,
+            temperature: 0.5,
+            stream: true,
+            messages: apiMessages,
+            // gpt-oss models think before they answer, and that hidden
+            // reasoning delays the first word and eats into the answer budget.
+            // They accept "low", "medium" or "high" and reject anything else
+            // with a 400, so it is only ever sent to them. Live answers ask for
+            // "low"; Screen Analysis and Chat keep "medium".
+            ...(reasoningEffort && model.includes("gpt-oss") ? { reasoning_effort: reasoningEffort } : {}),
+          }),
+          signal,
         },
-        body: JSON.stringify({
-          model,
-          max_tokens: maxTokens,
-          temperature: 0.5,
-          stream: true,
-          messages: apiMessages,
-        }),
-        signal,
-      },
-    );
+      );
+    } catch (err) {
+      throw toTransportError(err, "Groq");
+    }
 
     if (!response.ok) {
       const err = await response
         .json()
         .catch(() => ({ error: { message: response.statusText } }));
-      const message = `Groq API error: ${err.error?.message || response.statusText}`;
-      if (response.status === 429) throw rateLimitError(message);
-      throw new Error(message);
+      throw new ApiError(
+        `Groq API error: ${err.error?.message || response.statusText}`,
+        response.status,
+        "groq",
+      );
     }
 
     const reader = response.body!.getReader();

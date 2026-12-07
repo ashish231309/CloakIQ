@@ -1,11 +1,72 @@
 import { create } from "zustand";
 import type { ProviderName } from "../lib/ai";
 
+/** How long each step of one answer took (see lib/latency.ts). */
+export interface LatencyRecord {
+  id: string;
+  kind: "live" | "screen" | "follow-up" | "chat";
+  /** When the question was detected (live: the engine's end-of-speech; screen: the capture; chat/follow-up: the send). */
+  detectedAt: number;
+  /** When the request was handed to the provider. */
+  requestAt: number;
+  /** When the first token reached the screen; null when no token ever arrived. */
+  firstTokenAt: number | null;
+  doneAt: number | null;
+  provider: string;
+  model: string;
+  /** A different provider than the chosen one answered. */
+  fallback: boolean;
+  /** "ok", or why it switched: "quota" | "error" | "vision" | "hedge" | "failed". */
+  reason: string;
+  /** A second, parallel request was started because the first was slow. */
+  hedged: boolean;
+  // Derived, filled by finalizeLatency().
+  firstTokenMs: number | null;
+  totalMs: number | null;
+  detectToRequestMs: number;
+}
+
+/** One finalised stretch of what the interviewer said. */
+export interface TranscriptSegment {
+  at: number;
+  text: string;
+}
+
+export type AnswerVote = "up" | "down";
+
+/** The state of the AI notes for the call that just ended. */
+export type NotesStatus = "idle" | "generating" | "ready" | "error" | "skipped";
+
+export interface NotesState {
+  status: NotesStatus;
+  text: string;
+  error: string;
+  /** The transcript the notes were (or are being) written from. */
+  transcript: TranscriptSegment[];
+  /** Which template the notes use. */
+  mode: "interview" | "call";
+  /** Session start time of the history entry the notes belong to, when there is one. */
+  timestamp: number | null;
+}
+
+export const EMPTY_NOTES: NotesState = { status: "idle", text: "", error: "", transcript: [], mode: "interview", timestamp: null };
+
+/** The four answer text sizes. */
+export type AnswerFontSize = 12 | 16 | 20 | 24;
+export const ANSWER_FONT_SIZES: AnswerFontSize[] = [12, 16, 20, 24];
+
 export interface QAPair {
+  /** The answer page this exchange came from (absent on older saved sessions). */
+  id?: string;
   question: string;
   answer: string;
   feature: "ai-answer" | "screen" | "chat" | "follow-up";
   timestamp: number;
+  latency?: LatencyRecord;
+  /** The user's own verdict on this answer; never leaves the machine. */
+  vote?: AnswerVote;
+  /** Marked as important in the answer picker. */
+  marked?: boolean;
 }
 
 export interface Solution {
@@ -16,6 +77,8 @@ export interface Solution {
   provider: ProviderName;
   model: string;
   interviewType: string;
+  /** Whether the session was a job interview or a regular call. */
+  mode?: "interview" | "call";
   // No longer populated from a "Code Language" setting (removed — it forced
   // every user, technical or not, through a programming-language picker).
   // Left optional for backward compatibility with older saved history entries.
@@ -26,6 +89,10 @@ export interface Solution {
   durationSeconds?: number;
   featuresUsed?: ("ai-answer" | "screen" | "chat")[];
   qaHistory?: QAPair[];
+  /** What the interviewer said, for the transcript export. */
+  transcript?: TranscriptSegment[];
+  /** AI notes written after the call. */
+  notes?: string;
 }
 
 export interface SessionMessage {
@@ -51,6 +118,8 @@ export interface CandidateProfile {
 }
 
 export interface InterviewSession {
+  /** A job interview (default) or a regular call. */
+  mode?: "interview" | "call";
   companyName: string;
   position: string;
   language: string;
@@ -84,6 +153,27 @@ export interface Settings {
   opacity?: number;
   autoAI?: boolean;
   autoScroll?: boolean;
+  // Move to a new automatic answer when the user is on the newest page and
+  // has not touched anything for two seconds. Off = the old behaviour (the
+  // answer waits behind the "N new" badge until Ctrl+N).
+  autoJumpAnswers?: boolean;
+  // Start a second request when the first has shown nothing after three
+  // seconds, and keep whichever answers first. Live and screen answers only.
+  hedgeAnswers?: boolean;
+  // Capture at 16 kHz in 10 ms frames (the rate the speech model expects)
+  // instead of the context rate in 100 ms frames. Falls back automatically if
+  // the browser refuses a 16 kHz context.
+  audio16k?: boolean;
+  // Measured time to first token in ms per model, keyed "provider:model"
+  // (see lib/ai/speed.ts). Filled in when a key is tested.
+  modelSpeed?: Record<string, number>;
+  // Providers whose model the user picked by hand. The "fastest good"
+  // default only applies to the others.
+  modelChosen?: Record<string, boolean>;
+  // Answer text size in pixels (12, 16, 20 or 24). Default 16.
+  answerFontSize?: AnswerFontSize;
+  // Start listening as soon as a meeting is detected, without the prompt.
+  autoStartMeetings?: boolean;
 }
 
 interface CloakStore {
@@ -96,6 +186,22 @@ interface CloakStore {
   history: Solution[];
   settings: Settings;
   mouseEnabled: boolean;
+  /** How many answers of the current session were voted up and down. */
+  voteCount: { up: number; down: number };
+  /** The AI notes for the call that just ended. */
+  notes: NotesState;
+  /** The meeting app the main process just noticed (null when none is pending). */
+  meeting: { app: string; id: string } | null;
+  /** The meeting app that just ended, while the offer to stop is open. */
+  meetingEnded: { app: string; id: string } | null;
+  /** The main process has warmed the screen source, so listening may start on its own. */
+  audioReady: boolean;
+  /** Listening was asked for (from the prompt or the always-start setting) and is waiting to start. */
+  autoStartLive: boolean;
+  /** The offer to stop was accepted; the interview screen ends the call. */
+  endCallRequested: boolean;
+  /** Whether the interview screen is currently listening. */
+  isLive: boolean;
 
   setAppScreen: (screen: "home" | "interview-setup" | "api-setup" | "audio-setup" | "interview") => void;
   setInterviewSession: (session: InterviewSession) => void;
@@ -114,6 +220,14 @@ interface CloakStore {
   updateSettings: (partial: Partial<Settings>) => void;
   setApiKey: (provider: string, key: string) => void;
   setSettings: (settings: Settings) => void;
+  setVoteCount: (count: { up: number; down: number }) => void;
+  setNotes: (patch: Partial<NotesState>) => void;
+  setMeeting: (meeting: { app: string; id: string } | null) => void;
+  setMeetingEnded: (meeting: { app: string; id: string } | null) => void;
+  setAudioReady: (ready: boolean) => void;
+  setAutoStartLive: (pending: boolean) => void;
+  setEndCallRequested: (requested: boolean) => void;
+  setIsLive: (live: boolean) => void;
 }
 
 const ENV = {
@@ -151,7 +265,21 @@ export const useStore = create<CloakStore>((set) => ({
     opacity: 1,
     autoAI: true,
     autoScroll: true,
+    autoJumpAnswers: true,
+    hedgeAnswers: true,
+    audio16k: true,
+    modelSpeed: {},
+    answerFontSize: 16,
+    autoStartMeetings: false,
   },
+  voteCount: { up: 0, down: 0 },
+  notes: EMPTY_NOTES,
+  meeting: null,
+  meetingEnded: null,
+  audioReady: false,
+  autoStartLive: false,
+  endCallRequested: false,
+  isLive: false,
 
   setAppScreen: (appScreen) => set({ appScreen }),
   setInterviewSession: (session) => set({ interviewSession: session }),
@@ -171,4 +299,12 @@ export const useStore = create<CloakStore>((set) => ({
     settings: { ...s.settings, apiKeys: { ...s.settings.apiKeys, [provider]: key } },
   })),
   setSettings: (settings) => set({ settings }),
+  setVoteCount: (voteCount) => set({ voteCount }),
+  setNotes: (patch) => set((s) => ({ notes: { ...s.notes, ...patch } })),
+  setMeeting: (meeting) => set({ meeting }),
+  setMeetingEnded: (meetingEnded) => set({ meetingEnded }),
+  setAudioReady: (audioReady) => set({ audioReady }),
+  setAutoStartLive: (autoStartLive) => set({ autoStartLive }),
+  setEndCallRequested: (endCallRequested) => set({ endCallRequested }),
+  setIsLive: (isLive) => set({ isLive }),
 }));

@@ -72,12 +72,16 @@ function capText(text: string): { text: string; truncated: boolean } {
   return { text: text.slice(0, MAX_RESUME_CHARS), truncated: true };
 }
 
-/** Enough real letters/digits to be a resume rather than empty or garbage glyphs from a broken font map. */
-export function isReadableText(text: string): boolean {
+/**
+ * Enough real letters/digits to be a resume rather than empty or garbage glyphs from a broken font map.
+ * `min` is the smallest amount of readable text to accept (the resume importer's default; the chat
+ * attachment reader passes a much smaller value, since a one-line note is a perfectly good attachment).
+ */
+export function isReadableText(text: string, min = MIN_TEXT_CHARS): boolean {
   const nonSpace = text.replace(/\s/g, "").length;
-  if (nonSpace < MIN_TEXT_CHARS) return false;
+  if (nonSpace < min) return false;
   const letters = (text.match(/[\p{L}\p{N}]/gu) || []).length;
-  if (letters < MIN_TEXT_CHARS || letters / nonSpace < 0.55) return false;
+  if (letters < min || letters / nonSpace < 0.55) return false;
   const junk = (text.match(/[�-]/g) || []).length;
   return junk / nonSpace <= 0.1;
 }
@@ -193,7 +197,7 @@ async function renderPdfPageToJpeg(page: import("pdfjs-dist/legacy/build/pdf.mjs
   return url;
 }
 
-async function extractPdf(buf: ArrayBuffer, signal: AbortSignal): Promise<ExtractedResume> {
+async function extractPdf(buf: ArrayBuffer, signal: AbortSignal, minTextChars = MIN_TEXT_CHARS): Promise<ExtractedResume> {
   const pdfjs = await loadPdfjs();
   throwIfAborted(signal);
   const task = pdfjs.getDocument({
@@ -222,7 +226,7 @@ async function extractPdf(buf: ArrayBuffer, signal: AbortSignal): Promise<Extrac
       page.cleanup();
     }
     text = cleanExtractedText(text);
-    if (isReadableText(text)) {
+    if (isReadableText(text, minTextChars)) {
       const capped = capText(text);
       return { kind: "text", text: capped.text, source: "pdf", truncated: capped.truncated || total > MAX_TEXT_PAGES };
     }
@@ -447,7 +451,7 @@ function decodeText(buf: ArrayBuffer): string {
  * Reads a resume file. Throws ResumeError (friendly message, stable `code`) for: empty file, too big,
  * unsupported type, password-protected, damaged, no readable text, timeout, cancelled.
  */
-export async function extractResume(file: File, opts: { signal?: AbortSignal } = {}): Promise<ExtractedResume> {
+export async function extractResume(file: File, opts: { signal?: AbortSignal; minTextChars?: number } = {}): Promise<ExtractedResume> {
   const signal = opts.signal
     ? AbortSignal.any([opts.signal, AbortSignal.timeout(EXTRACT_TIMEOUT_MS)])
     : AbortSignal.timeout(EXTRACT_TIMEOUT_MS);
@@ -476,12 +480,12 @@ export async function extractResume(file: File, opts: { signal?: AbortSignal } =
   const buf = await readBytes(file);
   throwIfAborted(signal);
 
-  if (source === "pdf") return extractPdf(buf, signal);
+  if (source === "pdf") return extractPdf(buf, signal, opts.minTextChars);
   if (source === "docx") return extractDocx(buf, signal);
   if (source === "txt") {
     const text = cleanExtractedText(decodeText(buf));
     if (!text) throw new ResumeError("empty", "That file has no text in it. Pick your resume file again.");
-    if (text.replace(/\s/g, "").length < 20) throw new ResumeError("no_text", MSG.noText);
+    if (text.replace(/\s/g, "").length < Math.min(20, opts.minTextChars ?? MIN_TEXT_CHARS)) throw new ResumeError("no_text", MSG.noText);
     const capped = capText(text);
     return { kind: "text", text: capped.text, source: "txt", truncated: capped.truncated };
   }

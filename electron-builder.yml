@@ -3,11 +3,6 @@ productName: CloakIQ
 directories:
   buildResources: build
   output: dist
-publish:
-  provider: github
-  owner: ashish231309
-  repo: CloakIQ
-  releaseType: release
 files:
   - "out/**"
   - "!**/.vscode/*"

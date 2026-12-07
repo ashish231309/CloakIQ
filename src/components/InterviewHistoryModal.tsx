@@ -1,27 +1,13 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { formatSeconds, latencyFooter, medianFirstToken } from "../lib/latency";
+import { copyTranscript, saveTranscript, type TranscriptExport } from "../lib/export";
+import type { LatencyRecord, Solution } from "../store/useStore";
+import { NotesBody } from "./NotesPanel";
+import { recordMode } from "../lib/mode";
 
-interface QAPair {
-  question: string;
-  answer: string;
-  feature: "ai-answer" | "screen" | "chat" | "follow-up";
-  timestamp: number;
-}
-
-interface InterviewRecord {
-  id: string;
-  timestamp: number;
-  solution: string;
-  provider: string;
-  model: string;
-  interviewType: string;
-  language?: string;
-  companyName?: string;
-  position?: string;
-  durationSeconds?: number;
-  featuresUsed?: ("ai-answer" | "screen" | "chat")[];
-  qaHistory?: QAPair[];
-}
+// One saved session, as stored by the main process (see store/useStore.ts).
+type InterviewRecord = Solution;
 
 /* ─── Design system ─── */
 const INK = "#15162b";
@@ -56,6 +42,7 @@ const TYPE_STYLES: Record<string, Tone> = {
   "sql":           { label: "SQL",           color: "#b45309", bg: "#fffbeb", border: "#fde68a" },
   "behavioral":    { label: "Behavioral",    color: "#c2410c", bg: "#fff7ed", border: "#fed7aa" },
   "live-interview":{ label: "Live Interview",color: "#db2777", bg: "#fdf2f8", border: "#fbcfe8" },
+  "call":          { label: "Call",          color: "#0f766e", bg: "#f0fdfa", border: "#99f6e4" },
 };
 
 function typeStyle(type: string): Tone {
@@ -475,8 +462,40 @@ const DetailView: React.FC<{
 }> = ({ record, expandedQA, setExpandedQA, onDelete }) => {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  // Where the exported transcript went, or why it could not be written.
+  const [exportPath, setExportPath] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [transcriptCopied, setTranscriptCopied] = useState(false);
+  // Show only the marked exchanges.
+  const [markedOnly, setMarkedOnly] = useState(false);
   const tone = typeStyle(record.interviewType);
   const qaCount = record.qaHistory?.length || 0;
+  // Median time from request to first word across this session.
+  const medianFirstWord = medianFirstToken((record.qaHistory || []).map((qa) => qa.latency).filter((l): l is LatencyRecord => !!l));
+
+  const exportInput: TranscriptExport = {
+    startedAt: record.timestamp,
+    durationSeconds: record.durationSeconds,
+    companyName: record.companyName,
+    position: record.position,
+    transcript: record.transcript,
+    mode: recordMode(record),
+    qa: record.qaHistory,
+  };
+
+  const handleExport = async () => {
+    setExportError(null);
+    const result = await saveTranscript(exportInput);
+    if (result.ok && result.path) setExportPath(result.path);
+    else setExportError(result.error || "the file could not be written");
+  };
+
+  const handleCopyTranscript = async () => {
+    const ok = await copyTranscript(exportInput);
+    if (!ok) return;
+    setTranscriptCopied(true);
+    setTimeout(() => setTranscriptCopied(false), 2000);
+  };
 
   const copyText = async (text: string, idx: number) => {
     try {
@@ -498,10 +517,11 @@ const DetailView: React.FC<{
     <div className="p-4 flex flex-col gap-4">
       {/* ── Session summary ── */}
       <div className="rounded-[20px] p-3.5 flex flex-col gap-3.5" style={{ background: SURFACE, border: `1px solid ${BORDER}` }}>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 gap-2">
           <StatTile icon="⏱" label="Duration" value={formatDuration(record.durationSeconds) || "—"} />
           <StatTile icon="💬" label="Exchanges" value={qaCount} />
           <StatTile icon="📂" label="Type" value={tone.label} valueColor={tone.color} />
+          <StatTile icon="⚡" label="Median first word" value={formatSeconds(medianFirstWord)} />
         </div>
 
         <div className="grid grid-cols-2 gap-x-6 gap-y-3 pt-3" style={{ borderTop: `1px solid ${BORDER}` }}>
@@ -515,7 +535,47 @@ const DetailView: React.FC<{
           ))}
         </div>
 
+        {/* Export to Downloads (no native dialog) or copy to the clipboard. */}
+        <div className="flex flex-col gap-2 pt-3" style={{ borderTop: `1px solid ${BORDER}` }}>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleExport}
+              className="px-3 py-1.5 rounded-xl text-[10.5px] font-bold transition-all hover:brightness-95"
+              style={{ background: "#f0f0fb", border: "1px solid #c7c9f0", color: "#5b5da8" }}
+            >
+              ⬇ Export transcript
+            </button>
+            <button
+              onClick={handleCopyTranscript}
+              className="px-3 py-1.5 rounded-xl text-[10.5px] font-bold transition-all hover:brightness-95"
+              style={{ background: "#ffffff", border: `1px solid ${BORDER}`, color: MUTED }}
+            >
+              {transcriptCopied ? "✓ Copied" : "📋 Copy transcript"}
+            </button>
+          </div>
+          {exportPath && (
+            <p data-testid="export-path" className="text-[10px] font-medium break-all" style={{ color: MUTED }}>
+              Saved to {exportPath}
+            </p>
+          )}
+          {exportError && (
+            <p className="text-[10px] font-medium break-all" style={{ color: "#dc2626" }}>
+              Export failed: {exportError}
+            </p>
+          )}
+        </div>
+
       </div>
+
+      {/* ── The AI notes written after the call ── */}
+      {record.notes && (
+        <div data-testid="history-notes" className="rounded-[16px] p-3.5" style={{ background: "#ffffff", border: `1px solid ${BORDER}` }}>
+          <p className="text-[10px] font-black uppercase tracking-[0.12em] mb-2" style={{ color: MUTED }}>
+            📝 Notes
+          </p>
+          <NotesBody text={record.notes} />
+        </div>
+      )}
 
       {/* ── Q&A History ── */}
       {record.qaHistory && record.qaHistory.length > 0 ? (
@@ -524,16 +584,34 @@ const DetailView: React.FC<{
             <p className="text-[10px] font-black uppercase tracking-[0.12em]" style={{ color: MUTED }}>
               Q&A History
             </p>
-            <button
-              onClick={() => setExpandedQA(expandedQA === null ? 0 : null)}
-              className="text-[10px] font-bold px-2.5 py-1 rounded-full transition-all hover:bg-white"
-              style={{ background: "#f0f0fb", border: "1px solid #c7c9f0", color: "#5b5da8" }}
-            >
-              {expandedQA === null ? "Open first" : "Collapse"}
-            </button>
+            <div className="flex items-center gap-1.5">
+              {(record.qaHistory || []).some((qa) => qa.marked) && (
+                <button
+                  data-testid="history-marked-only"
+                  aria-pressed={markedOnly}
+                  onClick={() => { setMarkedOnly((v) => !v); setExpandedQA(null); }}
+                  className="text-[10px] font-bold px-2.5 py-1 rounded-full transition-all"
+                  style={markedOnly
+                    ? { background: "#fffbeb", border: "1px solid #fde68a", color: "#b45309" }
+                    : { background: "#ffffff", border: `1px solid ${BORDER}`, color: MUTED }}
+                >
+                  ★ Marked ({(record.qaHistory || []).filter((qa) => qa.marked).length})
+                </button>
+              )}
+              <button
+                onClick={() => setExpandedQA(expandedQA === null ? 0 : null)}
+                className="text-[10px] font-bold px-2.5 py-1 rounded-full transition-all hover:bg-white"
+                style={{ background: "#f0f0fb", border: "1px solid #c7c9f0", color: "#5b5da8" }}
+              >
+                {expandedQA === null ? "Open first" : "Collapse"}
+              </button>
+            </div>
           </div>
 
-          {record.qaHistory.map((qa, i) => {
+          {record.qaHistory
+            .map((qa, index) => ({ qa, index }))
+            .filter(({ qa }) => !markedOnly || qa.marked)
+            .map(({ qa, index: i }) => {
             const isOpen = expandedQA === i;
             const feat = FEATURE_LABELS[qa.feature] || FEATURE_LABELS["follow-up"];
             return (
@@ -563,6 +641,10 @@ const DetailView: React.FC<{
                     <div className="flex items-center gap-2 mb-1">
                       <span className="text-[9px] font-black uppercase tracking-widest" style={{ color: feat.color }}>Q{i + 1} · {feat.label}</span>
                       <span className="text-[9px] font-semibold" style={{ color: SUBTLE }}>{formatTime(qa.timestamp)}</span>
+                      {/* Marked as important */}
+                      {qa.marked && <span className="text-[10px]" title="Marked">★</span>}
+                      {/* The user's own verdict */}
+                      {qa.vote && <span className="text-[10px]" title={qa.vote === "up" ? "Helpful" : "Not helpful"}>{qa.vote === "up" ? "👍" : "👎"}</span>}
                     </div>
                     <p className="text-[12.5px] font-semibold leading-snug line-clamp-2" style={{ color: "#374151" }}>{qa.question}</p>
                   </div>
@@ -613,7 +695,15 @@ const DetailView: React.FC<{
                           }}
                         >
                           <div className="flex items-center justify-between mb-2.5">
-                            <p className="text-[8.5px] font-black uppercase tracking-widest" style={{ color: "#5b5da8" }}>🤖 CloakIQ Answer</p>
+                            <div className="min-w-0">
+                              <p className="text-[8.5px] font-black uppercase tracking-widest" style={{ color: "#5b5da8" }}>🤖 CloakIQ Answer</p>
+                              {/* How long the answer took to start; red when another provider had to answer. */}
+                              {qa.latency && (
+                                <p className="text-[9px] font-mono mt-0.5 truncate" style={{ color: qa.latency.fallback ? "#dc2626" : SUBTLE }}>
+                                  {latencyFooter(qa.latency)}
+                                </p>
+                              )}
+                            </div>
                             <button
                               onClick={() => copyText(qa.answer, i)}
                               className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[9.5px] font-bold transition-all"

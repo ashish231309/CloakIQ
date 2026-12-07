@@ -5,6 +5,8 @@ import type { ProviderName } from "../lib/ai";
 import { NVIDIA_MODELS } from "../lib/ai/nvidia";
 import { OPENROUTER_FREE_MODELS } from "../lib/ai/openrouter";
 import { withoutDisabled } from "../lib/providerState";
+import { getModelSpeed, groupModelsByTier, hasMeasurements, pickFastestGood, speedLabel } from "../lib/ai/speed";
+import { applyFastestDefault, markModelChosen, timeProviderModels } from "../lib/modelTiming";
 
 export interface AIProviderConfig {
   id: ProviderName;
@@ -18,6 +20,11 @@ export interface AIProviderConfig {
   ph: string;
   models: string[];
   modelLabels: Record<string, string>;
+  // Editorial quality tier per model, used only to choose the default live
+  // model: 1 = lite/tiny (too weak to be the default), 2 = standard,
+  // 3 = flagship or a router ("Auto"). Unlisted models count as 2. Meant to be
+  // confirmed with the ten-question blind comparison.
+  modelQuality?: Record<string, 1 | 2 | 3>;
 }
 
 // Explicitly typed as ProviderName[] — without this, `id` widens to plain
@@ -35,6 +42,7 @@ export const AI_PROVIDERS: AIProviderConfig[] = [
     // own deprecation schedule) — removed rather than left in to start failing.
     models: ["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
     modelLabels: { "openai/gpt-oss-120b": "GPT-OSS 120B — FREE", "openai/gpt-oss-20b": "GPT-OSS 20B — FREE + FAST" },
+    modelQuality: { "openai/gpt-oss-120b": 2, "openai/gpt-oss-20b": 2 },
   },
   {
     id: "gemini", label: "Gemini", icon: "🔵", badge: "FREE", badgeColor: "rgba(59,130,246,0.12)", badgeBorder: "rgba(59,130,246,0.3)", badgeText: "#60a5fa",
@@ -44,6 +52,7 @@ export const AI_PROVIDERS: AIProviderConfig[] = [
     // replaced them. Keep this list in sync with that file's listModels().
     models: ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.1-flash-lite"],
     modelLabels: { "gemini-3.6-flash": "Gemini 3.6 Flash — FREE · Fast & smart", "gemini-3.8-flash": "Gemini 3.8 Flash — FREE · Newest, deepest", "gemini-3.1-flash-lite": "Gemini 3.1 Lite — FREE · Fastest (~2s)" },
+    modelQuality: { "gemini-3.6-flash": 2, "gemini-3.8-flash": 2, "gemini-3.1-flash-lite": 1 },
   },
   {
     // Was a hardcoded "16 FREE" string that drifted from reality: the real list below
@@ -55,6 +64,14 @@ export const AI_PROVIDERS: AIProviderConfig[] = [
     url: "https://openrouter.ai/keys", ph: "sk-or-…",
     models: OPENROUTER_FREE_MODELS.map(m => m.id),
     modelLabels: Object.fromEntries(OPENROUTER_FREE_MODELS.map(m => [m.id, `${m.name} — FREE`])),
+    modelQuality: {
+      "openrouter/auto": 3,
+      "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": 1,
+      "cohere/north-mini-code:free": 1,
+      "liquid/lfm-2.5-2.6b:free": 1,
+      "poolside/laguna-xs-2.1:free": 1,
+      "thinkingmachines/inkling-small:free": 1,
+    },
   },
   {
     id: "nvidia", label: "NVIDIA", icon: "🟢", badge: "FREE", badgeColor: "rgba(34,197,94,0.1)", badgeBorder: "rgba(34,197,94,0.25)", badgeText: "#4ade80",
@@ -67,6 +84,7 @@ export const AI_PROVIDERS: AIProviderConfig[] = [
     url: "https://platform.openai.com/api-keys", ph: "sk-…",
     models: ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-4o"],
     modelLabels: { "gpt-5.6-sol": "GPT-5.6 Sol — Flagship", "gpt-5.6-terra": "GPT-5.6 Terra — Balanced", "gpt-5.6-luna": "GPT-5.6 Luna — Fast", "gpt-4o": "GPT-4o — Legacy" },
+    modelQuality: { "gpt-5.6-sol": 3, "gpt-5.6-terra": 2, "gpt-5.6-luna": 2, "gpt-4o": 1 },
   },
   {
     id: "anthropic", label: "Anthropic", icon: "🟠", badge: "PAID", badgeColor: "rgba(217,119,6,0.12)", badgeBorder: "rgba(217,119,6,0.3)", badgeText: "#f59e0b",
@@ -76,12 +94,14 @@ export const AI_PROVIDERS: AIProviderConfig[] = [
     // file's listModels().
     models: ["claude-sonnet-5", "claude-opus-5", "claude-haiku-4-5-20251001", "claude-sonnet-5-5"],
     modelLabels: { "claude-sonnet-5": "Claude Sonnet 5 — Balanced", "claude-opus-5": "Claude Opus 5 — Most Capable", "claude-haiku-4-5-20251001": "Claude Haiku 4.5 — Fastest", "claude-sonnet-5-5": "Claude Sonnet 5.5 — Newest" },
+    modelQuality: { "claude-sonnet-5": 2, "claude-opus-5": 3, "claude-haiku-4-5-20251001": 2, "claude-sonnet-5-5": 2 },
   },
   {
     id: "grok", label: "Grok (xAI)", icon: "⬛", badge: "PAID", badgeColor: "rgba(255,255,255,0.1)", badgeBorder: "rgba(255,255,255,0.25)", badgeText: "#e5e7eb",
     url: "https://console.x.ai/", ph: "xai-…",
     models: ["grok-4.6", "grok-4.5", "grok-4.3"],
     modelLabels: { "grok-4.6": "Grok 4.6 — Latest", "grok-4.5": "Grok 4.5", "grok-4.3": "Grok 4.3" },
+    modelQuality: { "grok-4.6": 3, "grok-4.5": 2, "grok-4.3": 2 },
   },
 ];
 
@@ -218,6 +238,8 @@ export const ApiSetupPage: React.FC = () => {
   const [expanded, setExpanded]     = useState<string | null>(null);
   const [deepFocused, setDeepFocused] = useState(false);
   const [testStatus, setTestStatus] = useState<Record<string, { status: "idle" | "testing" | "valid" | "invalid"; message?: string }>>({});
+  // Progress of the model timing that follows a successful key test.
+  const [timing, setTiming] = useState<Record<string, string>>({});
 
   const hasDeepgram = !!deepgram.trim();
   const filledAI    = AI_PROVIDERS.filter(p => aiKeys[p.id]?.trim());
@@ -228,6 +250,18 @@ export const ApiSetupPage: React.FC = () => {
     if (filledAI.length > 0 && !aiKeys[activeProv]?.trim()) setActiveProv(filledAI[0].id);
   }, [JSON.stringify(aiKeys)]);
 
+  // Time a tiny prompt against every model of the provider and store the
+  // first-token times in settings.modelSpeed. The labels in the picker and the
+  // "fastest good" default both come from those measurements.
+  const timeModels = async (providerId: string, apiKey: string) => {
+    const p = AI_PROVIDERS.find(x => x.id === providerId);
+    if (!p) return;
+    const speed = await timeProviderModels(p, apiKey, (text) =>
+      setTiming(t => ({ ...t, [providerId]: text })),
+    );
+    applyFastestDefault(p, speed);
+  };
+
   const handleTestKey = async (providerId: string, apiKey: string) => {
     if (!apiKey.trim()) {
       setTestStatus(prev => ({ ...prev, [providerId]: { status: "invalid", message: "Enter an API key first" } }));
@@ -236,6 +270,7 @@ export const ApiSetupPage: React.FC = () => {
     setTestStatus(prev => ({ ...prev, [providerId]: { status: "testing" } }));
     const result = await testApiKey(providerId, apiKey, selModel[providerId]);
     setTestStatus(prev => ({ ...prev, [providerId]: result }));
+    if (result.status === "valid" && AI_PROVIDERS.some(p => p.id === providerId)) void timeModels(providerId, apiKey);
   };
 
   const handleSave = () => {
@@ -249,12 +284,21 @@ export const ApiSetupPage: React.FC = () => {
       }
     });
 
+    const activeP = AI_PROVIDERS.find(p => p.id === activeProv);
+    let model = selModel[activeProv] || activeP?.models[0] || "";
+    // Unless the user picked a model themselves, the default live model is
+    // the fastest measured one that is still a standard-quality model.
+    if (activeP && !settings.modelChosen?.[activeP.id]) {
+      const fastest = pickFastestGood(activeP.id, activeP.models, settings.modelSpeed, activeP.modelQuality);
+      if (fastest) model = fastest;
+    }
+
     updateSettings({
       deepgramApiKey: trimmedDeepgram,
       transcriptionEngine: "deepgram",
       apiKeys: updatedApiKeys,
       activeProvider: activeProv as any,
-      activeModel: selModel[activeProv] || AI_PROVIDERS.find(p => p.id === activeProv)?.models[0] || "",
+      activeModel: model,
       // Choosing a provider here re-activates it if it had been deactivated in Settings.
       disabledProviders: withoutDisabled(settings, activeProv),
     });
@@ -449,11 +493,28 @@ export const ApiSetupPage: React.FC = () => {
                         {hasKey && (
                           <select
                             value={selModel[p.id] || p.models[0]}
-                            onChange={e => setSelModel(m => ({ ...m, [p.id]: e.target.value }))}
+                            onChange={e => {
+                              const m = e.target.value;
+                              setSelModel(prev => ({ ...prev, [p.id]: m }));
+                              // Remember that this provider's model was chosen
+                              // by hand, so the fastest-good default leaves it alone.
+                              markModelChosen(p);
+                            }}
                             className="w-full text-[9.5px] font-semibold rounded-lg px-2 py-1.5 focus:outline-none cursor-pointer"
                             style={{ background: "#fff", border: `1px solid ${BORDER}`, color: INK }}
                           >
-                            {p.models.map(m => <option key={m} value={m}>{p.modelLabels[m] || m}</option>)}
+                            {/* Three speed bands once something has been measured. */}
+                            {(hasMeasurements(settings.modelSpeed, p.id, p.models)
+                              ? groupModelsByTier(p.models, p.modelQuality, settings.modelSpeed, p.id)
+                              : [{ label: "", models: p.models }]
+                            ).map(group => (
+                              <optgroup key={group.label || "all"} label={group.label}>
+                                {group.models.map(m => {
+                                  const ms = getModelSpeed(settings.modelSpeed, p.id, m);
+                                  return <option key={m} value={m}>{p.modelLabels[m] || m}{ms === null ? "" : ` · ${speedLabel(ms)}`}</option>;
+                                })}
+                              </optgroup>
+                            ))}
                           </select>
                         )}
 
@@ -473,6 +534,9 @@ export const ApiSetupPage: React.FC = () => {
                             </span>
                           )}
                         </div>
+                        {timing[p.id] && (
+                          <p className="text-[8px] font-bold mt-1" style={{ color: SUBTLE }}>⏱ {timing[p.id]}</p>
+                        )}
                       </motion.div>
                     )}
                   </div>

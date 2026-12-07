@@ -1,12 +1,12 @@
 import { app, BrowserWindow, Tray, Menu, nativeImage, screen, ipcMain, desktopCapturer, shell, protocol } from "electron";
 import { TRAY_ICON_16, TRAY_ICON_32 } from "./trayIcon";
 import path from "path";
-import { autoUpdater } from "electron-updater";
 import { registerHotkeys, unregisterHotkeys, type ShortcutAction } from "./hotkeys";
 import { registerIpcHandlers, getStoredShortcuts, getStoredWindowSize, setStoredWindowSize } from "./ipc";
 import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE, setWindowSize } from "./windowSize";
-import { applyStealthMode, removeStealthMode, safeguardVisibility } from "./stealth";
+import { applyStealthMode, removeStealthMode, safeguardVisibility, verifyStealthMode } from "./stealth";
 import { captureFullScreen } from "./capture";
+import { startMeetingDetection, type MeetingApp } from "./meetingDetect";
 
 // Last-resort backstop: an unhandled error (a stray EADDRINUSE, a destroyed-window
 // call, a rejected promise) is fatal to the whole app by default with zero
@@ -37,6 +37,18 @@ let pendingHotkeyConflict: ShortcutAction[] | null = null;
 // visible in Google Meet" leak). Kept at module scope so both the pre-warm call and
 // the request handler share the same cache.
 let cachedScreenSource: Electron.DesktopCapturerSource | null = null;
+// True once the screen source has been enumerated (and the exclusion
+// restored). Only then may the renderer start listening on its own.
+let audioReady = false;
+let currentMeeting: MeetingApp | null = null;
+
+function markAudioReady(): void {
+  if (audioReady) return;
+  audioReady = true;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("cloakiq:audio-ready");
+  }
+}
 let screenSourceWarmupPromise: Promise<void> | null = null;
 // Distinguishes "never attempted" from "attempted, genuinely came back empty"
 // — cachedScreenSource alone can't tell those apart (a resolved-but-empty
@@ -59,7 +71,11 @@ function warmScreenSource(): Promise<void> {
     // still self-heal by the next call, without ever risking a live capture
     // window during an actual screen share.
     desktopCapturer.getSources({ types: ["screen"] })
-      .then((sources) => { if (sources[0]) cachedScreenSource = sources[0]; })
+      .then((sources) => {
+        if (!sources[0]) return;
+        cachedScreenSource = sources[0];
+        markAudioReady();
+      })
       .catch(() => {});
     return Promise.resolve();
   }
@@ -76,6 +92,7 @@ function warmScreenSource(): Promise<void> {
     .getSources({ types: ["screen"] })
     .then((sources) => {
       cachedScreenSource = sources[0] ?? null;
+      if (cachedScreenSource) markAudioReady();
     })
     .catch(() => {
       cachedScreenSource = null;
@@ -90,11 +107,51 @@ function warmScreenSource(): Promise<void> {
   return screenSourceWarmupPromise;
 }
 
+// Read Windows' flag back and tell the renderer. The read-back never
+// switches stealth off; all it can do is apply the flag once more, once.
+function reportStealth(win: BrowserWindow): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    mainWindow.webContents.send("cloakiq:stealth-status", verifyStealthMode(win));
+  } catch {
+    // Best-effort: a window that is going away can refuse the send.
+  }
+}
+
 function enforceStealthOnWindow(win: BrowserWindow): void {
   if (!app.isPackaged) return;
-  win.on("show", () => { applyStealthMode(win); safeguardVisibility(win); });
-  win.on("focus", () => { applyStealthMode(win); safeguardVisibility(win); });
-  win.on("restore", () => { applyStealthMode(win); safeguardVisibility(win); });
+  const onSurface = (): void => { applyStealthMode(win); safeguardVisibility(win); reportStealth(win); };
+  win.on("show", onSurface);
+  win.on("focus", onSurface);
+  win.on("restore", onSurface);
+}
+
+// While the overlay is visible, confirm every 30 seconds that Windows
+// still has the exclusion on the window.
+setInterval(() => {
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) reportStealth(mainWindow);
+}, 30000);
+
+// Watch for meeting apps and tell the renderer when one starts or ends.
+// The renderer decides what to do (prompt, auto-start, offer to stop).
+function startMeetingWatch(): void {
+  if (process.platform !== "win32") return;
+  const stop = startMeetingDetection({
+    onChange: (apps) => {
+      const next = apps[0] ?? null;
+      const previous = currentMeeting;
+      currentMeeting = next;
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (next && next.id !== previous?.id) {
+        mainWindow.webContents.send("cloakiq:meeting-detected", { app: next.name, id: next.id, audioReady });
+      } else if (!next && previous) {
+        mainWindow.webContents.send("cloakiq:meeting-ended", { app: previous.name, id: previous.id });
+      }
+    },
+    // A failed listing just means this round is skipped.
+    onError: () => {},
+  });
+  app.on("before-quit", stop);
 }
 
 function createMainWindow(): BrowserWindow {
@@ -301,6 +358,7 @@ if (!gotTheLock) {
     // resolved screen source is safe to cache and reuse for the rest of the app session.
     mainWindow.webContents.session.setDisplayMediaRequestHandler((_req, cb) => {
       warmScreenSource().then(() => {
+        if (cachedScreenSource) markAudioReady();
         // audio: "loopback" — captures ALL system audio including Zoom, Meet, Teams
         // This is the key flag that makes cross-app audio capture work on Windows
         cb(cachedScreenSource ? { video: cachedScreenSource, audio: "loopback" } : {});
@@ -313,6 +371,11 @@ if (!gotTheLock) {
     // the window finish its initial show + first applyStealthMode() from
     // "ready-to-show" so the two stealth toggles don't race each other.
     setTimeout(() => warmScreenSource(), 2000);
+
+    // The renderer asks before starting on its own: has the screen source
+    // been warmed up (so nothing has to drop the capture exclusion mid-call)?
+    ipcMain.handle("cloakiq:audio-ready", () => audioReady);
+    startMeetingWatch();
 
     // IPC handlers
     ipcMain.handle("cloakiq:get-pending-hotkey-conflict", () => {
@@ -375,59 +438,6 @@ if (!gotTheLock) {
     // already fully covered by hotkeys.ts's registerMoveKeys()
     // (Ctrl+Up/Down/Left/Right global shortcuts).
 
-    // ── Auto Updater ────────────────────────────────────────────────────────
-    autoUpdater.autoDownload = false;
-    autoUpdater.autoInstallOnAppQuit = true;
-    autoUpdater.logger = require("electron-log");
-    (autoUpdater.logger as any).transports.file.level = "info";
-
-    autoUpdater.on("checking-for-update", () => {
-      console.log("[Updater] Checking for update...");
-    });
-    autoUpdater.on("update-available", (info) => {
-      const safeVersion = String(info.version).replace(/[^\w.-]/g, "");
-      console.log("[Updater] Update available:", safeVersion);
-      mainWindow?.webContents.send("cloakiq:update-available", safeVersion);
-    });
-    autoUpdater.on("update-not-available", (info) => {
-      const safeVersion = String(info.version).replace(/[^\w.-]/g, "");
-      console.log("[Updater] No update available. Current:", safeVersion);
-      mainWindow?.webContents.send("cloakiq:update-not-available");
-    });
-    autoUpdater.on("download-progress", (progress) => {
-      mainWindow?.webContents.send("cloakiq:update-progress", Math.round(progress.percent));
-    });
-    autoUpdater.on("update-downloaded", () => {
-      console.log("[Updater] Update downloaded!");
-      mainWindow?.webContents.send("cloakiq:update-downloaded");
-    });
-    autoUpdater.on("error", (err) => {
-      const safeMsg = String(err.message).replace(/[\r\n]/g, " ").slice(0, 200);
-      console.error("[Updater] Error:", safeMsg);
-      mainWindow?.webContents.send("cloakiq:update-error", safeMsg);
-    });
-
-    ipcMain.on("cloakiq:download-update", () => autoUpdater.downloadUpdate());
-    // quitAndInstall() with no args runs with isSilent=false — electron-updater's own
-    // docs say isForceRunAfter is IGNORED in that mode, so whether the app relaunches
-    // after installing was left entirely to the NSIS installer's own default UI flow
-    // (not guaranteed, and a second native installer window popping up after the app's
-    // own "Installing Update" animation above was confusing either way). isSilent=true
-    // actually honors isForceRunAfter, guaranteeing the app relaunches after installing
-    // instead of leaving the user to notice it never came back and start it by hand.
-    ipcMain.on("cloakiq:install-update", () => autoUpdater.quitAndInstall(true, true));
-    ipcMain.on("cloakiq:check-update", () => {
-      if (app.isPackaged) {
-        autoUpdater.checkForUpdates();
-      } else {
-        mainWindow?.webContents.send("cloakiq:update-error", "Auto-update only works in packaged app.");
-      }
-    });
-
-    // Check for updates 3 seconds after app ready
-    if (app.isPackaged) {
-      setTimeout(() => autoUpdater.checkForUpdates(), 3000);
-    }
   });
 
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });

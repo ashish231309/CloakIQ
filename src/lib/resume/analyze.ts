@@ -33,8 +33,8 @@ export interface ProviderInfo {
   provider: ProviderName;
   label: string;
   model: string;
-  /** Why this provider (undefined = the planned one). */
-  reason?: "vision" | "quota";
+  /** Why this provider (undefined = the intended one). */
+  reason?: "vision" | "quota" | "error";
 }
 
 export interface AnalyzeOptions {
@@ -129,7 +129,7 @@ interface Ctx {
 
 interface Answer {
   text: string;
-  /** The provider that actually produced the text (differs from the plan after a quota/vision fallback). */
+  /** The provider that actually produced the text (differs from the intended one after a quota/vision fallback). */
   used: ProviderInfo;
 }
 
@@ -165,6 +165,7 @@ async function callModel(ctx: Ctx, call: Call): Promise<Answer> {
         apiKey: keys[plan.provider],
         maxTokens: MAX_TOKENS,
         signal: ctl.signal,
+        userSignal: user,
         ...(call.image ? { base64Image: call.image, mimeType: "image/jpeg" } : {}),
       },
       keys,

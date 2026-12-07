@@ -7,10 +7,12 @@ import { AudioDiagnostics } from "../components/AudioDiagnostics";
 import { AI_PROVIDERS } from "./ApiSetupPage";
 import { activeProviderKey, isProviderDisabled } from "../lib/providerState";
 import { CloakLogo } from "../components/CloakLogo";
+import { NotesPanel } from "../components/NotesPanel";
+import { useNotesActions } from "../hooks/useNotes";
 
 // Light palette shared by every setup screen. Layout: greeting + readiness chips,
 // the one primary action (Start Interview), History, then a small tools grid
-// (audio test, settings). API keys, shortcuts and updates stay in Settings.
+// (audio test, settings). API keys and shortcuts stay in Settings.
 // Nothing here needs an account: the app opens straight into this screen.
 const INK = "#15162b";
 const SUBTLE = "#6b7280";
@@ -85,7 +87,8 @@ const ToolTile: React.FC<{ icon: React.ReactNode; title: string; desc: string; o
 );
 
 export const HomePage: React.FC = () => {
-  const { setAppScreen, settings, setSavedProfile } = useStore();
+  const { setAppScreen, settings, setSavedProfile, notes } = useStore();
+  const { regenerate: regenerateNotes, clear: clearNotes } = useNotesActions();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyCount, setHistoryCount] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -222,6 +225,13 @@ export const HomePage: React.FC = () => {
               <span className="text-[14px] font-bold">Start Interview</span>
             </motion.button>
           </motion.div>
+
+          {/* The AI notes for the call that just ended. */}
+          {notes.status !== "idle" && (
+            <motion.div variants={ITEM}>
+              <NotesPanel notes={notes} onRegenerate={() => { void regenerateNotes(); }} onClear={clearNotes} />
+            </motion.div>
+          )}
 
           {/* History */}
           <motion.div variants={ITEM} className="grid grid-cols-1 gap-2">

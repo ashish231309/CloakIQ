@@ -4,10 +4,6 @@ contextBridge.exposeInMainWorld("cloakiq", {
   // Open URL in system browser (Chrome etc)
   openExternal: (url: string): void => ipcRenderer.send("cloakiq:open-external", url),
 
-  // System Audio source fetcher
-  getDesktopSources: (): Promise<{id: string, name: string}[]> =>
-    ipcRenderer.invoke("cloakiq:get-desktop-sources"),
-
   // Mouse click-through control
   enableMouse: (): void => ipcRenderer.send("cloakiq:enable-mouse"),
   disableMouse: (): void => ipcRenderer.send("cloakiq:disable-mouse"),
@@ -42,6 +38,36 @@ contextBridge.exposeInMainWorld("cloakiq", {
   getHistory: (): Promise<any[]> => ipcRenderer.invoke("cloakiq:get-history"),
   saveHistory: (history: any[]): Promise<void> =>
     ipcRenderer.invoke("cloakiq:save-history", history),
+
+  // Transcript export (writes to Downloads, no native dialog)
+  exportTranscript: (fileName: string, content: string): Promise<{ ok: boolean; path?: string; error?: string }> =>
+    ipcRenderer.invoke("cloakiq:export-transcript", { fileName, content }),
+
+  // Meeting detection and the audio-ready gate.
+  getAudioReady: (): Promise<boolean> => ipcRenderer.invoke("cloakiq:audio-ready"),
+  onAudioReady: (cb: () => void): (() => void) => {
+    const listener = (): void => cb();
+    ipcRenderer.on("cloakiq:audio-ready", listener);
+    return () => ipcRenderer.removeListener("cloakiq:audio-ready", listener);
+  },
+  onMeetingDetected: (cb: (meeting: { app: string; id: string; audioReady: boolean }) => void): (() => void) => {
+    const listener = (_: any, meeting: { app: string; id: string; audioReady: boolean }): void => cb(meeting);
+    ipcRenderer.on("cloakiq:meeting-detected", listener);
+    return () => ipcRenderer.removeListener("cloakiq:meeting-detected", listener);
+  },
+  onMeetingEnded: (cb: (meeting: { app: string; id: string }) => void): (() => void) => {
+    const listener = (_: any, meeting: { app: string; id: string }): void => cb(meeting);
+    ipcRenderer.on("cloakiq:meeting-ended", listener);
+    return () => ipcRenderer.removeListener("cloakiq:meeting-ended", listener);
+  },
+
+  // The stealth read-back: what Windows reports for the overlay window.
+  getStealthStatus: (): Promise<any> => ipcRenderer.invoke("cloakiq:stealth-status"),
+  onStealthStatus: (cb: (status: any) => void): (() => void) => {
+    const listener = (_: any, status: any): void => cb(status);
+    ipcRenderer.on("cloakiq:stealth-status", listener);
+    return () => ipcRenderer.removeListener("cloakiq:stealth-status", listener);
+  },
 
   // Profile persistence
   getSavedProfile: (): Promise<any> => ipcRenderer.invoke("cloakiq:get-saved-profile"),
@@ -105,36 +131,6 @@ contextBridge.exposeInMainWorld("cloakiq", {
     ipcRenderer.on("cloakiq:next-question-page", listener);
     return () => ipcRenderer.removeListener("cloakiq:next-question-page", listener);
   },
-
-  // Auto updater
-  onUpdateAvailable: (cb: (version: string) => void): (() => void) => {
-    const listener = (_: any, version: string): void => cb(version);
-    ipcRenderer.on("cloakiq:update-available", listener);
-    return () => ipcRenderer.removeListener("cloakiq:update-available", listener);
-  },
-  onUpdateProgress: (cb: (percent: number) => void): (() => void) => {
-    const listener = (_: any, percent: number): void => cb(percent);
-    ipcRenderer.on("cloakiq:update-progress", listener);
-    return () => ipcRenderer.removeListener("cloakiq:update-progress", listener);
-  },
-  onUpdateDownloaded: (cb: () => void): (() => void) => {
-    const listener = (): void => cb();
-    ipcRenderer.on("cloakiq:update-downloaded", listener);
-    return () => ipcRenderer.removeListener("cloakiq:update-downloaded", listener);
-  },
-  onUpdateNotAvailable: (cb: () => void): (() => void) => {
-    const listener = (): void => cb();
-    ipcRenderer.on("cloakiq:update-not-available", listener);
-    return () => ipcRenderer.removeListener("cloakiq:update-not-available", listener);
-  },
-  onUpdateError: (cb: (msg: string) => void): (() => void) => {
-    const listener = (_: any, msg: string): void => cb(msg);
-    ipcRenderer.on("cloakiq:update-error", listener);
-    return () => ipcRenderer.removeListener("cloakiq:update-error", listener);
-  },
-  downloadUpdate: (): void => ipcRenderer.send("cloakiq:download-update"),
-  installUpdate: (): void => ipcRenderer.send("cloakiq:install-update"),
-  checkForUpdates: (): void => ipcRenderer.send("cloakiq:check-update"),
 
   // NVIDIA API proxy
   nvidiaApiCall: (apiKey: string, body: any): Promise<{ ok: boolean; status: number; data: string }> =>

@@ -1,6 +1,6 @@
 {
   "name": "cloakiq",
-  "version": "3.5.2",
+  "version": "4.0.0",
   "description": "CloakIQ - a private, account-free AI interview assistant for Windows",
   "main": "./out/main/index.js",
   "author": "Ashish Kumar",
@@ -9,14 +9,16 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "test": "node scripts/run-tests.mjs",
+    "test:smoke": "node scripts/smoke.mjs",
+    "check:stealth": "node scripts/check-stealth.mjs",
+    "check": "npm run typecheck && npm test && npm run test:smoke && npm run build && npm run check:stealth",
     "preview": "electron-vite preview",
     "package": "electron-builder --config electron-builder.yml",
     "dist": "electron-vite build && electron-builder --config electron-builder.yml"
   },
   "dependencies": {
-    "electron-log": "^5.4.3",
     "electron-store": "^8.2.0",
-    "electron-updater": "^6.8.3",
     "framer-motion": "^11.15.0",
     "koffi": "^2.15.1",
     "react": "^18.3.1",
@@ -29,6 +31,8 @@
     "zustand": "^5.0.2"
   },
   "devDependencies": {
+    "@fontsource-variable/inter-tight": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@types/react-syntax-highlighter": "^15.5.13",
@@ -38,6 +42,7 @@
     "electron": "^28.3.3",
     "electron-builder": "^25.1.8",
     "electron-vite": "^2.3.0",
+    "jsdom": "^25.0.1",
     "jszip": "^3.10.2",
     "mammoth": "^1.13.0",
     "pdfjs-dist": "4.10.38",

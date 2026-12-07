@@ -1,8 +1,22 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Space+Grotesk:wght@400;500;600;700&display=swap');
+/* The fonts are bundled with the app. Nothing is fetched from a
+   third party at start-up, so the overlay works offline and makes no request
+   that could be noticed. */
+@import "@fontsource-variable/inter-tight";
+@import "@fontsource-variable/jetbrains-mono";
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+:root {
+  --font-sans: 'Inter Tight Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+  /* Lime 500 — the one accent colour of the overlay. */
+  --accent: oklch(76.8% .233 130.85);
+  --radius-window: 20px;
+  --radius-card: 16px;
+  --radius-button: 24px;
+}
 
 /* ═══════════════════════════════════════════════════════════════════
    CLOAKIQ — Premium Design System v2.0
@@ -24,9 +38,16 @@
   }
 
   body {
-    font-family: 'Inter', 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    /* 14 px base; everything in the overlay is sized from it. */
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  code, pre, kbd {
+    font-family: var(--font-mono);
   }
 
   /* ── Premium Scrollbar ── */
@@ -39,12 +60,12 @@
   }
 
   ::-webkit-scrollbar-thumb {
-    background: rgba(139, 92, 246, 0.25);
+    background: rgba(255, 255, 255, 0.14);
     border-radius: 4px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(139, 92, 246, 0.45);
+    background: rgba(255, 255, 255, 0.26);
   }
 }
 
@@ -330,4 +351,48 @@
     from { transform: translateY(10px); opacity: 0; }
     to { transform: translateY(0); opacity: 1; }
   }
+}
+
+/* Answer text size. The answer body sets the size (12 / 16 / 20 / 24 px);
+   everything inside is sized in em so the whole answer scales with it. These
+   selectors are more specific than the Tailwind text-size utilities they
+   override, so the answer never stays at its built-in size. */
+.answer-text { overflow-wrap: anywhere; }
+.answer-text p,
+.answer-text li,
+.answer-text blockquote { font-size: 1em; }
+.answer-text h1 { font-size: 1.3em; }
+.answer-text h2 { font-size: 1.15em; }
+.answer-text h3 { font-size: 1.08em; }
+.answer-text code { font-size: 0.92em; }
+
+/* The bullet of an answer list, in the accent colour. */
+.answer-bullet::before {
+  content: "•";
+  color: var(--accent);
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+/* The range slider in the bottom bar: a thin neutral track, accent fill. */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 2px;
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 2px;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--accent);
 }

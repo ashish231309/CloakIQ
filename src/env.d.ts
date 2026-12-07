@@ -9,10 +9,20 @@ interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
 
+/** What the main process read back from Windows. */
+interface StealthStatus {
+  supported: boolean;
+  contentProtection: boolean;
+  affinity: number | null;
+  verified: boolean;
+  state: "verified" | "unverified" | "unreadable" | "unsupported";
+  detail: string;
+  checkedAt: number;
+}
+
 interface Window {
   cloakiq: {
     openExternal: (url: string) => void;
-    getDesktopSources: () => Promise<{ id: string; name: string }[]>;
     enableMouse: () => void;
     disableMouse: () => void;
     hide: () => void;
@@ -27,6 +37,15 @@ interface Window {
     setSize: (width: number, height: number) => void;
     getHistory: () => Promise<any[]>;
     saveHistory: (history: any[]) => Promise<void>;
+    exportTranscript: (fileName: string, content: string) => Promise<{ ok: boolean; path?: string; error?: string }>;
+    /** True once the main process has warmed the screen source. */
+    getAudioReady: () => Promise<boolean>;
+    onAudioReady: (cb: () => void) => () => void;
+    onMeetingDetected: (cb: (meeting: { app: string; id: string; audioReady: boolean }) => void) => () => void;
+    onMeetingEnded: (cb: (meeting: { app: string; id: string }) => void) => () => void;
+    /** The most recent stealth read-back; null until the first check. */
+    getStealthStatus: () => Promise<StealthStatus | null>;
+    onStealthStatus: (cb: (status: StealthStatus) => void) => () => void;
     getSavedProfile: () => Promise<any>;
     saveProfile: (profile: any) => Promise<void>;
     getPendingHotkeyConflict: () => Promise<string[] | null>;
@@ -39,14 +58,6 @@ interface Window {
     onManualSend: (cb: () => void) => () => void;
     onPrevQuestion: (cb: () => void) => () => void;
     onNextQuestionPage: (cb: () => void) => () => void;
-    onUpdateAvailable: (cb: (version: string) => void) => () => void;
-    onUpdateProgress: (cb: (percent: number) => void) => () => void;
-    onUpdateDownloaded: (cb: () => void) => () => void;
-    onUpdateNotAvailable: (cb: () => void) => () => void;
-    onUpdateError: (cb: (msg: string) => void) => () => void;
-    checkForUpdates: () => void;
-    downloadUpdate: () => void;
-    installUpdate: () => void;
     nvidiaApiCall: (apiKey: string, body: any) => Promise<{ ok: boolean; status: number; data: string }>;
     nvidiaTestKey: (apiKey: string) => Promise<{ ok: boolean; status: number; data: string }>;
     anthropicApiCall: (apiKey: string, body: any) => Promise<{ ok: boolean; status: number; data: string }>;

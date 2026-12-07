@@ -1,5 +1,8 @@
-import { ipcMain, desktopCapturer } from "electron";
+import { app, ipcMain } from "electron";
+import fs from "fs";
+import path from "path";
 import { captureFullScreen } from "./capture";
+import { getStealthStatus } from "./stealth";
 import { updateHotkeys, DEFAULT_SHORTCUTS, type ShortcutBindings } from "./hotkeys";
 import Store from "electron-store";
 import https from "https";
@@ -49,21 +52,6 @@ export function getStoredShortcuts(): ShortcutBindings {
 }
 
 export function registerIpcHandlers(): void {
-  // Desktop sources for system audio capture
-  ipcMain.handle("cloakiq:get-desktop-sources", async () => {
-    try {
-      const sources = await desktopCapturer.getSources({
-        types: ["screen"],
-        fetchWindowIcons: false,
-      });
-      // Return all screen sources — renderer picks the first one for audio loopback
-      return sources.map((s) => ({ id: s.id, name: s.name }));
-    } catch (error) {
-      console.error("Failed to get desktop sources:", error);
-      throw error;
-    }
-  });
-
   // Full-screen capture
   ipcMain.handle("cloakiq:capture-fullscreen", async () => {
     try {
@@ -76,6 +64,9 @@ export function registerIpcHandlers(): void {
 
   // Legacy capture handlers (kept for compatibility)
   // Keyboard shortcuts
+  // The most recent stealth read-back (null until the first check).
+  ipcMain.handle("cloakiq:stealth-status", () => getStealthStatus());
+
   ipcMain.handle("cloakiq:get-shortcuts", () => getStoredShortcuts());
 
   ipcMain.handle("cloakiq:update-shortcuts", (_event, bindings: ShortcutBindings) => {
@@ -131,6 +122,22 @@ export function registerIpcHandlers(): void {
     // Fix: validate history is an array and cap at 30 items to keep store JSON lightweight
     if (Array.isArray(history)) {
       store.set("history", history.slice(0, 30));
+    }
+  });
+
+  // Transcript export. Writes straight to the user's Downloads folder
+  // with a generated name: no native save dialog, because a system dialog is a
+  // window the capture exclusion does not cover.
+  ipcMain.handle("cloakiq:export-transcript", async (_event, payload: { fileName?: unknown; content?: unknown }) => {
+    try {
+      const raw = typeof payload?.fileName === "string" ? payload.fileName : "";
+      const base = raw.replace(/[^a-zA-Z0-9._-]/g, "-").replace(/-{2,}/g, "-").replace(/^[-.]+/, "").slice(0, 120);
+      const name = base ? (base.toLowerCase().endsWith(".txt") ? base : `${base}.txt`) : "CloakIQ-transcript.txt";
+      const target = path.join(app.getPath("downloads"), name);
+      await fs.promises.writeFile(target, String(payload?.content ?? ""), "utf8");
+      return { ok: true, path: target };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
   });
 

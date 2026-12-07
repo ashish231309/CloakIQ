@@ -5,10 +5,12 @@ import { NvidiaProvider } from "./nvidia";
 import { OpenAIProvider } from "./openai";
 import { AnthropicProvider } from "./anthropic";
 import { GrokProvider } from "./grok";
-import type { AIProvider, AIRequestOptions } from "./types";
-import { isRateLimitError } from "./types";
+import type { AIProvider, AIRequestOptions, ProviderName } from "./types";
+import { isRateLimitError, apiErrorStatus } from "./types";
+import { failureFingerprint, isStickyStatus, isUnhealthy, markUnhealthy } from "./health";
+import { getModelSpeed, providerSpeed, type ModelSpeed } from "./speed";
 
-export type ProviderName = "groq" | "gemini" | "openrouter" | "nvidia" | "openai" | "anthropic" | "grok";
+export type { ProviderName } from "./types";
 
 const providers: Record<ProviderName, AIProvider> = {
   groq:        new GroqProvider(),
@@ -39,103 +41,410 @@ const FALLBACK_ORDER: ProviderName[] = ["gemini", "groq", "openrouter", "nvidia"
 // Groq and NVIDIA have no vision-capable model — both already degrade
 // gracefully (see groq.ts/nvidia.ts) rather than erroring, but falling back
 // to a screenshot-blind provider for a Screen Analysis answer is a worse
-// answer than falling back to one that can actually see the image. Used to
-// push those two to the end of the order specifically when the request
-// carries an image.
+// answer than falling back to one that can actually see the image. For a
+// request that carries an image, every provider that CAN see it is tried
+// before any that cannot.
 const VISION_INCAPABLE: ReadonlySet<ProviderName> = new Set(["groq", "nvidia"]);
+
+/** Which provider and model a request was actually handed to. */
+export interface AttemptInfo {
+  provider: ProviderName;
+  model: string;
+  /** 0 for the chosen provider, 1+ for each stand-in after it. */
+  attempt: number;
+}
 
 export interface FallbackEvent {
   from: ProviderName;
   to: ProviderName;
   // "vision": the chosen provider has no vision model at all, so a screenshot
   // was rerouted to one that can actually see it, BEFORE any request was even
-  // sent. "quota": the chosen provider was tried, hit a real 429, and a
-  // different configured provider picked up that same request instead.
-  reason: "vision" | "quota";
+  // sent. "quota": the provider that was tried hit a 429. "error": any other
+  // failure (server error, bad key, model gone, network, timeout).
+  reason: "vision" | "quota" | "error";
+  // The failure that caused the switch (absent for a vision reroute).
+  message?: string;
+  status?: number;
+}
+
+/** Thrown when every candidate failed. The first line is the first failure —
+ *  the root cause the user actually needs to see — and the rest are listed
+ *  after it. */
+export class AllProvidersFailedError extends Error {
+  readonly failures: { name: ProviderName; message: string; status?: number }[];
+
+  constructor(failures: { name: ProviderName; message: string; status?: number }[], onlyOneConfigured: boolean) {
+    const first = failures[0];
+    const others = failures.slice(1).map((f) => `${f.name}: ${oneLine(f.message)}`);
+    const lines = [first.message];
+    if (others.length) lines.push(`Also tried — ${others.join(" · ")}`);
+    if (onlyOneConfigured) {
+      lines.push("No other provider is configured — add a second API key in Settings to enable automatic fallback.");
+    }
+    super(lines.join("\n"));
+    this.name = "AllProvidersFailedError";
+    this.failures = failures;
+  }
+}
+
+function oneLine(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > 140 ? `${flat.slice(0, 139)}…` : flat;
+}
+
+/** Short, key-free description of a failure for the switch notice. */
+export function describeFailure(event: FallbackEvent): string {
+  const label = event.from.charAt(0).toUpperCase() + event.from.slice(1);
+  if (event.reason === "quota") return `${label} hit a rate limit`;
+  if (event.status === 0) return `${label} could not be reached`;
+  if (event.status) return `${label} error ${event.status}`;
+  return `${label} failed`;
 }
 
 /**
- * Streams from `primaryName`, with two distinct, narrow reasons a different
- * already-configured provider might answer instead:
+ * Streams from `primaryName` and, when that provider cannot answer, from the
+ * next provider the user has already configured a key for.
  *
- * 1. VISION RESCUE — Groq and NVIDIA have no vision-capable model at all. Asking
- *    one of them to look at a screenshot isn't an error it can fail loudly on:
- *    both providers quietly tell the model "you can't see images," and the
- *    model dutifully answers "I can't view the screenshot, please describe
- *    it" — a real, successfully-streamed response that the catch-based retry
- *    below never triggers on, since nothing threw. If the user's chosen
- *    provider can't see and they've configured ANY provider that can, that
- *    one is tried FIRST for this one request — this runs regardless of the
- *    auto-switch-on-quota toggle below, since it isn't a quota workaround,
- *    it's the only way Screen Analysis can function at all with that provider.
+ * A different provider answers in exactly two situations:
  *
- * 2. QUOTA FALLBACK — only on an actual rate-limit/quota (429) response, never
- *    on any other kind of failure like an invalid key — retries the SAME
- *    request against the next already-configured provider.
+ * 1. VISION RESCUE — Groq and NVIDIA have no vision-capable model at all.
+ *    Asking one of them to look at a screenshot isn't an error it can fail
+ *    loudly on: both providers quietly tell the model "you can't see images,"
+ *    and the model dutifully answers "I can't view the screenshot, please
+ *    describe it" — a real, successfully-streamed response that no catch-based
+ *    retry ever triggers on, since nothing threw. When the request carries an
+ *    image, every configured provider that can see is tried before any that
+ *    cannot. This runs regardless of the auto-switch setting, since it isn't
+ *    an error workaround: it is the only way Screen Analysis can function at
+ *    all with a screenshot-blind provider.
+ *
+ * 2. ERROR FALLBACK — any failure before the first token (rate limit, server
+ *    error, bad key, model gone, network, timeout) moves to the next
+ *    configured provider, when the auto-switch setting is on. Two things are
+ *    never retried elsewhere: a failure after text has already been shown
+ *    (restarting would duplicate what is on screen) and a cancel by the user
+ *    (`options.userSignal`).
  *
  * Neither ever touches settings.activeProvider: both are one-off substitutions
  * for this single answer only, so the next question still tries the user's
- * actual chosen provider first. Both always report the switch via onFallback
- * so the UI can tell the user what happened instead of hiding it — this is
- * deliberately narrower than the earlier "silent Groq fallback" bug (fixed in
- * v3.4.0), which substituted providers unconditionally and silently.
+ * actual chosen provider first. Every switch is reported through onFallback
+ * the moment the next provider is chosen, so the UI can tell the user what
+ * happened instead of hiding it — this is deliberately not the "silent Groq
+ * fallback" bug (fixed in v3.4.0), which substituted providers silently.
+ *
+ * A provider that failed with 401, 403 or 404 is remembered as unhealthy for
+ * ten minutes (see health.ts) and sorted behind the healthy ones, so later
+ * answers go straight to a provider that works.
  */
+/**
+ * The order providers are tried in for one request: the chosen provider first,
+ * then — if auto-switch is on — every other configured provider, with a
+ * screenshot-capable provider always ahead of a blind one and a provider that
+ * recently failed with a sticky status (401/403/404) moved to the back.
+ *
+ * Among the stand-ins, the measured first-token time decides the order:
+ * the fastest configured provider answers first. The number used is the one
+ * measured for the model the stand-in would actually use (its first listed
+ * model), then — if that model has not been measured — the provider's fastest
+ * measured model; a provider with no measurement at all goes after the
+ * measured ones and keeps the default order. Speed never overrides health,
+ * vision or the user's own choice of provider.
+ */
+export function candidateOrder(
+  primaryName: ProviderName,
+  options: AIRequestOptions,
+  apiKeys: Record<string, string>,
+  enabled: boolean,
+  modelSpeed?: ModelSpeed,
+): ProviderName[] {
+  const hasImage = !!options.base64Image;
+  const isConfigured = (name: ProviderName) => !!apiKeys[name]?.trim();
+
+  // The chosen provider first; then, if auto-switch is on, every other
+  // configured provider. With auto-switch off the only exception is the
+  // vision rescue below.
+  const others = FALLBACK_ORDER.filter((name) => name !== primaryName && isConfigured(name));
+  // Measured first-token time decides the order among the stand-ins; a
+  // provider without a measurement goes after the measured ones. The sort is
+  // stable, so equal (or missing) times keep the default order.
+  if (modelSpeed) {
+    const speedOf = (name: ProviderName) =>
+      getModelSpeed(modelSpeed, name, getProvider(name).listModels()[0])
+      ?? providerSpeed(modelSpeed, name)
+      ?? Number.MAX_SAFE_INTEGER;
+    others.sort((a, b) => speedOf(a) - speedOf(b));
+  }
+  let candidates: ProviderName[] = [primaryName];
+  if (enabled) {
+    candidates.push(...others);
+  } else if (hasImage && VISION_INCAPABLE.has(primaryName)) {
+    candidates.push(...others.filter((name) => !VISION_INCAPABLE.has(name)));
+  }
+  if (hasImage) {
+    // Every provider that can see the screenshot goes before every provider
+    // that cannot. The chosen provider keeps its place at the head of its own
+    // group, so it is still first whenever it can see.
+    const vision = candidates.filter((name) => !VISION_INCAPABLE.has(name));
+    const blind = candidates.filter((name) => VISION_INCAPABLE.has(name));
+    candidates = [...vision, ...blind];
+  }
+  // Unhealthy providers go last rather than being dropped: the next answers
+  // no longer pay their doomed request first, but they remain a last resort
+  // when nothing else answers.
+  if (candidates.length > 1) {
+    const fingerprint = (name: ProviderName) => {
+      const model = name === primaryName ? options.model : getProvider(name).listModels()[0];
+      return failureFingerprint(apiKeys[name] ?? "", model);
+    };
+    const healthy = candidates.filter((name) => !isUnhealthy(name, fingerprint(name)));
+    const sick = candidates.filter((name) => isUnhealthy(name, fingerprint(name)));
+    candidates = [...healthy, ...sick];
+  }
+  return candidates;
+}
+
 export async function* streamWithFallback(
   primaryName: ProviderName,
   options: AIRequestOptions,
   apiKeys: Record<string, string>,
   enabled: boolean,
   onFallback?: (event: FallbackEvent) => void,
+  /** Measured first-token time per model in ms, keyed "provider:model"
+   * Stand-ins without a measurement keep the default order. */
+  modelSpeed?: ModelSpeed,
+  /** Called for every provider a request is handed to, before it is sent. */
+  onAttempt?: (info: AttemptInfo) => void,
 ): AsyncGenerator<string> {
   const hasImage = !!options.base64Image;
-  const isConfigured = (name: ProviderName) => !!apiKeys[name]?.trim();
+  const candidates = candidateOrder(primaryName, options, apiKeys, enabled, modelSpeed);
+  const configuredCount = candidates.length;
 
-  let candidates: ProviderName[] = [primaryName];
-  let visionRescue: ProviderName | null = null;
-
-  if (hasImage && VISION_INCAPABLE.has(primaryName)) {
-    visionRescue = FALLBACK_ORDER.find(
-      (name) => name !== primaryName && !VISION_INCAPABLE.has(name) && isConfigured(name),
-    ) ?? null;
-    // No vision-capable provider configured at all — nothing to rescue with,
-    // fall through to the primary anyway (same as before this fix existed).
-    if (visionRescue) candidates = [visionRescue, primaryName];
+  // A vision reroute is announced before the first request goes out.
+  if (hasImage && VISION_INCAPABLE.has(primaryName) && candidates[0] !== primaryName) {
+    onFallback?.({ from: primaryName, to: candidates[0], reason: "vision" });
   }
 
-  if (enabled) {
-    const rest = FALLBACK_ORDER.filter((name) => !candidates.includes(name) && isConfigured(name));
-    if (hasImage) {
-      rest.sort((a, b) => Number(VISION_INCAPABLE.has(a)) - Number(VISION_INCAPABLE.has(b)));
-    }
-    candidates.push(...rest);
-  }
+  const failures: { name: ProviderName; message: string; status?: number }[] = [];
 
   for (let i = 0; i < candidates.length; i++) {
     const name = candidates[i];
     const provider = getProvider(name);
     // The primary keeps the user's chosen model; anyone else standing in for
-    // it (vision rescue or quota fallback) has no "chosen" model for this
-    // session, so use its own first listed model — always a known-working
-    // default (see each provider's listModels()). Checked by NAME, not index
-    // 0, since a vision rescue can push the true primary to a later position.
+    // it has no "chosen" model for this session, so use its own first listed
+    // model — always a known-working default (see each provider's
+    // listModels()). Checked by NAME, not index 0, since a vision reroute can
+    // push the true primary to a later position.
     const isPrimary = name === primaryName;
     const model = isPrimary ? options.model : provider.listModels()[0];
     let yieldedAny = false;
+    onAttempt?.({ provider: name, model, attempt: i });
     try {
       const stream = provider.streamSolution({ ...options, apiKey: apiKeys[name], model });
       for await (const chunk of stream) {
         yieldedAny = true;
         yield chunk;
       }
-      if (!isPrimary) onFallback?.({ from: primaryName, to: name, reason: name === visionRescue ? "vision" : "quota" });
-      return;
+      return; // answered
     } catch (err) {
-      const isLast = i === candidates.length - 1;
-      // A real (non-quota) error, or a quota error with nothing left to fall
-      // back to, or an error after output already started (would duplicate
-      // text if retried) — surface it instead of silently trying more.
-      if (yieldedAny || !isRateLimitError(err) || isLast) throw err;
+      // Text is already on screen: restarting elsewhere would duplicate it.
+      if (yieldedAny) throw err;
+      // The user stopped this answer (Stop, a new question, a tab change):
+      // nothing else should answer in their place.
+      if (options.userSignal?.aborted) throw err;
+
+      const message = err instanceof Error ? err.message : String(err);
+      const status = apiErrorStatus(err);
+      failures.push({ name, message, status });
+      if (isStickyStatus(status)) {
+        markUnhealthy(name, failureFingerprint(apiKeys[name] ?? "", model));
+      }
+
+      const next = candidates[i + 1];
+      if (!next) {
+        throw new AllProvidersFailedError(failures, configuredCount === 1);
+      }
+      onFallback?.({
+        from: name,
+        to: next,
+        reason: isRateLimitError(err) ? "quota" : "error",
+        message,
+        status,
+      });
     }
+  }
+}
+
+export interface HedgeOptions {
+  onFallback?: (event: FallbackEvent) => void;
+  modelSpeed?: ModelSpeed;
+  onAttempt?: (info: AttemptInfo) => void;
+  /** Start a second request when no first token has arrived after this many
+   *  milliseconds. Default 3000. */
+  hedgeAfterMs?: number;
+  /** A second request was started. */
+  onHedge?: (info: AttemptInfo) => void;
+  /** The request that produced the first token won; the other was aborted. */
+  onWinner?: (info: AttemptInfo & { hedged: boolean }) => void;
+}
+
+type RaceItem = { racer: 0 | 1; value?: string; error?: unknown; done?: boolean };
+
+function combineSignals(a: AbortSignal | undefined, b: AbortSignal): AbortSignal {
+  return a ? AbortSignal.any([a, b]) : b;
+}
+
+/**
+ * Caps the wait when the chosen provider is slow.
+ *
+ * The normal request goes out through streamWithFallback. If no first token
+ * has arrived after `hedgeAfterMs` (3 s by default), a second, identical
+ * request is started — to the next provider in the candidate order when one is
+ * configured, otherwise to the same provider — and whichever produces a token
+ * first wins; the other is aborted at that moment. Text from the loser is
+ * never shown, so an answer can never contain two interleaved texts.
+ *
+ * A failure is not hedged: once the first request has failed, the fallback
+ * chain is already doing the retrying and a second racer would only double the
+ * load. Only the caller decides where hedging applies (live and screen
+ * answers, never chat or follow-ups).
+ */
+export async function* streamWithHedge(
+  primaryName: ProviderName,
+  options: AIRequestOptions,
+  apiKeys: Record<string, string>,
+  enabled: boolean,
+  cfg: HedgeOptions = {},
+): AsyncGenerator<string> {
+  const hedgeAfterMs = cfg.hedgeAfterMs ?? 3000;
+  const order = candidateOrder(primaryName, options, apiKeys, enabled, cfg.modelSpeed);
+  // The next provider that can actually take this request — a screenshot is
+  // never hedged to a provider that cannot see it. When nothing else qualifies
+  // the hedge repeats whatever the first request is using.
+  const canTake = (name: ProviderName) => !options.base64Image || !VISION_INCAPABLE.has(name);
+  const hedgeName: ProviderName = order.slice(1).find(canTake) ?? order[0] ?? primaryName;
+  const hedgeModel = hedgeName === primaryName ? options.model : getProvider(hedgeName).listModels()[0];
+
+  const ctrlA = new AbortController();
+  const ctrlB = new AbortController();
+
+  const queue: RaceItem[] = [];
+  let wake: (() => void) | null = null;
+  const push = (item: RaceItem) => {
+    queue.push(item);
+    const w = wake;
+    wake = null;
+    w?.();
+  };
+
+  let winner: -1 | 0 | 1 = -1;
+  const finished: [boolean, boolean] = [false, false];
+  let startedB = false;
+  let firstError: unknown = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  // The latest attempt of racer A, so the winner report knows what A was on.
+  let attemptA: AttemptInfo = { provider: primaryName, model: options.model, attempt: 0 };
+
+  const stopTimer = () => {
+    if (timer) { clearTimeout(timer); timer = null; }
+  };
+
+  const startB = () => {
+    if (startedB || finished[0] || winner !== -1) return;
+    startedB = true;
+    const info: AttemptInfo = { provider: hedgeName, model: hedgeModel, attempt: 1 };
+    cfg.onHedge?.(info);
+    void pump(1);
+  };
+
+  const pump = (r: 0 | 1): Promise<void> => {
+    const stream = r === 0
+      ? streamWithFallback(
+          primaryName,
+          {
+            ...options,
+            signal: combineSignals(options.signal, ctrlA.signal),
+            // Aborting the loser must not make its chain fall back elsewhere.
+            userSignal: combineSignals(options.userSignal, ctrlA.signal),
+          },
+          apiKeys,
+          enabled,
+          (event) => {
+            // A failure is a fallback, not a hedge. (A vision reroute is not a
+            // failure — it happens before anything is sent.)
+            if (event.reason !== "vision") stopTimer();
+            cfg.onFallback?.(event);
+          },
+          cfg.modelSpeed,
+          (info) => { attemptA = info; cfg.onAttempt?.(info); },
+        )
+      : getProvider(hedgeName).streamSolution({
+          ...options,
+          apiKey: apiKeys[hedgeName],
+          model: hedgeModel,
+          signal: combineSignals(options.signal, ctrlB.signal),
+        });
+    return (async () => {
+      try {
+        for await (const chunk of stream) push({ racer: r, value: chunk });
+        finished[r] = true;
+        push({ racer: r, done: true });
+      } catch (err) {
+        finished[r] = true;
+        push({ racer: r, error: err });
+      }
+    })();
+  };
+
+  timer = setTimeout(startB, hedgeAfterMs);
+  void pump(0);
+
+  try {
+    for (;;) {
+      while (queue.length === 0) {
+        await new Promise<void>((resolve) => { wake = resolve; });
+      }
+      const item = queue.shift()!;
+      const r = item.racer;
+      // Once one racer has won, anything from the other is discarded.
+      if (winner !== -1 && r !== winner) continue;
+
+      if (item.error !== undefined) {
+        // The racer that was already answering failed: that is the real error,
+        // and nothing else may take over an answer that has started.
+        if (winner === r) throw item.error;
+        if (r === 0 && firstError === null) firstError = item.error;
+        if (!startedB) {
+          // Failed before any token and before the hedge: the fallback chain
+          // has already exhausted its options, so this is the real error.
+          stopTimer();
+          throw item.error;
+        }
+        if (finished[0] && finished[1]) throw firstError ?? item.error;
+        continue;
+      }
+
+      if (item.done) {
+        if (winner === r) return;
+        // A racer that ends without a token: the other one may still answer.
+        if (!startedB || (finished[0] && finished[1])) {
+          if (firstError !== null) throw firstError;
+          return;
+        }
+        continue;
+      }
+
+      if (winner === -1) {
+        winner = r;
+        stopTimer();
+        (r === 0 ? ctrlB : ctrlA).abort();
+        cfg.onWinner?.(r === 0 ? { ...attemptA, hedged: startedB } : { provider: hedgeName, model: hedgeModel, attempt: 1, hedged: true });
+      }
+      yield item.value!;
+    }
+  } finally {
+    stopTimer();
+    ctrlA.abort();
+    ctrlB.abort();
   }
 }
 

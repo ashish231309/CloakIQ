@@ -6,7 +6,8 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        accent: "#00FF88",
+        // Lime 500 — the overlay's accent.
+        accent: "oklch(76.8% .233 130.85)",
         cloak: {
           50: "#f3f1ff",
           100: "#e9e5ff",
@@ -36,8 +37,8 @@ const config: Config = {
         },
       },
       fontFamily: {
-        sans: ["JetBrains Mono", "Inter", "system-ui", "sans-serif"],
-        mono: ["JetBrains Mono", "Fira Code", "monospace"],
+        sans: ["Inter Tight Variable", "Inter", "system-ui", "sans-serif"],
+        mono: ["JetBrains Mono Variable", "JetBrains Mono", "ui-monospace", "monospace"],
       },
       backdropBlur: {
         xl: "24px",

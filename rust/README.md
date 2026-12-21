@@ -15,7 +15,9 @@ app users install is still the Electron one in the repository root.
 | `cloakiq-app` | The interface | A placeholder until the toolkit is chosen. |
 
 No crate has an external dependency yet, so a build needs nothing beyond the
-toolchain. `Cargo.lock` is not committed yet; the first build creates it.
+toolchain. `Cargo.lock` is committed all the same: the workspace ships
+binaries, and the lock file keeps every build on the same dependency graph
+(empty as it is today).
 
 ## Build and test
 

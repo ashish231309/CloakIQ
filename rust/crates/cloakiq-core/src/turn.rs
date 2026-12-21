@@ -263,7 +263,11 @@ impl<D: Detector> TurnTracker<D> {
         if !grace_due && !idle_due {
             return None;
         }
-        let detected_at = if grace_due { self.end_at } else { self.last_text_at };
+        let detected_at = if grace_due {
+            self.end_at
+        } else {
+            self.last_text_at
+        };
         self.fire(detected_at, now)
     }
 
@@ -589,7 +593,7 @@ mod tests {
 
     #[test]
     fn the_start_of_a_call_is_marked_as_such() {
-        let mut t = tracker();
+        let t = tracker();
         assert!(t.context_at(0).early_in_call);
         assert!(t.context_at(EARLY_CALL_MS - 1).early_in_call);
         assert!(!t.context_at(EARLY_CALL_MS).early_in_call);
@@ -612,7 +616,12 @@ mod tests {
     fn ctrl_zero_sends_the_words_on_screen() {
         let mut t = tracker();
         t.on_event(1_000, Event::words("the next thing"));
-        match t.on_event(1_200, Event::ManualSend { text: "the next thing" }) {
+        match t.on_event(
+            1_200,
+            Event::ManualSend {
+                text: "the next thing",
+            },
+        ) {
             Some(Outcome::Ask {
                 question, manual, ..
             }) => {

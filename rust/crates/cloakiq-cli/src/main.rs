@@ -20,7 +20,11 @@ fn main() {
 fn print_info() {
     let config = StreamConfig::default();
     println!("CloakIQ {VERSION} (Rust workspace, milestone 0)");
-    println!("platform: {} {}", std::env::consts::OS, std::env::consts::ARCH);
+    println!(
+        "platform: {} {}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
     println!("speech stream: {}", config.listen_url());
     println!("frame: {} samples", config.frame_samples());
     println!("question detector: not ported yet (still the TypeScript one)");

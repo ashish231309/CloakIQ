@@ -103,6 +103,15 @@ jobs:
   rust-check:
     name: "Rust: format, lints and tests"
     runs-on: windows-latest
+    permissions:
+      contents: read
+      # The compiler's diagnostics are written to this job's check run, so
+      # they can be read with the API when the log cannot be downloaded.
+      checks: write
+    env:
+      CHECK_NAME: "Rust: format, lints and tests"
+      # Not in the environment unless it is passed in.
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
 
@@ -122,17 +131,54 @@ jobs:
           rustup show
           rustup component add rustfmt clippy
 
+      # Dependencies are rebuilt only when the lock file changes.
+      - name: Cache the Rust build
+        uses: actions/cache@v4
+        with:
+          path: |
+            rust/target
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: rust-check-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            rust-check-${{ runner.os }}-
+
       - name: Format
         working-directory: rust
         run: cargo fmt --all --check
 
       - name: Lints
         working-directory: rust
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        shell: bash
+        run: |
+          set +e
+          cargo clippy --workspace --all-targets --message-format=json -- -D warnings > "$RUNNER_TEMP/clippy.json" 2> "$RUNNER_TEMP/clippy.err"
+          code=$?
+          node ../scripts/rust-ci-report.mjs "$RUNNER_TEMP/clippy.json" clippy "$RUNNER_TEMP/clippy.err"
+          exit $code
 
       - name: Tests
         working-directory: rust
-        run: cargo test --workspace
+        shell: bash
+        run: |
+          set +e
+          cargo test --workspace --message-format=json > "$RUNNER_TEMP/test.json" 2> "$RUNNER_TEMP/test.err"
+          code=$?
+          node ../scripts/rust-ci-report.mjs "$RUNNER_TEMP/test.json" test "$RUNNER_TEMP/test.err"
+          exit $code
+
+      # The interface starts, the window gets a handle and Windows accepts the
+      # capture exclusion - or this fails.
+      - name: Interface smoke test
+        working-directory: rust
+        shell: bash
+        run: |
+          set +e
+          cargo run -q -p cloakiq-app -- --selftest > "$RUNNER_TEMP/selftest.txt" 2>&1
+          code=$?
+          node ../scripts/rust-ci-report.mjs /dev/null "selftest (exit $code)" "" "$RUNNER_TEMP/selftest.txt"
+          exit $code
 
   rust-installer:
     name: "Rust: Windows build"

@@ -11,6 +11,9 @@ name: Branch build
 on:
   push:
     branches: [arena/59d24671-cloakiq]
+    # A push that only changes documents does not change the installer.
+    paths-ignore:
+      - '**.md'
   workflow_dispatch:
 
 # A newer push on the same branch replaces a build that is still running.

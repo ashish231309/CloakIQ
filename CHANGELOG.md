@@ -1,6 +1,6 @@
 # Changelog
 
-## 4.1.0 — 3 December 2026
+## 4.1.0 — 21 December 2026
 
 ### Added
 

@@ -512,7 +512,13 @@ branch into `main`). The app version was 4.0.0.
   branch build.
 - **Branch build.** `.github/workflows/branch-build.yml` builds the Windows
   installer on a push to this branch (or by hand on any branch) and uploads it
-  as the artifact `cloakiq-windows-installer`. It publishes nothing.
+  as the artifact `cloakiq-windows-installer`. It publishes nothing. The first
+  run (push of `f8263ea`, run 50804841089) passed both jobs on `windows-latest`
+  and produced the artifact, 91,402,162 bytes. The installer itself was not
+  downloaded or installed here.
+- **Evaluations.** `docs/evaluation-rust-desktop.md` and
+  `docs/evaluation-rust-android.md` weigh a Rust rewrite of the Windows app and
+  an Android version. Both are reports only; nothing was implemented.
 
 | Check | Result |
 | --- | --- |

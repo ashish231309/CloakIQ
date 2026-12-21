@@ -86,6 +86,32 @@ if (!GITHUB_TOKEN || !GITHUB_REPOSITORY || !GITHUB_RUN_ID) {
   process.exit(0);
 }
 
+// The report is published as annotations, because the check run's output text
+// is replaced when the job finishes, while annotations are kept. Each chunk is
+// one annotation on the path ".ci-report/<title>", numbered by its line.
+const CHUNK = 60000;
+const chunks = [];
+for (let i = 0; i < text.length; i += CHUNK) chunks.push(text.slice(i, i + CHUNK));
+const report = chunks.map((chunk, i) => ({
+  path: `.ci-report/${title}`,
+  start_line: i + 1,
+  end_line: i + 1,
+  annotation_level: "notice",
+  title: `${title} report ${i + 1}/${chunks.length}`,
+  message: chunk,
+}));
+const detail = order
+  .filter((m) => m.file)
+  .slice(0, 40)
+  .map((m) => ({
+    path: m.file,
+    start_line: Math.max(1, m.line),
+    end_line: Math.max(1, m.line),
+    annotation_level: m.level === "error" ? "failure" : "warning",
+    title: `${m.level} (${title})`,
+    message: m.rendered.slice(0, CHUNK),
+  }));
+
 const api = async (path, init = {}) => {
   const res = await fetch(`https://api.github.com${path}`, {
     ...init,
@@ -101,34 +127,33 @@ const api = async (path, init = {}) => {
   return res.status === 204 ? null : res.json();
 };
 
+// Without the API, a workflow command still leaves an annotation behind.
+const command = (ann) => {
+  const esc = (v) => String(v).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+  process.stdout.write(
+    `::${ann.annotation_level === "failure" ? "error" : ann.annotation_level} file=${ann.path},line=${ann.start_line},title=${esc(ann.title)}::${esc(ann.message)}\n`,
+  );
+};
+
 try {
   const jobs = await api(`/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100`);
   const job = jobs.jobs.find((j) => j.name === CHECK_NAME) ?? jobs.jobs[0];
   const checkRunId = String(job.check_run_url).split("/").pop();
-  const annotations = order
-    .filter((m) => m.file)
-    .slice(0, 40)
-    .map((m) => ({
-      path: m.file,
-      start_line: Math.max(1, m.line),
-      end_line: Math.max(1, m.line),
-      annotation_level: m.level === "error" ? "failure" : "warning",
-      title: `${m.level} (${title})`,
-      message: m.rendered.slice(0, LIMIT),
-    }));
-  await api(`/repos/${GITHUB_REPOSITORY}/check-runs/${checkRunId}`, {
-    method: "PATCH",
-    body: JSON.stringify({
-      output: {
-        title: `${title}: ${errors} error(s), ${warnings} warning(s)`,
-        summary: "Written by scripts/rust-ci-report.mjs",
-        text: text.slice(0, 65535),
-        annotations,
-      },
-    }),
-  });
-  console.log(`published ${messages.length} diagnostic(s) to check run ${checkRunId}`);
+  const annotations = [...report, ...detail];
+  for (let i = 0; i < annotations.length; i += 50) {
+    await api(`/repos/${GITHUB_REPOSITORY}/check-runs/${checkRunId}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        output: {
+          title: `${title}: ${errors} error(s), ${warnings} warning(s)`,
+          summary: "Written by scripts/rust-ci-report.mjs",
+          annotations: annotations.slice(i, i + 50),
+        },
+      }),
+    });
+  }
+  console.log(`published ${messages.length} diagnostic(s) to check run ${checkRunId} through the API`);
 } catch (err) {
-  console.log(`could not publish the diagnostics: ${err.message}`);
-  console.log(text.slice(0, 4000));
+  for (const ann of report) command(ann);
+  console.log(`could not publish through the API (${err.message}); used workflow commands`);
 }

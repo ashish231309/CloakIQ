@@ -518,7 +518,8 @@ branch into `main`). The app version was 4.0.0.
   downloaded or installed here.
 - **Evaluations.** `docs/evaluation-rust-desktop.md` and
   `docs/evaluation-rust-android.md` weigh a Rust rewrite of the Windows app and
-  an Android version. Both are reports only; nothing was implemented.
+  an Android version. Both are reports only; nothing was implemented. (The
+  Android report was removed on 21 December 2026, when the Rust work started.)
 
 | Check | Result |
 | --- | --- |
@@ -604,5 +605,29 @@ app is still the Electron one.
 - **Not done yet.** The question detector, audio capture and the socket, the
   provider clients, the store, the interface and an installer.
 
-Open: iced or Slint for the interface; whether the Rust app shares the
-Electron app's encrypted store or imports it once.
+Open: iced or Slint for the interface.
+
+## Decisions, About and release text
+
+The three questions left open by the Rust workspace were answered on
+21 December 2026.
+
+- **Each app stands alone.** The Rust app is to have every feature and its own
+  store; a user who installs only the Rust app, or only the Electron app, gets
+  the whole product either way. For a user who installs both, the Rust app
+  imports the Electron app's store on its first run (read-only, and only if it
+  is there) and has an *Import from the Electron app* action for later changes.
+  The two apps never write the same file. Recorded in `rust/README.md`.
+- **The Android report is removed.** `docs/evaluation-rust-android.md` is
+  deleted. The `docs/` folder as a whole is to be removed from the repository
+  once the Rust app is finished; `docs/evaluation-rust-desktop.md` stays until
+  then.
+- **The interface toolkit** is still open. The recommendation is Slint, with
+  iced as the fallback if the Slint licence is not acceptable; neither is
+  chosen until the user confirms.
+- **About.** README and *Settings → More* now carry a short description of the
+  app and the topics it helps with.
+- **Release text.** A draft for the 4.1.0 release (the changes from 4.0.0 and
+  the Rust availability) was written for the release page. It is a draft: the
+  Rust build is a skeleton, so the Rust paragraph can only be published when
+  the Rust app ships, and the speed and memory claims are not measured yet.

@@ -1138,6 +1138,11 @@ check("settings panel opens", await waitFor("Auto-switch", () => text().includes
 }
 await click(byText("button", "More"));
 check("settings show the app version", await waitFor("Version 3.5.2", () => text().includes("Version 3.5.2")));
+check(
+  "the About card describes the app and its topics",
+  text().includes("private, account-free AI interview assistant") &&
+    ["Coding & data structures", "System design", "Behavioural & HR", "Screen analysis"].every((t) => text().includes(t)),
+);
 
 // 8. No update UI and no request to a release host.
 // 8. The speed log lists the calls made so far, with a median.

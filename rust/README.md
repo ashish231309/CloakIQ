@@ -47,9 +47,16 @@ the `rust-check` CI job, before cargo does.
   command-line build as `cloakiq-windows-installer-rust`. A real installer
   comes with the interface.
 
-## Open decisions
+## Decisions
+
+- **Each app stands alone.** The Rust app has every feature and its own
+  DPAPI-protected store. Nothing in it needs the Electron app to be installed.
+- **Settings come across once.** On its first run the Rust app offers to import
+  the Electron app's store if it is there, and Settings has an *Import from the
+  Electron app* action for later changes. The two apps never write the same
+  file, so neither can damage the other's data.
+
+## Open
 
 - The interface toolkit: iced or Slint (see
   `docs/evaluation-rust-desktop.md`).
-- The settings store: read the Electron app's encrypted file, or import it
-  once and keep a DPAPI-protected Rust store.

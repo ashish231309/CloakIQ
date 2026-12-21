@@ -18,6 +18,31 @@ writes the answer for you — while staying out of the way of whatever you are s
 - **Works with the model you want.** Groq, Gemini, OpenRouter, NVIDIA, OpenAI,
   Anthropic and Grok are all supported, and you can switch at any time.
 
+## About
+
+CloakIQ is a private, account-free AI interview assistant for Windows. It sits over
+your call as a small overlay, listens to the interviewer, reads your screen when you
+ask, and writes the answer for you — without appearing in screen sharing or recording.
+
+It helps with:
+
+- **Coding and data structures** — arrays, strings, trees, graphs, dynamic programming,
+  and the live coding tasks an interviewer gives you.
+- **System design and architecture** — how to design a rate limiter, a URL shortener
+  or a cache, with the trade-offs and the scaling.
+- **Debugging and code review** — what is wrong with this code, why it is slow, how to
+  fix it.
+- **Behavioural and HR questions** — tell me about yourself, a time you disagreed, your
+  strengths, where you see yourself in five years.
+- **Salary, notice period and logistics** — the short follow-ups that come right after
+  an answer.
+- **Role-specific questions** — product, data, sales, design, support and the rest.
+- **Follow-ups and clarifications** — ask for a simpler explanation, or a deeper one.
+- **Screen analysis** — a problem, code or error on your screen, captured with one
+  shortcut.
+- **Regular calls and meetings** — talking points instead of a spoken answer, with
+  notes afterwards.
+
 ## Download
 
 Grab the latest `CloakIQ-*-setup.exe` from the

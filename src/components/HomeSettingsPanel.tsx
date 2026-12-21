@@ -41,6 +41,20 @@ const GREEN_BORDER = "#bbf7d0";
 const RED = "#dc2626";
 const AMBER = "#b45309";
 
+// What the About card says CloakIQ helps with.
+const ABOUT_TOPICS = [
+  "Coding & data structures",
+  "System design",
+  "Debugging & code review",
+  "Behavioural & HR",
+  "Salary & notice period",
+  "Role-specific questions",
+  "Follow-ups",
+  "Live coding tasks",
+  "Screen analysis",
+  "Regular calls",
+];
+
 type TestState = { status: "idle" | "testing" | "valid" | "invalid"; message?: string };
 
 // The colour of a measured time: green when it is fast, amber when it is
@@ -1146,6 +1160,20 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                   <div className="min-w-0 flex-1">
                     <p className="text-[14px] font-extrabold" style={{ color: INK }}>CloakIQ</p>
                     <p className="text-[10.5px] font-semibold mt-0.5" style={{ color: SUBTLE }}>Version {version}</p>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl px-3.5 py-3 flex flex-col gap-2" style={{ background: PANEL_BG, border: `1px solid ${BORDER}` }}>
+                  <SectionLabel>About</SectionLabel>
+                  <p className="text-[10px] font-medium leading-relaxed" style={{ color: SUBTLE }}>
+                    CloakIQ is a private, account-free AI interview assistant for Windows. It sits over your call as a small overlay, listens to the interviewer, reads your screen when you ask, and writes the answer for you, without appearing in screen sharing or recording.
+                  </p>
+                  <div className="flex flex-wrap gap-1">
+                    {ABOUT_TOPICS.map((topic) => (
+                      <span key={topic} className="px-2 py-0.5 rounded-full text-[9.5px] font-semibold" style={{ background: "#ffffff", border: `1px solid ${BORDER}`, color: SUBTLE }}>
+                        {topic}
+                      </span>
+                    ))}
                   </div>
                 </div>
 

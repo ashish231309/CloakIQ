@@ -647,3 +647,44 @@ The three questions left open by the Rust workspace were answered on
   the Rust availability) was written for the release page. It is a draft: the
   Rust build is a skeleton, so the Rust paragraph can only be published when
   the Rust app ships, and the speed and memory claims are not measured yet.
+
+## The first interface, and the engine's core (milestone 2, in progress)
+
+The Slint shell and the parts of the engine that have no interface and no
+platform are written.
+
+- **The interface crate.** `rust/crates/cloakiq-app` is a Slint 1.19.1 window
+  (700×600, always on top, no frame) with a status line, the AboutSlint notice
+  and a tray icon. `cloakiq-app --selftest` applies capture exclusion to the
+  real window, reads it back and prints the result; the `rust-check` CI job
+  runs it on Windows and publishes what it printed as an annotation. Commits
+  `53ea71b` to `8255859`; the run of `8255859` (50855947140) was green in all
+  four jobs.
+- **The engine's core.** `cloakiq-core` gained the prompts (`prompts.rs`,
+  `prompts_data.rs`), the settings store and its import of the Electron store
+  (`store.rs`, `crypto.rs`), the notes (`notes.rs`), the transcript export
+  (`export.rs`), the model catalog (`catalog.rs`), the shortcuts
+  (`shortcuts.rs`), the languages (`languages.rs`), a small regular-expression
+  engine for the personal-question patterns (`regex.rs`) and JavaScript's
+  string rules (`text.rs`). None of it has an external dependency.
+- **Checked against the TypeScript.** `scripts/gen-prompts-fixture.mjs` runs
+  `src/lib/prompts.ts`, `notes.ts` and `export.ts` over 15 sessions, 1,121
+  questions and 12 transcripts and writes 1,666 records to
+  `tests/fixtures/prompts-parity.jsonl`; `tests/prompts_parity.rs` compares
+  every prompt, note and transcript byte for byte.
+  `scripts/gen-store-fixture.mjs` writes 54 files the way `conf` 10.2.0
+  encrypts them, with initialisation vectors that cover every way sixteen
+  random bytes can be read as text; `tests/store_parity.rs` reads each back.
+- **What the fixtures caught.** Six prompt templates were missing the blank
+  line between the context and the question, and the notes prompt was missing
+  four; a timestamp constant in the export tests was a month off (3 November,
+  not 3 December). All fixed before the commit. The regular-expression engine
+  had not been consuming `{n,m}` quantifiers, which its own tests caught.
+- **How it was checked here.** On the unprivileged copy in `/tmp`: format
+  clean, clippy clean, 111 core tests, the detector parity test, 2 prompts
+  parity tests and 3 store parity tests pass. `cloakiq-core` is built with
+  `opt-level = 1` in debug builds, so the hashing in the store test does not
+  dominate the run (36 s down to 4 s).
+- **Not done yet.** The AI provider clients with their fallback and health
+  rules, audio capture and the Deepgram socket, screen capture, the global
+  hotkeys, the screens of the interface and an installer.

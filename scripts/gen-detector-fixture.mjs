@@ -1062,7 +1062,8 @@ const output = `${lines.join("\n")}\n`;
 rmSync(outDir, { recursive: true, force: true });
 
 if (check) {
-  const current = readFileSync(outFile, "utf8");
+  // A checkout on Windows has carriage returns at the end of every line.
+  const current = readFileSync(outFile, "utf8").replace(/\r\n/g, "\n");
   if (current !== output) {
     console.error("The detector fixture is out of date. Run: node scripts/gen-detector-fixture.mjs");
     process.exit(1);

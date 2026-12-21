@@ -1,13 +1,24 @@
 //! The parts of CloakIQ that have no interface and no platform.
 //!
-//! Audio framing, the timing of a live turn, the question detector and the
-//! small JSON reader everything else shares. None of it has an external
-//! dependency.
+//! The question detector, the prompts, the settings store, the timing of a
+//! live turn and the small JSON reader everything else shares. None of it
+//! has an external dependency.
 
+pub mod catalog;
+pub mod crypto;
 pub mod detector;
 pub mod detector_data;
+pub mod export;
 pub mod json;
+pub mod languages;
+pub mod notes;
 pub mod pcm;
+pub mod prompts;
+pub mod prompts_data;
+pub mod regex;
+pub mod shortcuts;
+pub mod store;
+pub mod text;
 pub mod turn;
 pub mod version;
 

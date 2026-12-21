@@ -15,3 +15,8 @@ version = "4.1.0"
 edition = "2021"
 license = "MIT"
 publish = false
+
+# The core does real work in the tests - hashing, and the detector over
+# thousands of sentences - so it is optimised a little even in debug builds.
+[profile.dev.package.cloakiq-core]
+opt-level = 1

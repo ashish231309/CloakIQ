@@ -9,16 +9,18 @@ Electron app.
 
 | Crate | What it is | State |
 | --- | --- | --- |
-| `cloakiq-core` | Audio framing, the timing of a live turn, the question detector, JSON | Written and tested. No external dependency. |
+| `cloakiq-core` | Everything with no interface and no platform: the question detector, the prompts, the settings store and its import of the Electron store, the notes, the transcript export, the model catalog, the shortcuts, the languages, JSON, audio framing and the timing of a live turn | Written and tested. No external dependency. |
 | `cloakiq-audio` | The speech stream: its parameters and URL | Configuration only. Capture and the socket come with the native audio path. |
 | `cloakiq-win` | The Windows calls: capture exclusion and its read-back | The policy is written and tested against a fake. The real `user32.dll` calls are compiled on Windows only. |
 | `cloakiq-cli` | The headless build (`cloakiq`) | `info`, `version`, `detect` and `help`. |
-| `cloakiq-app` | The interface | A placeholder until the interface is written. |
+| `cloakiq-app` | The interface, in Slint | A window with a status line, the About notice and a tray icon. `--selftest` applies capture exclusion to the real window and reads it back. The screens come with Milestone 3. |
 
-No crate has an external dependency yet, so a build needs nothing beyond the
-toolchain. `Cargo.lock` is committed all the same: the workspace ships
-binaries, and the lock file keeps every build on the same dependency graph
-(empty as it is today).
+`cloakiq-core`, `cloakiq-audio`, `cloakiq-win` and `cloakiq-cli` have no
+external dependency. `cloakiq-app` uses Slint 1.19.1, and
+`raw-window-handle` to reach the window. `Cargo.lock` is committed all the
+same: the workspace ships binaries, and the lock file keeps every build on
+the same dependency graph. CI republishes it as a build annotation whenever
+cargo changes it.
 
 ## Build and test
 
@@ -37,21 +39,28 @@ inherits it. `node scripts/check-rust-version.mjs` fails when the two drift
 apart or when a crate sets its own version. It runs in `npm run check` and in
 the `rust-check` CI job, before cargo does.
 
-## The question detector
+## Checked against the TypeScript
 
-`cloakiq-core::detector` is the port of `src/lib/questionDetector.ts`: the same
-word lists (`detector_data.rs`), the same scores, the same reasons. The two
-are kept honest by a fixture:
+Three parts of the core are ports of TypeScript that must not drift: the
+question detector, the prompts (with the notes and the transcript export),
+and the reading of the Electron app's store. Each has a fixture that a script
+writes from the TypeScript, and a test that checks the Rust gives the same
+answer for every record in it.
 
-    node scripts/gen-detector-fixture.mjs          # write the fixture
-    node scripts/gen-detector-fixture.mjs --check  # fail if it is out of date
+| Fixture (in `crates/cloakiq-core/tests/fixtures/`) | Written by | Checked by |
+| --- | --- | --- |
+| `detector-parity.jsonl` | `node scripts/gen-detector-fixture.mjs` | `tests/detector_parity.rs` |
+| `prompts-parity.jsonl` | `node scripts/gen-prompts-fixture.mjs` | `tests/prompts_parity.rs` |
+| `electron-store.jsonl` | `node scripts/gen-store-fixture.mjs` | `tests/store_parity.rs` |
 
-The script runs the TypeScript detector over a few thousand sentences and
-contexts and writes its verdicts to
-`crates/cloakiq-core/tests/fixtures/detector-parity.jsonl`.
-`cargo test` then checks that the Rust detector gives the same verdict for
-every one of them. Run the script again after changing the TypeScript
-detector, and again after changing the Rust one.
+Each script takes `--check`, which fails when the fixture on disk is out of
+date. Run a script again after changing the TypeScript it covers, and again
+after changing the Rust.
+
+`cloakiq-core::detector` is the port of `src/lib/questionDetector.ts`: the
+same word lists (`detector_data.rs`), the same scores, the same reasons. The
+prompts are the ones `src/lib/prompts.ts` builds, with their wording in
+`prompts_data.rs`.
 
 ## Roadmap
 
@@ -59,7 +68,7 @@ detector, and again after changing the Rust one.
 | --- | --- |
 | 0 | The workspace, the crates and the CI that builds them. Done. |
 | 1 | The question detector in Rust, checked against the TypeScript one. Done. |
-| 2 | The engine without an interface: the settings store, the AI providers with their fallback and health rules, the prompts, audio capture and the Deepgram stream, screen capture, hotkeys and stealth. |
+| 2 | The engine without an interface: the settings store, the AI providers with their fallback and health rules, the prompts, audio capture and the Deepgram stream, screen capture, hotkeys and stealth. In progress: the store and its import, the prompts, the notes, the export, the model catalog, the shortcuts and the languages are written and checked. The provider clients, audio capture, screen capture and hotkeys are next. |
 | 3 | The interface in Slint: the overlay, the settings panels, notes, export, attachments and About. |
 | 4 | Parity: every feature of the Electron app has its Rust counterpart, both apps stand alone, and the Rust app imports the Electron store. |
 | 5 | Packaging: the `.exe` artifacts of both apps and the release. |
@@ -80,8 +89,10 @@ detector, and again after changing the Rust one.
 
 ## What is not here yet
 
-- **Audio capture and the Deepgram socket**, the provider clients, the prompts,
-  the settings store and the interface.
+- **The AI provider clients** with their fallback and health rules, **audio
+  capture and the Deepgram socket**, **screen capture** and the **global
+  hotkeys**.
+- **The screens of the interface.**
 - **An installer.** The `rust-installer` CI job uploads a portable zip of the
   command-line build as `cloakiq-windows-installer-rust`. A real installer
   comes with the interface.

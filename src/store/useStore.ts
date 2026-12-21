@@ -178,6 +178,9 @@ export interface Settings {
   answerFontSize?: AnswerFontSize;
   // Start listening as soon as a meeting is detected, without the prompt.
   autoStartMeetings?: boolean;
+  // Keep a local log of what the question detector decided during live mode
+  // (see lib/detectorLog.ts). Off by default; never leaves the machine.
+  detectorLog?: boolean;
 }
 
 interface CloakStore {

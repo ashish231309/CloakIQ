@@ -65,6 +65,16 @@ function sanitizeText(text: string): string {
 /** How many finalised segments of speech are kept for one session. */
 export const TRANSCRIPT_LIMIT = 400;
 
+/** What the engine reported about the words of the current utterance. */
+export interface SpeechMeta {
+  /** Average confidence of the finalised words, 0..1; null when unknown. */
+  confidence: number | null;
+  /** How many finalised words the average is over. */
+  words: number;
+}
+
+const NO_META: SpeechMeta = { confidence: null, words: 0 };
+
 export function useInterviewAudio() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   // Every finalised stretch of speech with the time it arrived, kept
@@ -86,11 +96,23 @@ export function useInterviewAudio() {
   // (Deepgram's UtteranceEnd message and speech_final on a final result).
   // Home.tsx watches this to start the answer instead of waiting on a timer.
   const [endOfSpeech, setEndOfSpeech] = useState(0);
+  // Counts the engine's "the speaker has started again" signals (Deepgram's
+  // SpeechStarted voice-activity event). It arrives before the new words do,
+  // so a question that looked finished is not answered mid-sentence.
+  const [speechStarted, setSpeechStarted] = useState(0);
+  // How sure the engine is about the words of the current utterance.
+  const [speechMeta, setSpeechMeta] = useState<SpeechMeta>(NO_META);
   const downloadProgress = null;
 
   const wsRef = useRef<WebSocket | null>(null);
   const dgAccumulatedRef = useRef<string>("");
   const dgPendingRef = useRef<ArrayBuffer[]>([]);
+  // Running totals behind speechMeta, reset whenever the utterance does.
+  const dgConfidenceRef = useRef<{ sum: number; count: number }>({ sum: 0, count: 0 });
+  const resetMeta = useCallback(() => {
+    dgConfidenceRef.current = { sum: 0, count: 0 };
+    setSpeechMeta(NO_META);
+  }, []);
 
   // Fix: separate refs for each resource — reliable cleanup
   const streamsRef = useRef<MediaStream[]>([]);
@@ -339,6 +361,7 @@ export function useInterviewAudio() {
             setLiveText("");
             setLiveFinal("");
             setLivePartial("");
+            resetMeta();
           }
           for (const c of dgPendingRef.current) ws.send(c);
           dgPendingRef.current = [];
@@ -357,6 +380,13 @@ export function useInterviewAudio() {
               setEndOfSpeech((n) => n + 1);
               return;
             }
+            if (data.type === "SpeechStarted") {
+              // Voice activity: someone has started talking again. No words
+              // yet — that is the point, it arrives before the transcript.
+              setSpeechStarted((n) => n + 1);
+              return;
+            }
+            if (data.type === "SpeechEnded") return;
             const alt = data.channel?.alternatives?.[0];
             const rawTranscript = alt?.transcript;
             if (!rawTranscript?.trim()) return;
@@ -366,6 +396,18 @@ export function useInterviewAudio() {
             if (data.is_final) {
               const newAcc = acc + (acc ? " " : "") + transcript;
               dgAccumulatedRef.current = newAcc;
+              // The engine's own confidence in these words, averaged over the
+              // utterance so far. The question detector uses it to ask for a
+              // clearer question when the words themselves are in doubt.
+              const words: Array<{ confidence?: number }> = Array.isArray(alt?.words) ? alt.words : [];
+              for (const w of words) {
+                if (typeof w?.confidence === "number") {
+                  dgConfidenceRef.current.sum += w.confidence;
+                  dgConfidenceRef.current.count += 1;
+                }
+              }
+              const { sum, count } = dgConfidenceRef.current;
+              setSpeechMeta({ confidence: count ? sum / count : null, words: count });
               if (transcript.trim()) {
                 const segment = { at: Date.now(), text: transcript.trim() };
                 setTranscript((prev) => [...prev, segment].slice(-TRANSCRIPT_LIMIT));
@@ -499,10 +541,12 @@ export function useInterviewAudio() {
       setLivePartial("");
       setStatusWarning("");
       setEndOfSpeech(0);
+      setSpeechStarted(0);
       setReconnecting(false);
     }
     dgAccumulatedRef.current = "";
     dgPartialRef.current = "";
+    resetMeta();
     finalizeWaiterRef.current = null;
     addLog("Stopped.");
     performCleanup();
@@ -549,7 +593,8 @@ export function useInterviewAudio() {
     setLivePartial("");
     dgAccumulatedRef.current = "";
     dgPartialRef.current = "";
-  }, []);
+    resetMeta();
+  }, [resetMeta]);
 
   // Asks the engine to finalise what it has heard so far, so the last
   // words before a manual send are included. Resolves with the text to send as
@@ -598,6 +643,8 @@ export function useInterviewAudio() {
     downloadProgress,
     statusWarning,
     endOfSpeech,
+    speechStarted,
+    speechMeta,
     startInterview,
     stopInterview,
     finalize,

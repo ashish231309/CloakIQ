@@ -10,6 +10,7 @@ import { SpeedLog } from "./SpeedLog";
 import { getModelSpeed, groupModelsByTier, hasMeasurements, pickFastestGood, rankMeasuredModels, speedBand, speedLabel } from "../lib/ai/speed";
 import { MAX_MODELS } from "../lib/ai/measure";
 import { applyFastestDefault, benchmarkAllProviders, markModelChosen, timeProviderModels } from "../lib/modelTiming";
+import { clearDetectorLog, formatDetectorLog, readDetectorLog, type DetectorLogEntry } from "../lib/detectorLog";
 
 // Light-theme Settings reachable straight from HomePage — API Keys (with a
 // per-provider Active switch), Keyboard Shortcuts, and app info in one place a
@@ -487,6 +488,13 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
     return () => window.clearTimeout(t);
   }, [closing, onClose]);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  // The question detector's local log, read when its section is on screen.
+  const [detectorEntries, setDetectorEntries] = useState<DetectorLogEntry[]>([]);
+  const [detectorCopied, setDetectorCopied] = useState(false);
+  const detectorLogOn = settings.detectorLog ?? false;
+  useEffect(() => {
+    if (tab === "more" && detectorLogOn) setDetectorEntries(readDetectorLog());
+  }, [tab, detectorLogOn]);
   // What the main process last read back from Windows (null = not checked yet).
   const [stealth, setStealth] = useState<StealthStatus | null>(null);
   const version = window.cloakiq.getVersion();
@@ -1224,6 +1232,69 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                       />
                     </div>
                   ))}
+                </div>
+
+                {/* What the question detector decided — local only, off by default. */}
+                <div className="flex flex-col gap-2">
+                  <SectionLabel>🎯 Question detection</SectionLabel>
+                  <div className="rounded-2xl px-3.5 py-3 flex items-center gap-3" style={{ background: PANEL_BG, border: `1px solid ${BORDER}` }}>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[11px] font-bold" style={{ color: INK }}>Log what the detector decides</p>
+                      <p className="text-[9.5px] font-medium leading-snug mt-0.5" style={{ color: FAINT }}>
+                        Keeps the last 200 sentences from live mode with the verdict and whether Ctrl+0 was pressed right after, so missed or false questions can be found. Stored on this machine only and never sent anywhere.
+                      </p>
+                    </div>
+                    <Switch
+                      on={detectorLogOn}
+                      label="Log what the detector decides"
+                      onChange={(v) => { updateSettings({ detectorLog: v }); persist(); }}
+                    />
+                  </div>
+                  {detectorLogOn && (
+                    <div className="rounded-2xl px-3.5 py-3 flex flex-col gap-2" style={{ background: PANEL_BG, border: `1px solid ${BORDER}` }}>
+                      {detectorEntries.length === 0 ? (
+                        <p className="text-[9.5px] font-medium" style={{ color: FAINT }}>
+                          Nothing logged yet. Start live mode and speak; every sentence the detector judges appears here.
+                        </p>
+                      ) : (
+                        <>
+                          <div className="flex flex-col gap-1 max-h-[150px] overflow-y-auto">
+                            {detectorEntries.slice(-12).reverse().map((e, i) => (
+                              <div key={`${e.at}-${i}`} className="flex items-start gap-1.5 text-[9.5px] leading-snug">
+                                <span className="shrink-0 font-bold" style={{ color: e.isQuestion ? GREEN : FAINT }}>
+                                  {e.isQuestion ? "ASK" : "skip"}
+                                </span>
+                                <span className="shrink-0" style={{ color: FAINT }}>{e.reason}</span>
+                                {e.manual && <span className="shrink-0 font-bold" style={{ color: AMBER }}>Ctrl+0</span>}
+                                <span className="min-w-0 break-words" style={{ color: INK }}>{e.text}</span>
+                              </div>
+                            ))}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(formatDetectorLog(detectorEntries));
+                                setDetectorCopied(true);
+                                window.setTimeout(() => setDetectorCopied(false), 1500);
+                              }}
+                              className="px-2.5 h-6 rounded-full text-[9.5px] font-bold"
+                              style={{ background: "#ffffff", border: `1px solid ${BORDER}`, color: INK }}
+                            >
+                              {detectorCopied ? "Copied" : `Copy all (${detectorEntries.length})`}
+                            </button>
+                            <button
+                              onClick={() => { clearDetectorLog(); setDetectorEntries([]); }}
+                              className="px-2.5 h-6 rounded-full text-[9.5px] font-bold"
+                              style={{ background: "#ffffff", border: `1px solid ${BORDER}`, color: RED }}
+                            >
+                              Clear
+                            </button>
+                            <span className="text-[9px]" style={{ color: FAINT }}>Newest first</span>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* What to do when a meeting app starts a call. */}

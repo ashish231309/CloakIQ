@@ -569,12 +569,16 @@ check("the failed provider's own error is not shown as a failure", !text().inclu
 //     is ignored, a new automatic answer takes the view when the user is
 //     idle on the newest page, audio is captured at 16 kHz in 10 ms
 //     frames and live answers ask for low reasoning.
-const say = async (transcript: string, opts: { speechFinal?: boolean; final?: boolean } = {}) => {
+const say = async (transcript: string, opts: { speechFinal?: boolean; final?: boolean; confidence?: number } = {}) => {
   const socket = sockets[sockets.length - 1];
+  // The engine's own confidence in each word, when the test wants to send it.
+  const words = opts.confidence === undefined
+    ? undefined
+    : transcript.split(" ").map((word) => ({ word, confidence: opts.confidence }));
   await act(async () => {
     socket.onmessage?.({
       data: JSON.stringify({
-        channel: { alternatives: [{ transcript }] },
+        channel: { alternatives: [{ transcript, words }] },
         is_final: opts.final ?? true,
         speech_final: !!opts.speechFinal,
       }),
@@ -586,6 +590,11 @@ const listen = () => click(document.querySelector('[data-testid="bottom-listen"]
 const utteranceEnd = async () => {
   const socket = sockets[sockets.length - 1];
   await act(async () => { socket.onmessage?.({ data: JSON.stringify({ type: "UtteranceEnd" }) }); });
+};
+// The engine's voice-activity signal that someone has started talking again.
+const speechStarted = async () => {
+  const socket = sockets[sockets.length - 1];
+  await act(async () => { socket.onmessage?.({ data: JSON.stringify({ type: "SpeechStarted" }) }); });
 };
 const lastGroqBody = () => bodies.filter((b) => b.url.includes("api.groq.com")).at(-1)?.body ?? "";
 const chip = () => document.querySelector('[data-testid="live-state-chip"]')?.textContent?.trim() ?? "";
@@ -686,6 +695,79 @@ nextReplies = [{ chunks: ["Fourth ", "live ", "answer"] }];
 await say("tell me about your last project", { final: true });
 check("the idle timer answers when the engine sends nothing", await waitFor("Fourth live answer", () => text().includes("Fourth live answer"), 6000));
 
+// A question that stops mid-sentence is not answered from the idle timer:
+// the speaker is probably still talking. The finished question, closed by the
+// engine, is what starts the answer.
+{
+  const before = fetched.length;
+  nextReplies = [{ chunks: ["Fifth ", "live ", "answer"] }];
+  await say("how would you design a", { final: true });
+  check("an unfinished question is forming", chip() === "Forming question");
+  await act(async () => { await sleep(3600); });
+  check("an unfinished question waits past the idle timer", fetched.length === before);
+  await say("rate limiter", { final: true, speechFinal: true });
+  check("the finished question is answered", await waitFor("Fifth live answer", () => text().includes("Fifth live answer"), 6000));
+  check("the whole question was sent", lastGroqBody().includes("how would you design a rate limiter"));
+}
+
+// The engine closed a finished question, and the speaker started again before
+// the answer began: the voice-activity signal holds it until the new words
+// have arrived.
+{
+  const before = fetched.length;
+  nextReplies = [{ chunks: ["Sixth ", "live ", "answer"] }];
+  await say("what is a closure", { final: true, speechFinal: true });
+  await speechStarted();
+  await act(async () => { await sleep(700); });
+  check("the speaker starting again holds the answer", fetched.length === before);
+  await say("in JavaScript", { final: true, speechFinal: true });
+  check("the continued question is answered", await waitFor("Sixth live answer", () => text().includes("Sixth live answer"), 6000));
+  check("the continuation is part of the question", lastGroqBody().includes("what is a closure in JavaScript"));
+}
+
+// Words the engine is unsure about are not answered unless the question is
+// unmistakable.
+{
+  const before = fetched.length;
+  await say("now reverse the linked list in place", { final: true, speechFinal: true, confidence: 0.4 });
+  await act(async () => { await sleep(1200); });
+  check("doubtful words do not trigger a task", fetched.length === before && chip() !== "Forming question");
+  nextReplies = [{ chunks: ["Seventh ", "live ", "answer"] }];
+  await say("what is a closure", { final: true, speechFinal: true, confidence: 0.4 });
+  check("a clear question is answered despite doubtful words", await waitFor("Seventh live answer", () => text().includes("Seventh live answer"), 6000));
+}
+
+// The opt-in detector log keeps the verdict, and a Ctrl+0 that follows marks it.
+{
+  await act(async () => { useStore.getState().updateSettings({ detectorLog: true }); });
+  nextReplies = [{ chunks: ["Logged ", "answer"] }];
+  await say("what is a mutex", { final: true, speechFinal: true });
+  await waitFor("Logged answer", () => text().includes("Logged answer"), 6000);
+  const read = () => JSON.parse(localStorage.getItem("cloakiq-detector-log") ?? "[]").at(-1);
+  const logged = read();
+  check(
+    "the detector log keeps the verdict",
+    logged?.text === "what is a mutex" && logged?.isQuestion === true && logged?.manual === false && logged?.reason === "wh-inversion",
+  );
+  // Something the detector did not take for a question, and Ctrl+0 right
+  // after it: the verdict before is marked as the one the user corrected.
+  nextReplies = [{ chunks: ["ok"] }];
+  await say("alright, noted", { final: true });
+  await act(async () => { emit("manual-send"); });
+  // The engine has nothing to finalise: the send goes ahead after half a
+  // second, and that wait must be over before the next test's first words.
+  await act(async () => { await sleep(700); });
+  const corrected = read();
+  check(
+    "Ctrl+0 marks the verdict it follows",
+    corrected?.text === "what is a mutex" && corrected?.manual === true && fetched.length > 0,
+  );
+  await act(async () => {
+    useStore.getState().updateSettings({ detectorLog: false });
+    localStorage.removeItem("cloakiq-detector-log");
+  });
+}
+
 // Ctrl+0 asks the engine to finalise first, so the last words are included.
 {
   nextReplies = [{ chunks: ["Manual ", "answer"] }];
@@ -701,7 +783,7 @@ check("the idle timer answers when the engine sends nothing", await waitFor("Fou
     (await waitFor("Manual answer", () => text().includes("Manual answer"))) &&
       lastGroqBody().includes("what is the difference between a stack and a queue"),
   );
-  check("the answer landed on the page the question was forming on", text().includes("8 / 8"));
+  check("the answer landed on the page the question was forming on", text().includes("13 / 13"));
 }
 
 // Without a final result the send still goes ahead after half a second, with

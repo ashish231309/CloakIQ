@@ -2,7 +2,8 @@ import React, { useEffect, useState, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useStore } from "../store/useStore";
 import { streamWithFallback, streamWithHedge, warmProviderConnection, describeFailure, type AttemptInfo, type FallbackEvent, type ProviderName } from "../lib/ai";
-import { isQuestion } from "../lib/questionDetector";
+import { detectQuestion, type QuestionContext } from "../lib/questionDetector";
+import { appendDetectorLog, markManualSend } from "../lib/detectorLog";
 import { parseAnswerSections } from "../lib/answerSections";
 import { AnswerSections } from "../components/AnswerSections";
 import { finalizeLatency, latencyFooter, recordLatency } from "../lib/latency";
@@ -444,15 +445,38 @@ export const Home: React.FC = () => {
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const endPendingRef = useRef(false);
   const lastEndRef = useRef(0);
+  const lastStartedRef = useRef(0);
   const lastTextRef = useRef("");
   const endAtRef = useRef(0);
   const lastTextAtRef = useRef(0);
   // What the interviewer said that was not a question. Kept (capped) so the
   // next real question still has its context, and so Ctrl+0 can send it.
   const contextRef = useRef("");
-  const END_GRACE_MS = 400;
+  // When an answer was last asked for. For a while after it, a short phrase
+  // is most likely a follow-up question ("your notice period"), so the
+  // detector is more lenient. Acknowledgements in between ("okay, good") do
+  // not end that; a real statement does.
+  const afterAnswerRef = useRef(0);
+  // When listening started, for the stricter first seconds of a call.
+  const liveStartedAtRef = useRef(0);
+  // A finished question is answered almost at once; a fragment ("how would
+  // you design a…") waits, because the speaker is probably still going.
+  const END_GRACE_MS = 200;
+  const UNFINISHED_GRACE_MS = 1200;
+  const AFTER_ANSWER_MS = 30000;
+  // The fallback for when the engine sends no end-of-speech at all. An
+  // unfinished question is never answered from it while the speaker may
+  // still be talking — only after a much longer silence.
   const IDLE_FALLBACK_MS = 3000;
+  const UNFINISHED_IDLE_MS = 6000;
+  const EARLY_CALL_MS = 20000;
   const CONTEXT_CHARS = 600;
+  const asrConfidence = audio.speechMeta.confidence;
+  const detectorContext = useCallback((): QuestionContext => ({
+    afterAnswer: afterAnswerRef.current > 0 && Date.now() - afterAnswerRef.current < AFTER_ANSWER_MS,
+    earlyInCall: Date.now() - liveStartedAtRef.current < EARLY_CALL_MS,
+    confidence: asrConfidence ?? undefined,
+  }), [asrConfidence]);
   // The page that shows a question while it is still being formed.
   const [pendingId, setPendingId] = useState<string | null>(null);
   const pendingIdRef = useRef<string | null>(null);
@@ -486,6 +510,7 @@ export const Home: React.FC = () => {
     const text = audio.liveText.trim();
     const textChanged = text !== lastTextRef.current;
     const endEvent = audio.endOfSpeech !== lastEndRef.current;
+    const startedEvent = audio.speechStarted !== lastStartedRef.current;
     if (textChanged) {
       lastTextRef.current = text;
       lastTextAtRef.current = Date.now();
@@ -494,6 +519,7 @@ export const Home: React.FC = () => {
       lastEndRef.current = audio.endOfSpeech;
       endAtRef.current = Date.now();
     }
+    if (startedEvent) lastStartedRef.current = audio.speechStarted;
     // An end-of-speech is pending when one has just arrived (the engine's
     // speech_final normally arrives together with the final words, so that
     // counts), or when one arrived while an answer was still being written.
@@ -507,10 +533,14 @@ export const Home: React.FC = () => {
     // Never act on words the engine has not finalised yet.
     if (!audio.liveFinal.trim()) return;
 
+    const context = detectorContext();
+    const verdict = detectQuestion(text, context);
+    const complete = verdict.complete;
+
     // The moment the words look like a question, show them on a page of
     // their own ("forming question") and keep it up to date as they arrive.
     if (!pendingIdRef.current) {
-      if (isQuestion(text)) {
+      if (verdict.isQuestion) {
         const id = uuidv4();
         setPending(id);
         const onNewest = !settingsOpenRef.current && pagesLenRef.current - 1 - pageIndexRef.current <= 0;
@@ -533,17 +563,38 @@ export const Home: React.FC = () => {
       endPendingRef.current = false;
       const reuseId = pendingIdRef.current ?? undefined;
       setPending(null);
-      if (!isQuestion(current)) {
+      // The verdict on the text as it stands when the answer is due — words
+      // that arrived during the grace have already cancelled the timer.
+      const now = detectorContext();
+      const decided = detectQuestion(current, now);
+      if (useStore.getState().settings.detectorLog) {
+        appendDetectorLog({
+          at: Date.now(),
+          text: current,
+          isQuestion: decided.isQuestion,
+          confidence: decided.confidence,
+          reason: decided.reason,
+          complete: decided.complete,
+          afterAnswer: !!now.afterAnswer,
+          earlyInCall: !!now.earlyInCall,
+          asrConfidence: asrConfidence,
+        });
+      }
+      if (!decided.isQuestion) {
         // It stopped looking like a question: take the page down again.
         if (reuseId) setPages(prev => prev.filter(p => p.id !== reuseId));
         // Small talk or a statement — not worth a model call. Keep it as
         // context for the next question (capped) and wait for more speech.
         const kept = `${contextRef.current} ${current}`.trim();
         contextRef.current = kept.length > CONTEXT_CHARS ? kept.slice(-CONTEXT_CHARS) : kept;
+        // "Okay, good" between an answer and its follow-up changes nothing;
+        // a real statement means the conversation has moved on.
+        if (decided.reason !== "filler" && decided.reason !== "small-talk") afterAnswerRef.current = 0;
         return;
       }
       const question = contextRef.current ? `${contextRef.current}\n${current}` : current;
       contextRef.current = "";
+      afterAnswerRef.current = Date.now();
       // Not an explicit jump: the answer is generated in the background, and
       // The auto-jump rule decides whether it takes the view.
       askLiveRef.current(question, false, detectedAt, reuseId);
@@ -551,10 +602,17 @@ export const Home: React.FC = () => {
 
     if (endPendingRef.current) {
       endPendingRef.current = false;
-      graceTimerRef.current = setTimeout(() => fire(endAtRef.current), END_GRACE_MS);
+      // A finished question is answered as soon as the engine says the
+      // speaker has stopped. A fragment waits, and so does a question the
+      // speaker has already started talking over.
+      const grace = complete && !startedEvent ? END_GRACE_MS : UNFINISHED_GRACE_MS;
+      graceTimerRef.current = setTimeout(() => fire(endAtRef.current), grace);
     }
-    idleTimerRef.current = setTimeout(() => fire(lastTextAtRef.current), IDLE_FALLBACK_MS);
-  }, [audio.liveText, audio.liveFinal, audio.endOfSpeech, liveActive, autoAI, isStreaming, settings.autoJumpAnswers, setPending]);
+    idleTimerRef.current = setTimeout(
+      () => fire(lastTextAtRef.current),
+      complete ? IDLE_FALLBACK_MS : UNFINISHED_IDLE_MS,
+    );
+  }, [audio.liveText, audio.liveFinal, audio.endOfSpeech, audio.speechStarted, asrConfidence, detectorContext, liveActive, autoAI, isStreaming, settings.autoJumpAnswers, setPending]);
 
   // A dropped connection loses the words a pending question was made of,
   // so that page goes with them instead of waiting for speech that may never
@@ -579,6 +637,8 @@ export const Home: React.FC = () => {
     }
     // Answers already on screen stay where they are; the user may still be reading.
     contextRef.current = "";
+    afterAnswerRef.current = 0;
+    liveStartedAtRef.current = Date.now();
     // A new call may be finished again.
     finishedRef.current = false;
     setLiveActive(true);
@@ -602,12 +662,16 @@ export const Home: React.FC = () => {
     // for the result) so the last words before Ctrl+0 are part of the question.
     const t = (await audio.finalize()).trim() || contextRef.current;
     if (!t) return;
+    // Something was sent by hand: the detector log records which verdict this
+    // send corrected (or was asked again after).
+    markManualSend();
     const reuseId = pendingIdRef.current ?? undefined;
     setPending(null);
     audio.clearLiveText();
     contextRef.current = "";
     lastTextRef.current = "";
     endPendingRef.current = false;
+    afterAnswerRef.current = Date.now();
     askLive(t, true, Date.now(), reuseId);
   }, [audio, askLive, setPending]);
 

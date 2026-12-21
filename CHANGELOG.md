@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **A record of what the question detector decided.** *Settings → More →
+  Question detection → Log what the detector decides* keeps the last 200
+  sentences from live mode with the verdict, the reason for it and whether
+  Ctrl+0 was pressed right afterwards, so a missed or mistaken question can be
+  found. It is off by default, stays on this machine and is never sent
+  anywhere; the list can be copied or cleared from the same place.
+
+### Changed
+
+- **Questions are recognised by what was said, not by how it was phrased.**
+  Each sentence and clause is now read on its own, so a question inside a
+  longer sentence counts ("the cache is full, how would you fix it"), a
+  statement that merely contains a question word does not ("how it works",
+  "how changes are deployed"), and acknowledgements and call logistics never
+  do ("okay", "can you hear me", "is that okay"). Questions in Hindi-English
+  and in Spanish, French, German, Portuguese, Italian, Dutch, Russian, Polish,
+  Indonesian, Vietnamese, Arabic, Turkish, Chinese, Japanese and Korean are
+  recognised as well.
+- **Short follow-ups right after an answer are picked up.** For 30 seconds
+  after an answer, a short phrase such as "your notice period" counts as the
+  next question; an acknowledgement in between ("okay, good") does not end
+  that, a real statement does. The first 20 seconds of a call are stricter:
+  only a clear question or a task counts.
+- **Doubtful words are not answered.** When the speech engine is unsure about
+  what it heard, only an unmistakable question is answered. Ctrl+0 still
+  sends anything.
+- **A finished question is answered sooner, an unfinished one is not answered
+  at all.** A question that reads as complete is answered 0.2 s after the
+  engine reports that the speaker has stopped (0.4 s before). One that stops
+  mid-sentence ("how would you design a…") waits: it is not answered from the
+  idle timer while the speaker may still be talking, and if the speaker starts
+  again before the answer begins, it waits for the new words.
+
 ## 4.1.0 — 21 December 2026
 
 ### Added

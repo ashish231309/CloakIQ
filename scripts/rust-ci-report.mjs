@@ -19,7 +19,7 @@ if (!jsonPath) {
   process.exit(2);
 }
 
-const strip = (s) => String(s ?? "").replace(/\[[0-9;]*m/g, "");
+const strip = (s) => String(s ?? "").replace(/\u001b\[[0-9;]*m/g, "");
 const LIMIT = 60000;
 
 const seen = new Set();

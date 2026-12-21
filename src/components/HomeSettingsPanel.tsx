@@ -7,8 +7,9 @@ import { isProviderDisabled, withoutDisabled } from "../lib/providerState";
 import { AudioDiagnostics } from "./AudioDiagnostics";
 import { CloakLogo } from "./CloakLogo";
 import { SpeedLog } from "./SpeedLog";
-import { getModelSpeed, groupModelsByTier, hasMeasurements, pickFastestGood, speedBand, speedLabel } from "../lib/ai/speed";
-import { applyFastestDefault, markModelChosen, timeProviderModels } from "../lib/modelTiming";
+import { getModelSpeed, groupModelsByTier, hasMeasurements, pickFastestGood, rankMeasuredModels, speedBand, speedLabel } from "../lib/ai/speed";
+import { MAX_MODELS } from "../lib/ai/measure";
+import { applyFastestDefault, benchmarkAllProviders, markModelChosen, timeProviderModels } from "../lib/modelTiming";
 
 // Light-theme Settings reachable straight from HomePage — API Keys (with a
 // per-provider Active switch), Keyboard Shortcuts, and app info in one place a
@@ -40,6 +41,13 @@ const RED = "#dc2626";
 const AMBER = "#b45309";
 
 type TestState = { status: "idle" | "testing" | "valid" | "invalid"; message?: string };
+
+// The colour of a measured time: green when it is fast, amber when it is
+// balanced, red when it is slow, grey when nothing was measured.
+const bandColor = (ms: number | null) => {
+  const band = speedBand(ms);
+  return band === "fast" ? GREEN : band === "balanced" ? AMBER : band === "slow" ? RED : FAINT;
+};
 type ProviderState = "active" | "ready" | "off" | "empty";
 type Tab = "keys" | "shortcuts" | "more";
 
@@ -204,10 +212,6 @@ function ModelPicker({ provider, value, onChange, speed }: {
   const fastest = pickFastestGood(provider.id, provider.models, speed, provider.modelQuality);
   const fastestMs = fastest ? getModelSpeed(speed, provider.id, fastest) : null;
   const canGoFaster = !!fastest && fastest !== value && fastestMs !== null && (currentMs === null || fastestMs < currentMs);
-  const bandColor = (ms: number | null) => {
-    const band = speedBand(ms);
-    return band === "fast" ? GREEN : band === "balanced" ? AMBER : band === "slow" ? RED : FAINT;
-  };
   // Once something has been measured, the models are shown in three
   // bands (Fastest / Balanced / Most capable) with their measured time; until
   // then the plain list is kept, with nothing invented.
@@ -513,9 +517,17 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
   });
   const [selModel, setSelModel] = useState<Record<string, string>>(() => {
     const m: Record<string, string> = {};
-    AI_PROVIDERS.forEach((p) => { m[p.id] = p.models[0]; });
-    const curP = AI_PROVIDERS.find((p) => p.id === settings.activeProvider);
-    if (curP?.models.includes(settings.activeModel)) m[settings.activeProvider] = settings.activeModel;
+    AI_PROVIDERS.forEach((p) => {
+      const isActive = p.id === settings.activeProvider;
+      const current = isActive && p.models.includes(settings.activeModel) ? settings.activeModel : p.models[0];
+      // The active provider shows the model that is answering right now. Any
+      // other provider shows the model the app would use when it is switched
+      // on: its fastest measured standard-quality model, unless one was
+      // picked by hand for it.
+      m[p.id] = !isActive && !settings.modelChosen?.[p.id]
+        ? pickFastestGood(p.id, p.models, settings.modelSpeed, p.modelQuality) ?? current
+        : current;
+    });
     return m;
   });
   const [showKeys, setShowKeys] = useState<Record<string, boolean>>({});
@@ -536,11 +548,16 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
       // Time a tiny prompt against every model of this provider so the picker
       // can label them by measured speed, then make the fastest good one the
       // live default unless a model was chosen by hand.
-      const speed = await timeProviderModels(p, apiKey, (text) =>
+      const { measured } = await timeProviderModels(p, apiKey, (text) =>
         setTiming((prev) => ({ ...prev, [providerId]: text })),
       );
-      const switched = applyFastestDefault(p, speed);
-      if (switched) setSelModel((prev) => ({ ...prev, [providerId]: switched }));
+      applyFastestDefault(p, measured);
+      // The picker of a provider that was not chosen by hand now shows the
+      // model the app would answer with: the fastest good one.
+      if (!useStore.getState().settings.modelChosen?.[p.id]) {
+        const fastest = pickFastestGood(p.id, p.models, measured, p.modelQuality);
+        if (fastest) setSelModel((prev) => ({ ...prev, [p.id]: fastest }));
+      }
       persist();
     }
   };
@@ -552,11 +569,25 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
     persist();
   };
 
+  // The model a provider answers with when it is switched on: the one picked
+  // by hand, otherwise its fastest measured standard-quality model, otherwise
+  // the first listed one. (This used to be the first listed one whenever the
+  // provider was not already active, so a measured faster model was ignored.)
+  const modelFor = (id: string, st: Settings): string => {
+    const p = AI_PROVIDERS.find((x) => x.id === id);
+    if (!p) return st.activeModel;
+    if (!st.modelChosen?.[id]) {
+      const fastest = pickFastestGood(id, p.models, st.modelSpeed, p.modelQuality);
+      if (fastest) return fastest;
+    }
+    return selModel[id] || p.models[0];
+  };
+
   const activate = (id: string) => {
     const st = useStore.getState().settings;
     updateSettings({
       activeProvider: id as Settings["activeProvider"],
-      activeModel: selModel[id] || AI_PROVIDERS.find((p) => p.id === id)?.models[0] || st.activeModel,
+      activeModel: modelFor(id, st),
       disabledProviders: withoutDisabled(st, id),
     });
     persist();
@@ -581,7 +612,7 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
     const activeHasKey = !!st.apiKeys[st.activeProvider]?.trim();
     if (trimmed && !activeHasKey && id !== st.activeProvider && !isProviderDisabled(st, st.activeProvider)) {
       patch.activeProvider = id as Settings["activeProvider"];
-      patch.activeModel = selModel[id] || AI_PROVIDERS.find((p) => p.id === id)?.models[0] || st.activeModel;
+      patch.activeModel = modelFor(id, st);
       patch.disabledProviders = withoutDisabled(st, id);
     }
     updateSettings(patch);
@@ -594,6 +625,72 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
     // A model picked by hand is never replaced by the fastest-good default.
     if (p) markModelChosen(p);
     if (id === useStore.getState().settings.activeProvider) updateSettings({ activeModel: m });
+    persist();
+  };
+
+  // ── The opt-in test of every model of every provider ────────────────────
+  const [bench, setBench] = useState<{ running: boolean; text: string; message: string | null; tone: "ok" | "warn" | "info" }>({
+    running: false, text: "", message: null, tone: "info",
+  });
+  const benchAbort = useRef<AbortController | null>(null);
+  // Only providers that can actually answer: a key is saved and the provider
+  // was not switched off. A deactivated provider is never sent anything.
+  const benchProviders = AI_PROVIDERS.filter((p) => aiKeys[p.id]?.trim() && !isProviderDisabled(settings, p.id));
+  const benchModelCount = benchProviders.reduce((n, p) => n + Math.min(p.models.length, MAX_MODELS), 0);
+  // Every measured model of those providers, fastest first.
+  const ranking = rankMeasuredModels(benchProviders, settings.modelSpeed);
+  useEffect(() => () => { benchAbort.current?.abort(); }, []);
+
+  const runBenchmark = async () => {
+    if (bench.running || !benchProviders.length) return;
+    const ctrl = new AbortController();
+    benchAbort.current = ctrl;
+    setBench({ running: true, text: "Starting…", message: null, tone: "info" });
+    const keys: Record<string, string> = {};
+    benchProviders.forEach((p) => { keys[p.id] = aiKeys[p.id].trim(); });
+    try {
+      const outcome = await benchmarkAllProviders(benchProviders, keys, {
+        signal: ctrl.signal,
+        onProgress: (pr) => {
+          const p = AI_PROVIDERS.find((x) => x.id === pr.provider);
+          setBench((b) => ({ ...b, text: `Round ${pr.round}/${pr.rounds} · ${p?.label ?? pr.provider} · ${pr.done}/${pr.total}` }));
+        },
+      });
+      const winner = outcome.winner;
+      const winnerLabel = winner
+        ? `${AI_PROVIDERS.find((x) => x.id === winner.provider)?.label ?? winner.provider} · ${AI_PROVIDERS.find((x) => x.id === winner.provider)?.modelLabels[winner.model] || winner.model}`
+        : "";
+      if (winner) {
+        setBench({
+          running: false, text: "", tone: "ok",
+          message: `Fastest: ${winnerLabel} (${speedLabel(winner.ms)}) — now the default. ${outcome.answered} of ${outcome.models} models answered.`,
+        });
+      } else if (!outcome.completed) {
+        setBench({
+          running: false, text: "", tone: "warn",
+          message: `Stopped. ${outcome.answered} of ${outcome.models} models answered; their times are saved and the default was left as it was.`,
+        });
+      } else {
+        setBench({ running: false, text: "", tone: "warn", message: "No model answered. The default was left as it was." });
+      }
+    } catch {
+      setBench({ running: false, text: "", tone: "warn", message: "The test could not finish. The default was left as it was." });
+    } finally {
+      benchAbort.current = null;
+      persist();
+    }
+  };
+
+  // One row of the ranking used as the default by hand.
+  const useModel = (id: string, model: string) => {
+    const st = useStore.getState().settings;
+    updateSettings({
+      activeProvider: id as Settings["activeProvider"],
+      activeModel: model,
+      disabledProviders: withoutDisabled(st, id),
+      modelChosen: { ...(st.modelChosen || {}), [id]: true },
+    });
+    setSelModel((prev) => ({ ...prev, [id]: model }));
     persist();
   };
 
@@ -886,6 +983,91 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                       onChange={(v) => { updateSettings({ autoSwitchProvider: v }); persist(); }}
                     />
                   </div>
+
+                  {/* The opt-in test across every model of every provider. */}
+                  <div className="flex flex-col gap-2 mt-1">
+                    <SectionLabel>⚡ Fastest model</SectionLabel>
+                    <div className="rounded-2xl px-3.5 py-3 flex flex-col gap-2" style={{ background: PANEL_BG, border: `1px solid ${BORDER}` }}>
+                      <p className="text-[11px] font-bold" style={{ color: INK }}>Test every model and use the fastest</p>
+                      <p className="text-[9.5px] font-medium leading-snug" style={{ color: FAINT }}>
+                        Sends one short prompt to every model of every provider that has a key and is not switched off — twice, and the faster reply counts. The fastest standard-quality model becomes the default provider and model; small “lite” models are measured and listed but not chosen automatically. Paid providers bill their usual price for these short prompts. If the default then fails, another Ready provider still answers, as before.
+                      </p>
+                      {bench.running ? (
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] font-bold flex items-center gap-1.5 min-w-0 flex-1" style={{ color: SUBTLE }}>
+                            <Spinner size={10} /> <span className="truncate">{bench.text}</span>
+                          </span>
+                          <button
+                            data-testid="benchmark-stop"
+                            onClick={() => benchAbort.current?.abort()}
+                            className="h-8 px-3 rounded-xl text-[10.5px] font-extrabold shrink-0"
+                            style={{ background: "#fff", border: `1px solid ${BORDER}`, color: INK }}
+                          >
+                            Stop
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          data-testid="benchmark-run"
+                          onClick={runBenchmark}
+                          disabled={!benchProviders.length}
+                          className="h-9 rounded-xl text-[11px] font-extrabold flex items-center justify-center gap-1.5"
+                          style={{ background: INK, color: "#fff", opacity: benchProviders.length ? 1 : 0.35, cursor: benchProviders.length ? "pointer" : "not-allowed" }}
+                        >
+                          {benchProviders.length
+                            ? `Test all models · ${benchProviders.length} provider${benchProviders.length === 1 ? "" : "s"} · ${benchModelCount} model${benchModelCount === 1 ? "" : "s"}`
+                            : "Add an API key to test"}
+                        </button>
+                      )}
+                      {bench.message && (
+                        <p
+                          data-testid="benchmark-message"
+                          className="text-[10px] font-bold leading-snug"
+                          style={{ color: bench.tone === "ok" ? GREEN : bench.tone === "warn" ? AMBER : SUBTLE }}
+                        >
+                          {bench.message}
+                        </p>
+                      )}
+                      {ranking.length > 0 && (
+                        <div className="rounded-xl overflow-hidden" style={{ background: "#fff", border: `1px solid ${BORDER}` }}>
+                          <div className="max-h-48 overflow-y-auto" style={{ scrollbarWidth: "thin" }}>
+                            {ranking.map((r, i) => {
+                              const p = AI_PROVIDERS.find((x) => x.id === r.provider);
+                              const isDefault = settings.activeProvider === r.provider && settings.activeModel === r.model;
+                              return (
+                                <div
+                                  key={`${r.provider}:${r.model}`}
+                                  data-testid="benchmark-row"
+                                  className="flex items-center gap-2 px-2.5 py-1.5"
+                                  style={{ borderTop: i === 0 ? "none" : `1px solid ${BORDER}` }}
+                                >
+                                  <span className="text-[9px] font-black w-4 shrink-0" style={{ color: FAINT }}>{i + 1}</span>
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block text-[10px] font-bold truncate" style={{ color: INK }}>{p?.modelLabels[r.model] || r.model}</span>
+                                    <span className="block text-[8.5px] font-semibold truncate" style={{ color: SUBTLE }}>
+                                      {p?.label ?? r.provider}{r.tier === 1 ? " · lite" : r.tier === 3 ? " · flagship" : ""}
+                                    </span>
+                                  </span>
+                                  <span className="text-[9px] font-bold shrink-0" style={{ color: bandColor(r.ms) }}>{speedLabel(r.ms)}</span>
+                                  {isDefault ? (
+                                    <span className="text-[8px] font-black uppercase px-1.5 py-0.5 rounded-full shrink-0" style={{ background: GREEN_BG, color: GREEN, border: `1px solid ${GREEN_BORDER}` }}>Default</span>
+                                  ) : (
+                                    <button
+                                      onClick={() => useModel(r.provider, r.model)}
+                                      className="text-[8.5px] font-extrabold px-2 py-0.5 rounded-full shrink-0"
+                                      style={{ background: "#fff", border: `1px solid ${BORDER}`, color: ACCENT }}
+                                    >
+                                      Use
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </motion.div>
             ) : tab === "shortcuts" ? (
@@ -964,6 +1146,8 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                     <span className="text-[11px] font-bold" style={{ color: INK }}>🪟 Window opacity</span>
                     <span className="text-[11px] font-bold font-mono" style={{ color: ACCENT }}>{Math.round((settings.opacity ?? 1) * 100)}%</span>
                   </div>
+                  {/* The dark-bar track is white at 18% and vanishes on this
+                      near-white card; .range-light draws one that shows. */}
                   <input
                     data-testid="settings-opacity"
                     type="range" min="20" max="100"
@@ -974,8 +1158,10 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                       window.cloakiq.setOpacity(v);
                       persist();
                     }}
-                    className="w-full h-1.5 rounded-full cursor-pointer"
-                    style={{ accentColor: ACCENT }}
+                    className="range-light w-full h-5 cursor-pointer"
+                    // Where the filled part of the track ends: 20% opacity is
+                    // the left end of the slider, 100% the right end.
+                    style={{ "--range-fill": `${((Math.round((settings.opacity ?? 1) * 100) - 20) / 80) * 100}%` } as React.CSSProperties}
                   />
                 </div>
 

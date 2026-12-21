@@ -162,6 +162,8 @@ export async function requestNotes(
     settings.autoSwitchProvider ?? true,
     undefined,
     settings.modelSpeed,
+    undefined,
+    settings.modelSpeedAt,
   );
   let full = "";
   for await (const chunk of stream) full += chunk;

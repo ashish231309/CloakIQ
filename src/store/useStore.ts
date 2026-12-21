@@ -167,6 +167,10 @@ export interface Settings {
   // Measured time to first token in ms per model, keyed "provider:model"
   // (see lib/ai/speed.ts). Filled in when a key is tested.
   modelSpeed?: Record<string, number>;
+  // When each "provider:model" was last measured (epoch ms). A measurement
+  // without a time is not recent enough to choose a model from — see
+  // freshSpeed in lib/ai/speed.ts.
+  modelSpeedAt?: Record<string, number>;
   // Providers whose model the user picked by hand. The "fastest good"
   // default only applies to the others.
   modelChosen?: Record<string, boolean>;
@@ -269,6 +273,7 @@ export const useStore = create<CloakStore>((set) => ({
     hedgeAnswers: true,
     audio16k: true,
     modelSpeed: {},
+    modelSpeedAt: {},
     answerFontSize: 16,
     autoStartMeetings: false,
   },

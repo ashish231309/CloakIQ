@@ -4,11 +4,15 @@ import assert from "node:assert/strict";
 import {
   BALANCED_MAX_MS,
   FAST_MAX_MS,
+  MEASUREMENT_MAX_AGE_MS,
+  freshSpeed,
   getModelSpeed,
   groupModelsByTier,
   hasMeasurements,
   pickFastestGood,
+  pickFastestOverall,
   providerSpeed,
+  rankMeasuredModels,
   rankedModels,
   speedBand,
   speedKey,
@@ -112,4 +116,50 @@ test("grouping only applies once something has been measured", () => {
   assert.equal(hasMeasurements(speed, "p", ["a", "b"]), true);
   assert.equal(hasMeasurements(speed, "q", ["b"]), false);
   assert.equal(hasMeasurements(undefined, "p", ["a"]), false);
+});
+
+test("providerSpeed ignores models that are no longer listed", () => {
+  const speed = { "groq:retired": 100, "groq:openai/gpt-oss-20b": 420 };
+  assert.equal(providerSpeed(speed, "groq"), 100);
+  assert.equal(providerSpeed(speed, "groq", ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]), 420);
+  assert.equal(providerSpeed(speed, "groq", ["openai/gpt-oss-120b"]), undefined);
+});
+
+test("only a recent, dated measurement is fresh", () => {
+  const now = 1_000_000_000;
+  const speed = { "p:a": 100, "p:b": 200, "p:c": 300, "p:d": 400 };
+  const at = { "p:a": now, "p:b": now - MEASUREMENT_MAX_AGE_MS - 1, "p:c": now - MEASUREMENT_MAX_AGE_MS };
+  // p:d has no date at all: it was saved by an older version, or is not a model.
+  assert.deepEqual(freshSpeed(speed, at, now), { "p:a": 100, "p:c": 300 });
+  assert.deepEqual(freshSpeed(speed, undefined, now), {});
+  assert.deepEqual(freshSpeed(undefined, at, now), {});
+  assert.deepEqual(freshSpeed(speed, at, now, 24 * 60 * 60 * 1000), { "p:a": 100 });
+});
+
+const TWO_PROVIDERS = [
+  { id: "groq", models: ["a", "b"] },
+  { id: "gemini", models: ["x", "y"], modelQuality: { x: 2, y: 1 } },
+];
+
+test("every measured model of several providers is ranked, fastest first", () => {
+  const speed = { "groq:a": 900, "groq:b": 300, "gemini:x": 600, "gemini:y": 200, "openai:z": 10 };
+  assert.deepEqual(rankMeasuredModels(TWO_PROVIDERS, speed), [
+    { provider: "gemini", model: "y", ms: 200, tier: 1 },
+    { provider: "groq", model: "b", ms: 300, tier: 2 },
+    { provider: "gemini", model: "x", ms: 600, tier: 2 },
+    { provider: "groq", model: "a", ms: 900, tier: 2 },
+  ]);
+  assert.deepEqual(rankMeasuredModels(TWO_PROVIDERS, {}), []);
+});
+
+test("the fastest overall is the fastest standard-quality model across providers", () => {
+  // Gemini's y is faster, but it is a lite model.
+  const speed = { "groq:a": 900, "groq:b": 300, "gemini:x": 600, "gemini:y": 200 };
+  assert.deepEqual(pickFastestOverall(TWO_PROVIDERS, speed), { provider: "groq", model: "b", ms: 300, tier: 2 });
+  // Equal times keep the order the providers were given in.
+  assert.equal(pickFastestOverall(TWO_PROVIDERS, { "groq:b": 300, "gemini:x": 300 })?.provider, "groq");
+  // With no standard model measured, the fastest measured model counts.
+  assert.equal(pickFastestOverall(TWO_PROVIDERS, { "gemini:y": 200 })?.model, "y");
+  assert.equal(pickFastestOverall(TWO_PROVIDERS, {}), null);
+  assert.equal(pickFastestOverall([], speed), null);
 });

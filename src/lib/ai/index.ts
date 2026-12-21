@@ -8,7 +8,8 @@ import { GrokProvider } from "./grok";
 import type { AIProvider, AIRequestOptions, ProviderName } from "./types";
 import { isRateLimitError, apiErrorStatus } from "./types";
 import { failureFingerprint, isStickyStatus, isUnhealthy, markUnhealthy } from "./health";
-import { getModelSpeed, providerSpeed, type ModelSpeed } from "./speed";
+import { freshSpeed, getModelSpeed, pickFastestGood, providerSpeed, type ModelSpeed } from "./speed";
+import { MODEL_QUALITY } from "./catalog";
 
 export type { ProviderName } from "./types";
 
@@ -137,6 +138,29 @@ export function describeFailure(event: FallbackEvent): string {
  * answers go straight to a provider that works.
  */
 /**
+ * The model a provider answers with when it stands in for the chosen one.
+ *
+ * That used to be its first listed model, whatever had been measured. It is
+ * now the provider's fastest measured standard-quality model (the same rule
+ * as the default for the chosen provider), as long as the measurement is
+ * recent: a model that was fast weeks ago may have been retired since, and a
+ * stand-in must not be sent to a dead model on the strength of an old number.
+ * Without a fresh measurement, or for a request that carries a screenshot —
+ * where only the first listed model is known to accept images — the first
+ * listed model is used, exactly as before.
+ */
+export function standInModel(
+  name: ProviderName,
+  modelSpeed?: ModelSpeed,
+  modelSpeedAt?: Record<string, number>,
+  hasImage = false,
+): string {
+  const models = getProvider(name).listModels();
+  if (hasImage || !modelSpeed) return models[0];
+  return pickFastestGood(name, models, freshSpeed(modelSpeed, modelSpeedAt), MODEL_QUALITY[name]) ?? models[0];
+}
+
+/**
  * The order providers are tried in for one request: the chosen provider first,
  * then — if auto-switch is on — every other configured provider, with a
  * screenshot-capable provider always ahead of a blind one and a provider that
@@ -144,9 +168,9 @@ export function describeFailure(event: FallbackEvent): string {
  *
  * Among the stand-ins, the measured first-token time decides the order:
  * the fastest configured provider answers first. The number used is the one
- * measured for the model the stand-in would actually use (its first listed
- * model), then — if that model has not been measured — the provider's fastest
- * measured model; a provider with no measurement at all goes after the
+ * measured for the model the stand-in would actually use (see standInModel),
+ * then — if that model has not been measured — the fastest measured model the
+ * provider still lists; a provider with no measurement at all goes after the
  * measured ones and keeps the default order. Speed never overrides health,
  * vision or the user's own choice of provider.
  */
@@ -156,9 +180,11 @@ export function candidateOrder(
   apiKeys: Record<string, string>,
   enabled: boolean,
   modelSpeed?: ModelSpeed,
+  modelSpeedAt?: Record<string, number>,
 ): ProviderName[] {
   const hasImage = !!options.base64Image;
   const isConfigured = (name: ProviderName) => !!apiKeys[name]?.trim();
+  const standIn = (name: ProviderName) => standInModel(name, modelSpeed, modelSpeedAt, hasImage);
 
   // The chosen provider first; then, if auto-switch is on, every other
   // configured provider. With auto-switch off the only exception is the
@@ -169,8 +195,8 @@ export function candidateOrder(
   // stable, so equal (or missing) times keep the default order.
   if (modelSpeed) {
     const speedOf = (name: ProviderName) =>
-      getModelSpeed(modelSpeed, name, getProvider(name).listModels()[0])
-      ?? providerSpeed(modelSpeed, name)
+      getModelSpeed(modelSpeed, name, standIn(name))
+      ?? providerSpeed(modelSpeed, name, getProvider(name).listModels())
       ?? Number.MAX_SAFE_INTEGER;
     others.sort((a, b) => speedOf(a) - speedOf(b));
   }
@@ -193,7 +219,7 @@ export function candidateOrder(
   // when nothing else answers.
   if (candidates.length > 1) {
     const fingerprint = (name: ProviderName) => {
-      const model = name === primaryName ? options.model : getProvider(name).listModels()[0];
+      const model = name === primaryName ? options.model : standIn(name);
       return failureFingerprint(apiKeys[name] ?? "", model);
     };
     const healthy = candidates.filter((name) => !isUnhealthy(name, fingerprint(name)));
@@ -214,9 +240,11 @@ export async function* streamWithFallback(
   modelSpeed?: ModelSpeed,
   /** Called for every provider a request is handed to, before it is sent. */
   onAttempt?: (info: AttemptInfo) => void,
+  /** When each "provider:model" was measured (epoch ms) — see standInModel. */
+  modelSpeedAt?: Record<string, number>,
 ): AsyncGenerator<string> {
   const hasImage = !!options.base64Image;
-  const candidates = candidateOrder(primaryName, options, apiKeys, enabled, modelSpeed);
+  const candidates = candidateOrder(primaryName, options, apiKeys, enabled, modelSpeed, modelSpeedAt);
   const configuredCount = candidates.length;
 
   // A vision reroute is announced before the first request goes out.
@@ -230,12 +258,12 @@ export async function* streamWithFallback(
     const name = candidates[i];
     const provider = getProvider(name);
     // The primary keeps the user's chosen model; anyone else standing in for
-    // it has no "chosen" model for this session, so use its own first listed
-    // model — always a known-working default (see each provider's
-    // listModels()). Checked by NAME, not index 0, since a vision reroute can
-    // push the true primary to a later position.
+    // it has no "chosen" model for this session, so it answers with its own
+    // fastest recently measured standard-quality model, or its first listed
+    // model when there is none (see standInModel). Checked by NAME, not index
+    // 0, since a vision reroute can push the true primary to a later position.
     const isPrimary = name === primaryName;
-    const model = isPrimary ? options.model : provider.listModels()[0];
+    const model = isPrimary ? options.model : standInModel(name, modelSpeed, modelSpeedAt, hasImage);
     let yieldedAny = false;
     onAttempt?.({ provider: name, model, attempt: i });
     try {
@@ -277,6 +305,8 @@ export async function* streamWithFallback(
 export interface HedgeOptions {
   onFallback?: (event: FallbackEvent) => void;
   modelSpeed?: ModelSpeed;
+  /** When each "provider:model" was measured (epoch ms) — see standInModel. */
+  modelSpeedAt?: Record<string, number>;
   onAttempt?: (info: AttemptInfo) => void;
   /** Start a second request when no first token has arrived after this many
    *  milliseconds. Default 3000. */
@@ -316,13 +346,15 @@ export async function* streamWithHedge(
   cfg: HedgeOptions = {},
 ): AsyncGenerator<string> {
   const hedgeAfterMs = cfg.hedgeAfterMs ?? 3000;
-  const order = candidateOrder(primaryName, options, apiKeys, enabled, cfg.modelSpeed);
+  const order = candidateOrder(primaryName, options, apiKeys, enabled, cfg.modelSpeed, cfg.modelSpeedAt);
   // The next provider that can actually take this request — a screenshot is
   // never hedged to a provider that cannot see it. When nothing else qualifies
   // the hedge repeats whatever the first request is using.
   const canTake = (name: ProviderName) => !options.base64Image || !VISION_INCAPABLE.has(name);
   const hedgeName: ProviderName = order.slice(1).find(canTake) ?? order[0] ?? primaryName;
-  const hedgeModel = hedgeName === primaryName ? options.model : getProvider(hedgeName).listModels()[0];
+  const hedgeModel = hedgeName === primaryName
+    ? options.model
+    : standInModel(hedgeName, cfg.modelSpeed, cfg.modelSpeedAt, !!options.base64Image);
 
   const ctrlA = new AbortController();
   const ctrlB = new AbortController();

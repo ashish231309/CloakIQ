@@ -85,16 +85,91 @@ export function hasMeasurements(speed: ModelSpeed | undefined, provider: string,
   return models.some((m) => getModelSpeed(speed, provider, m) !== null);
 }
 
-/** The fastest measured model of a provider — what the fallback order uses. */
-export function providerSpeed(speed: ModelSpeed | undefined, provider: string): number | undefined {
+/**
+ * The fastest measured model of a provider — what the fallback order uses.
+ * Pass `models` to ignore measurements of models that are no longer listed
+ * (a retired model must not make its provider look fast).
+ */
+export function providerSpeed(speed: ModelSpeed | undefined, provider: string, models?: string[]): number | undefined {
   if (!speed) return undefined;
   const prefix = `${provider}:`;
+  const listed = models ? new Set(models) : null;
   let best: number | undefined;
   for (const [key, ms] of Object.entries(speed)) {
     if (!key.startsWith(prefix) || !Number.isFinite(ms)) continue;
+    if (listed && !listed.has(key.slice(prefix.length))) continue;
     if (best === undefined || ms < best) best = ms;
   }
   return best;
+}
+
+/** How long a measurement is trusted when it decides which model answers. */
+export const MEASUREMENT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * The measurements that are recent enough to pick a model from.
+ *
+ * `at` holds the time each "provider:model" was last measured (epoch ms). A
+ * measurement without a time — saved by an older version, or for a model that
+ * has since been retired — is not fresh: models die quietly, and a provider
+ * that answers in someone else's place must not be sent to a model that was
+ * only fast weeks ago.
+ */
+export function freshSpeed(
+  speed: ModelSpeed | undefined,
+  at: Record<string, number> | undefined,
+  now = Date.now(),
+  maxAgeMs = MEASUREMENT_MAX_AGE_MS,
+): ModelSpeed {
+  const out: ModelSpeed = {};
+  if (!speed || !at) return out;
+  for (const [key, ms] of Object.entries(speed)) {
+    const measuredAt = at[key];
+    if (typeof ms !== "number" || !Number.isFinite(ms)) continue;
+    if (typeof measuredAt !== "number" || !Number.isFinite(measuredAt)) continue;
+    if (now - measuredAt > maxAgeMs) continue;
+    out[key] = ms;
+  }
+  return out;
+}
+
+/** One measured model of one provider, with its quality tier. */
+export interface RankedModel {
+  provider: string;
+  model: string;
+  ms: number;
+  /** 1 = lite, 2 = standard, 3 = flagship or router (see catalog.ts). */
+  tier: number;
+}
+
+export interface RankableProvider {
+  id: string;
+  models: string[];
+  modelQuality?: Record<string, number>;
+}
+
+/** Every measured model of the given providers, fastest first. */
+export function rankMeasuredModels(providers: RankableProvider[], speed: ModelSpeed | undefined): RankedModel[] {
+  const out: RankedModel[] = [];
+  for (const p of providers) {
+    for (const model of p.models) {
+      const ms = getModelSpeed(speed, p.id, model);
+      if (ms !== null) out.push({ provider: p.id, model, ms, tier: p.modelQuality?.[model] ?? 2 });
+    }
+  }
+  // A stable sort: equal times keep the order the providers were given in.
+  return out.sort((a, b) => a.ms - b.ms);
+}
+
+/**
+ * The fastest model across several providers, by the same rule as
+ * pickFastestGood: standard-quality models first, and only when none of those
+ * was measured does a lite or flagship model count.
+ */
+export function pickFastestOverall(providers: RankableProvider[], speed: ModelSpeed | undefined): RankedModel | null {
+  const ranked = rankMeasuredModels(providers, speed);
+  const standard = ranked.filter((r) => r.tier === 2);
+  return (standard.length ? standard : ranked)[0] ?? null;
 }
 
 /**
@@ -105,8 +180,8 @@ export function providerSpeed(speed: ModelSpeed | undefined, provider: string): 
  * 3 = flagship or a router ("Auto"). The default must not be a lite model
  * (too weak for interview answers) and must not be a router, so only tier 2
  * competes; if none of those has been measured, any measured model is used.
- * The tier table lives with the model lists in pages/ApiSetupPage.tsx and is
- * meant to be confirmed with the ten-question blind comparison.
+ * The tier table is MODEL_QUALITY in catalog.ts and is meant to be confirmed
+ * with the ten-question blind comparison.
  */
 export function pickFastestGood(
   provider: string,

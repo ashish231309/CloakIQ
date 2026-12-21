@@ -1,0 +1,90 @@
+name: Branch build
+
+# Builds the Windows installer for a branch that is not main, without merging
+# and without publishing a release. It runs on every push to the working
+# branch below and can be started by hand on any branch
+# (Actions → Branch build → Run workflow).
+#
+# The installer is uploaded as a workflow artifact (cloakiq-windows-installer
+# → CloakIQ-<version>-setup.exe). Nothing is tagged, released or pushed.
+
+on:
+  push:
+    branches: [arena/59d24671-cloakiq]
+  workflow_dispatch:
+
+# A newer push on the same branch replaces a build that is still running.
+concurrency:
+  group: branch-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Type-check, test and bundle
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run typecheck
+
+      - run: npm test
+
+      - run: npm run build
+
+      # The same markers scripts/check-stealth.mjs looks for: the overlay must
+      # still be excluded from capture in every build that ships.
+      - name: Stealth guard
+        shell: pwsh
+        run: |
+          $main = Get-Content out/main/index.js -Raw
+          foreach ($marker in @('setContentProtection', 'user32.dll', 'SetWindowDisplayAffinity', 'GetWindowDisplayAffinity', 'cloakiq:audio-ready', '[CloakIQ Stealth]')) {
+            if ($main -notmatch [regex]::Escape($marker)) {
+              Write-Error "Stealth marker missing from the build: $marker"
+              exit 1
+            }
+          }
+
+  installer:
+    name: Windows installer
+    needs: check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build
+
+      - name: Package the Windows installer
+        run: npx electron-builder --config electron-builder.yml --win --x64 --publish never
+
+      - name: Show what was built
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          Write-Host "Branch: ${{ github.ref_name }}"
+          Write-Host "Commit: ${{ github.sha }}"
+          Write-Host "App version: $version"
+          Get-ChildItem dist\*.exe | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloakiq-windows-installer
+          path: dist/*.exe
+          if-no-files-found: error

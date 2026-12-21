@@ -1,8 +1,46 @@
 # Changelog
 
-## Unreleased
+## 4.1.0 — 3 December 2026
+
+### Added
+
+- **A test that finds the fastest model for you.** *Settings → API Keys →
+  Fastest model → Test all models* sends one short prompt to every model of
+  every provider that has a key and is not switched off — twice, and the faster
+  reply counts — and makes the fastest standard-quality model the default
+  provider and model. Nothing runs until you press it. It can be stopped at any
+  point: the times measured so far are kept and the default is left as it was.
+  Every measured model is then listed fastest first, and any of them can be
+  made the default with **Use**. Small “lite” models are measured and listed
+  but are not chosen automatically. If the new default fails, another Ready
+  provider still answers that one reply, exactly as before.
 
 ### Fixed
+
+- **The opacity slider in Settings could not be seen.** Its line is drawn in
+  white for the dark bottom bar, which disappears on the light Settings card.
+  The slider now has a visible track, a filled part up to the thumb, and a
+  thumb with a white ring.
+- **The fastest model was not always the fastest model.**
+  - Only the first eight models of a provider were timed, so on OpenRouter half
+    of the models could never be labelled or chosen. Every model is timed now.
+  - A model that had been retired kept its old time for ever and could still be
+    picked as the default. A model that is tested and does not answer while its
+    siblings do now loses its measurement.
+  - Switching to another provider in Settings used its first listed model even
+    when a faster one had been measured for it. It now uses the fastest
+    measured model, unless a model was chosen by hand for that provider.
+  - In the setup wizard, *Save & Continue* could be pressed while the timing
+    was still running, which saved the first listed model instead of the
+    fastest. It now waits for the timing to finish.
+  - The timing could not be interrupted, and it ignored its own timeout for the
+    two providers that are called through the main process. It now stops at
+    once when asked and never waits longer than eight seconds for one model.
+- **A provider that answers in place of another now uses its fastest model.**
+  When the chosen provider fails, the provider that answers used its first
+  listed model. It now uses its fastest recently measured standard-quality
+  model; a screenshot still goes to the first listed model, the one known to
+  accept images. Which provider answers, and when, has not changed.
 
 - **Controls that stopped responding.** After a keyboard shortcut the overlay
   lets clicks fall through, so the app underneath stays usable. It used to stay

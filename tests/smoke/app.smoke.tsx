@@ -274,6 +274,9 @@ const heads: string[] = [];
 const bodies: { url: string; body: string }[] = [];
 type Reply = { status?: number; chunks?: string[]; body?: string; delayMs?: number };
 let nextReplies: Reply[] = [];
+// Extra delay per request, chosen from the request itself. The model benchmark
+// uses it to give each model a distinct, repeatable time to its first token.
+let bodyDelay: (url: string, body: string) => number = () => 0;
 
 function sse(chunks: string[]): string {
   return (
@@ -291,6 +294,8 @@ g.fetch = window.fetch = async (input: any, init: any = {}) => {
     heads.push(url);
     return new Response("", { status: 200 });
   }
+  const extraDelay = typeof init?.body === "string" ? bodyDelay(url, init.body) : bodyDelay(url, "");
+  if (extraDelay) await sleep(extraDelay);
   if (url.includes("api.groq.com")) {
     const reply = nextReplies.shift() ?? { chunks: ["ok"] };
     if (reply.delayMs) await sleep(reply.delayMs);
@@ -976,6 +981,79 @@ check("settings panel opens", await waitFor("Auto-switch", () => text().includes
   );
   await click(modelButton());
 }
+
+// The opt-in test across every model of every provider that has a key.
+{
+  const run = () => document.querySelector('[data-testid="benchmark-run"]');
+  const rows = () => all('[data-testid="benchmark-row"]');
+  const message = () => document.querySelector('[data-testid="benchmark-message"]')?.textContent ?? "";
+  const saved = useStore.getState().settings;
+  check(
+    "settings offer the opt-in test of every model",
+    await waitFor("benchmark button", () => !!run()) &&
+      (run()?.textContent ?? "").includes("2 providers") &&
+      (run()?.textContent ?? "").includes("5 models"),
+  );
+  check(
+    "the ranking lists the measured models, fastest first",
+    rows().length === 2 &&
+      (rows()[0].textContent ?? "").includes("GPT-OSS 20B") &&
+      (rows()[1].textContent ?? "").includes("Default"),
+  );
+  await click(rows()[0].querySelector("button") ?? undefined);
+  check(
+    "a ranked model can be made the default by hand",
+    useStore.getState().settings.activeModel === "openai/gpt-oss-20b" &&
+      useStore.getState().settings.modelChosen?.groq === true,
+  );
+  await act(async () => { useStore.getState().updateSettings({ activeModel: "openai/gpt-oss-120b", modelChosen: {} }); });
+
+  // The lite model answers at once, Groq's 20B a little later, the rest slowly.
+  nextReplies = [];
+  bodyDelay = (url, body) => {
+    const what = `${url} ${body}`;
+    if (what.includes("flash-lite")) return 0;
+    if (what.includes("gpt-oss-20b")) return 5;
+    return 60;
+  };
+
+  // A run that is stopped keeps what it measured and changes nothing.
+  await click(run() ?? undefined);
+  check("the test shows its progress and can be stopped", await waitFor("stop button", () => !!document.querySelector('[data-testid="benchmark-stop"]')));
+  await click(document.querySelector('[data-testid="benchmark-stop"]') ?? undefined);
+  check(
+    "a stopped test leaves the default alone",
+    await waitFor("stopped message", () => message().startsWith("Stopped")) &&
+      useStore.getState().settings.activeModel === "openai/gpt-oss-120b",
+  );
+
+  // A full run makes the fastest standard-quality model the default.
+  await click(run() ?? undefined);
+  const finished = await waitFor("benchmark message", () => message().startsWith("Fastest"), 30000);
+  const st = useStore.getState().settings;
+  check(
+    "the test makes the fastest standard model the default",
+    finished && st.activeProvider === "groq" && st.activeModel === "openai/gpt-oss-20b" && st.modelChosen?.groq === false,
+    message(),
+  );
+  check(
+    "the faster lite model is measured and listed, but not chosen",
+    message().includes("5 of 5 models answered") && rows().length === 5 && (rows()[0].textContent ?? "").includes("lite"),
+  );
+  check("the failover rule is left as it was", st.autoSwitchProvider === true);
+  bodyDelay = () => 0;
+
+  // Leave the settings as this section found them.
+  await act(async () => {
+    useStore.getState().updateSettings({
+      activeProvider: saved.activeProvider,
+      activeModel: saved.activeModel,
+      modelChosen: {},
+      modelSpeed: saved.modelSpeed,
+      modelSpeedAt: {},
+    });
+  });
+}
 await click(byText("button", "More"));
 check("settings show the app version", await waitFor("Version 3.5.2", () => text().includes("Version 3.5.2")));
 
@@ -996,6 +1074,16 @@ check("settings show the speed toggles", ["Show new answers automatically", "Hed
 check("settings show the answer text sizes", [12, 16, 20, 24].every((n) => !!document.querySelector(`[data-testid="answer-font-${n}"]`)));
 check("settings show the vote count", text().includes("👍 1 · 👎 0"));
 check("the Settings opacity slider shows the value chosen in the live bar", document.querySelector<HTMLInputElement>('[data-testid="settings-opacity"]')?.value === "50");
+{
+  // The slider's line has to be visible on the light Settings card: the
+  // dark-bar track is white at 18% and disappears there.
+  const slider = document.querySelector<HTMLInputElement>('[data-testid="settings-opacity"]');
+  check(
+    "the Settings opacity slider uses the visible light-panel style",
+    // 50% opacity is 30 points along a 20–100 slider: 37.5% of the track.
+    !!slider && slider.classList.contains("range-light") && slider.style.getPropertyValue("--range-fill") === "37.5%",
+  );
+}
 
 const body = text();
 check("no update banner", !/Update Available|Downloading Update|Restart & Install|Checking for updates/i.test(body));

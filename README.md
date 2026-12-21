@@ -54,6 +54,7 @@ Windows 10 or 11 is required for the capture-exclusion stealth mode.
 | 🌐 **Language and opacity** | Switch the transcription language and the window opacity from the bottom bar during the call. |
 | 🔁 **Always an answer** | If a provider fails for any reason, the next configured one answers instead, and the switch is shown. |
 | ⚡ **Speed** | The fastest healthy provider goes first, and the time to the first word is shown under every answer. |
+| 🏁 **Fastest-model test** | An opt-in test in *Settings → API Keys* times every model of every provider you added and makes the fastest one the default. The ranking stays visible, and any model can be used with one click. |
 
 ## Keyboard shortcuts
 
@@ -111,13 +112,19 @@ CloakIQ has no built-in updater. To move to a newer version, download its
 installer from the [releases page](https://github.com/ashish231309/CloakIQ/releases)
 and run it over the old one; your keys, settings and history are kept.
 
-A tagged build (`v4.0.0`) publishes the Windows installer as a GitHub release.
+A tagged build (`v4.1.0`) publishes the Windows installer as a GitHub release.
 The version in `package.json` and the tag must match, or the workflow stops
 before it builds anything.
 
 ```bash
-npm version 4.0.1      # bumps package.json and package-lock.json, tags v4.0.1
+npm version 4.1.1      # bumps package.json and package-lock.json, tags v4.1.1
 git push --follow-tags
 ```
+
+A branch that is not `main` can be built without merging or tagging:
+`.github/workflows/branch-build.yml` runs on every push to the working branch
+and can be started by hand on any branch (*Actions → Branch build → Run
+workflow*). It runs the same checks, builds the installer and uploads it as the
+workflow artifact `cloakiq-windows-installer`; no release is published.
 
 Changes are listed in [CHANGELOG.md](CHANGELOG.md).

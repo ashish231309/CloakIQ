@@ -1,7 +1,8 @@
-# CloakIQ 4.0.0 — progress log
+# CloakIQ — progress log
 
-A running log of the 4.0.0 work: one section per feature, in the order the
-features were added. Every feature is finished with the same checks:
+A running log of the work: the 4.0.0 features, one section per feature in the
+order they were added, then 4.1.0. Every feature is finished with the same
+checks:
 
 | Check | Command |
 | --- | --- |
@@ -464,3 +465,64 @@ of the 14 px base on a high-DPI display.
 Not done here: building the installer. It needs Windows, so it comes from the
 workflow (Actions → Build → Run workflow), and the installed app still has to
 pass the functional pass and the stealth checklist before `v4.0.0` is tagged.
+
+## Version 4.1.0
+
+Branch `arena/59d24671-cloakiq`, base commit `d36a74b` (the merge of the 4.0.0
+branch into `main`). The app version was 4.0.0.
+
+- **Click-through, small windows, taskbar** (`db6df9e`, 28 files). The overlay
+  takes the mouse only where the pointer is over something; Settings and every
+  control in the overlay are outside the window's drag area; the bottom bar
+  wraps instead of cutting controls off; the window is created as a tool
+  window and kept off the taskbar.
+- **Opacity slider in Settings.** The track is white at 18% for the dark
+  bottom bar and is invisible on the light Settings card. `.range-light` in
+  `styles/global.css` draws a grey track, a filled part up to the thumb
+  (`--range-fill`, set from the value) and a thumb with a white ring.
+- **Fastest model, checked and fixed.** The timing now covers every model
+  (`MAX_MODELS` was 8; OpenRouter lists 16), drops the stored time of a model
+  that is tested and does not answer while its siblings do, dates every
+  measurement (`settings.modelSpeedAt`), can be stopped, and enforces its
+  eight-second timeout even for NVIDIA and Anthropic, which are called through
+  the main process and ignore the signal. Settings uses a provider's fastest
+  measured model when the provider is switched on; the wizard's *Save &
+  Continue* waits for the timing in flight.
+- **Stand-ins use their fastest model.** `standInModel` in `lib/ai/index.ts`
+  replaces "first listed model" for a provider that answers in place of the
+  chosen one: the fastest standard-quality model with a measurement from the
+  last seven days, otherwise the first listed model. A request with a
+  screenshot keeps the first listed model. The failover rule itself is
+  unchanged.
+- **Opt-in benchmark.** `benchmarkAllProviders` in `lib/modelTiming.ts` times
+  every model of every provider with a key that is not switched off, twice,
+  keeps the faster reply, and makes the fastest standard-quality model the
+  default provider and model (`modelChosen` is cleared for it). A stopped run
+  stores what it measured and leaves the default alone. *Settings → API Keys →
+  Fastest model* has the button, the progress line with Stop, the result and
+  the ranking with a **Use** button per row.
+- **Tests.** `tests/ai/measure.test.ts` and `tests/modelTiming.test.ts` are
+  new; `tests/ai/speed.test.ts` and `tests/ai/order.test.ts` cover the fresh
+  measurements, the ranking and the stand-in model; the smoke suite drives the
+  benchmark end to end against the stubbed network (a stopped run, then a full
+  run that makes Groq's 20B the default while the faster lite model stays
+  unchosen).
+- **Version and docs.** `package.json` and `package-lock.json` are at 4.1.0.
+  `CHANGELOG.md` has the 4.1.0 entry. `README.md` lists the new test and the
+  branch build.
+- **Branch build.** `.github/workflows/branch-build.yml` builds the Windows
+  installer on a push to this branch (or by hand on any branch) and uploads it
+  as the artifact `cloakiq-windows-installer`. It publishes nothing.
+
+| Check | Result |
+| --- | --- |
+| Type-check | pass |
+| Unit tests | 182 pass, 0 fail |
+| Smoke tests | 226 pass, 0 fail |
+| Bundle | pass |
+| Stealth guard | pass |
+
+Not verified in the sandbox (no Windows, no display, no Electron binary): how
+the opacity slider looks on a real screen, the real times the benchmark
+measures against the providers, and the installer itself, which comes from the
+branch build workflow.

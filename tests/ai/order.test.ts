@@ -3,8 +3,8 @@
 // streamWithFallback run; only the provider objects are stubs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { candidateOrder, providers, streamWithFallback, type ProviderName } from "../../src/lib/ai";
-import type { AIProvider, AIRequestOptions } from "../../src/lib/ai/types";
+import { candidateOrder, providers, standInModel, streamWithFallback, type ProviderName } from "../../src/lib/ai";
+import { ApiError, type AIProvider, type AIRequestOptions } from "../../src/lib/ai/types";
 import { clearUnhealthy, failureFingerprint, markUnhealthy } from "../../src/lib/ai/health";
 
 const ALL: ProviderName[] = ["groq", "gemini", "openrouter", "nvidia", "openai", "anthropic", "grok"];
@@ -121,4 +121,114 @@ test("after the chosen provider fails, the fastest configured provider answers",
   // not Gemini, which comes first in the default order.
   assert.deepEqual(tried, ["anthropic", "groq"]);
   assert.equal(out, "groq-answer");
+});
+
+// ── Which model a stand-in answers with ──────────────────────────────────────
+
+/** Every provider fails except the ones named; the model each was asked for is recorded. */
+function recordAttempts(failing: ProviderName): { used: { provider: ProviderName; model: string }[]; stubs: Record<ProviderName, Stub> } {
+  const stubs = install();
+  const used: { provider: ProviderName; model: string }[] = [];
+  for (const name of ALL) {
+    stubs[name].streamSolution = async function* (options): AsyncGenerator<string> {
+      used.push({ provider: name, model: options.model });
+      if (name === failing) throw new Error("chosen provider is down");
+      yield `${name}-answer`;
+    };
+  }
+  return { used, stubs };
+}
+
+test("a stand-in answers with its fastest recently measured model", async () => {
+  const { used } = recordAttempts("anthropic");
+  const now = Date.now();
+  const speed = { "gemini:gemini-first": 900, "groq:groq-first": 2000, "groq:groq-second": 300 };
+  const at = { "gemini:gemini-first": now, "groq:groq-first": now, "groq:groq-second": now };
+  let out = "";
+  for await (const chunk of streamWithFallback("anthropic", request(), ALL_KEYS, true, undefined, speed, undefined, at)) out += chunk;
+  // Groq's second model is the fastest one it would actually use, so Groq is
+  // tried first and answers with that model — not with its first listed one.
+  assert.deepEqual(used, [
+    { provider: "anthropic", model: "chosen-model" },
+    { provider: "groq", model: "groq-second" },
+  ]);
+  assert.equal(out, "groq-answer");
+});
+
+test("an old measurement does not change the model a stand-in uses", async () => {
+  const { used } = recordAttempts("anthropic");
+  const old = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  const speed = { "gemini:gemini-first": 900, "groq:groq-first": 2000, "groq:groq-second": 300 };
+  const at = { "gemini:gemini-first": old, "groq:groq-first": old, "groq:groq-second": old };
+  for await (const _chunk of streamWithFallback("anthropic", request(), ALL_KEYS, true, undefined, speed, undefined, at)) { /* drain */ }
+  assert.deepEqual(used, [
+    { provider: "anthropic", model: "chosen-model" },
+    { provider: "gemini", model: "gemini-first" },
+  ]);
+});
+
+test("a measurement without a date does not change the model a stand-in uses", async () => {
+  const { used } = recordAttempts("anthropic");
+  const speed = { "gemini:gemini-first": 900, "groq:groq-first": 2000, "groq:groq-second": 300 };
+  for await (const _chunk of streamWithFallback("anthropic", request(), ALL_KEYS, true, undefined, speed)) { /* drain */ }
+  assert.deepEqual(used[1], { provider: "gemini", model: "gemini-first" });
+});
+
+test("a screenshot keeps the first listed model, the one known to accept images", async () => {
+  const { used } = recordAttempts("anthropic");
+  const now = Date.now();
+  const speed = { "gemini:gemini-first": 900, "gemini:gemini-second": 100 };
+  const at = { "gemini:gemini-first": now, "gemini:gemini-second": now };
+  for await (const _chunk of streamWithFallback("anthropic", request({ base64Image: "img" }), ALL_KEYS, true, undefined, speed, undefined, at)) { /* drain */ }
+  assert.deepEqual(used[1], { provider: "gemini", model: "gemini-first" });
+});
+
+test("a stand-in that fails on its fastest model is remembered by that model", async () => {
+  // The health memory is keyed by key + model: a 404 on the model the
+  // stand-in actually used must make that pair the one that is skipped.
+  const stubs = install();
+  const tried: string[] = [];
+  for (const name of ALL) {
+    stubs[name].streamSolution = async function* (options): AsyncGenerator<string> {
+      tried.push(`${name}:${options.model}`);
+      if (name === "anthropic") throw new Error("chosen provider is down");
+      if (name === "groq") throw new ApiError("model gone", 404, "groq");
+      yield `${name}-answer`;
+    };
+  }
+  const now = Date.now();
+  const speed = { "groq:groq-first": 2000, "groq:groq-second": 300, "gemini:gemini-first": 900 };
+  const at = { "groq:groq-first": now, "groq:groq-second": now, "gemini:gemini-first": now };
+  const run = async () => {
+    let out = "";
+    for await (const chunk of streamWithFallback("anthropic", request(), ALL_KEYS, true, undefined, speed, undefined, at)) out += chunk;
+    return out;
+  };
+  assert.equal(await run(), "gemini-answer");
+  assert.deepEqual(tried, ["anthropic:chosen-model", "groq:groq-second", "gemini:gemini-first"]);
+  // Second call: Groq's doomed request is skipped, and only its first model
+  // (a different pair) would make it eligible again.
+  tried.length = 0;
+  assert.equal(await run(), "gemini-answer");
+  assert.deepEqual(tried, ["anthropic:chosen-model", "gemini:gemini-first"]);
+});
+
+test("standInModel: no measurement, an image, a stale or an undated one all keep the first model", () => {
+  const now = Date.now();
+  const speed = { "groq:groq-first": 2000, "groq:groq-second": 300 };
+  const at = { "groq:groq-first": now, "groq:groq-second": now };
+  assert.equal(standInModel("groq"), "groq-first");
+  assert.equal(standInModel("groq", speed), "groq-first");
+  assert.equal(standInModel("groq", speed, at), "groq-second");
+  assert.equal(standInModel("groq", speed, at, true), "groq-first");
+  assert.equal(standInModel("groq", speed, { "groq:groq-second": now - 8 * 24 * 60 * 60 * 1000 }), "groq-first");
+});
+
+test("standInModel: a lite model is never the one a stand-in uses", () => {
+  // The real Gemini provider and the real quality table.
+  restore();
+  const now = Date.now();
+  const speed = { "gemini:gemini-3.6-flash": 900, "gemini:gemini-3.8-flash": 1100, "gemini:gemini-3.1-flash-lite": 200 };
+  const at = { "gemini:gemini-3.6-flash": now, "gemini:gemini-3.8-flash": now, "gemini:gemini-3.1-flash-lite": now };
+  assert.equal(standInModel("gemini", speed, at), "gemini-3.6-flash");
 });

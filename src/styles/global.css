@@ -406,3 +406,47 @@ input[type="range"]::-webkit-slider-thumb {
   border-radius: 50%;
   background: var(--accent);
 }
+
+/* The same slider on a light panel (Settings). The track above is white at
+   18%, which is invisible on a near-white card, and the lime thumb barely
+   shows against it. This variant draws a grey track, a filled part up to the
+   thumb (--range-fill, set from the value) and a thumb with a white ring. */
+input[type="range"].range-light::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    #5b5da8 0,
+    #5b5da8 var(--range-fill, 0%),
+    rgba(21, 22, 43, 0.2) var(--range-fill, 0%),
+    rgba(21, 22, 43, 0.2) 100%
+  );
+}
+
+input[type="range"].range-light::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  background: #5b5da8;
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 3px rgba(21, 22, 43, 0.35);
+}
+
+input[type="range"].range-light::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(21, 22, 43, 0.2);
+}
+
+input[type="range"].range-light::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: #5b5da8;
+}
+
+input[type="range"].range-light::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  background: #5b5da8;
+  border: 2px solid #ffffff;
+}

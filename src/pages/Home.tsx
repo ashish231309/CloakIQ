@@ -320,6 +320,7 @@ export const Home: React.FC = () => {
             {
               onFallback,
               modelSpeed: settings.modelSpeed,
+              modelSpeedAt: settings.modelSpeedAt,
               onAttempt: (info) => { attempt = info; },
               onHedge: () => { hedged = true; },
               onWinner: (info) => { answeredBy = info; },
@@ -333,6 +334,7 @@ export const Home: React.FC = () => {
             onFallback,
             settings.modelSpeed,
             (info) => { attempt = info; },
+            settings.modelSpeedAt,
           );
 
       let full = "";
@@ -1048,6 +1050,7 @@ export const Home: React.FC = () => {
         },
         settings.modelSpeed,
         (info) => { attempt = info; },
+        settings.modelSpeedAt,
       );
 
       let full = "";

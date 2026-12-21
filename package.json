@@ -1,6 +1,6 @@
 {
   "name": "cloakiq",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "CloakIQ - a private, account-free AI interview assistant for Windows",
   "main": "./out/main/index.js",
   "author": "Ashish Kumar",

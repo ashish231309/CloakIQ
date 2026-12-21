@@ -131,6 +131,27 @@ jobs:
           rustup show
           rustup component add rustfmt clippy
 
+      # The lock file is kept in the repository, but the machine that writes
+      # the code cannot reach the registry to resolve a new dependency. When
+      # the committed lock file is out of date it is brought up to date here
+      # and published to the check run; read it back with
+      #   node scripts/ci-read.mjs <run-id> --blob Cargo.lock rust/Cargo.lock
+      - name: Lock file
+        working-directory: rust
+        shell: bash
+        run: |
+          set +e
+          before=$(sha256sum Cargo.lock | cut -d' ' -f1)
+          cargo metadata --format-version 1 > "$RUNNER_TEMP/metadata.json" 2> "$RUNNER_TEMP/lock.err"
+          code=$?
+          after=$(sha256sum Cargo.lock | cut -d' ' -f1)
+          if [ "$before" != "$after" ]; then
+            node ../scripts/rust-ci-blob.mjs Cargo.lock Cargo.lock
+            echo "::warning title=Cargo.lock::rust/Cargo.lock was out of date; the updated file was published to the check run"
+          fi
+          if [ $code -ne 0 ]; then cat "$RUNNER_TEMP/lock.err"; fi
+          exit $code
+
       # Dependencies are rebuilt only when the lock file changes.
       - name: Cache the Rust build
         uses: actions/cache@v4

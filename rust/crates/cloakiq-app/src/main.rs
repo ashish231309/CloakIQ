@@ -46,7 +46,7 @@ fn main() {
     });
 
     if selftest {
-        selftest(&window);
+        run_selftest(&window);
     }
     if let Err(err) = window.run() {
         eprintln!("The interface stopped: {err}");
@@ -56,7 +56,8 @@ fn main() {
 
 /// The window handle Windows gave the window, once there is one.
 fn hwnd(window: &MainWindow) -> Option<isize> {
-    let handle = window.window().window_handle().window_handle().ok()?;
+    let outer = window.window().window_handle();
+    let handle = outer.window_handle().ok()?;
     match handle.as_raw() {
         RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as isize),
         _ => None,
@@ -65,7 +66,7 @@ fn hwnd(window: &MainWindow) -> Option<isize> {
 
 /// Starts the interface, checks that the window exists and that Windows
 /// accepts the capture exclusion, then quits. Used by the CI job.
-fn selftest(window: &MainWindow) {
+fn run_selftest(window: &MainWindow) {
     println!("selftest: version {VERSION}");
     println!(
         "selftest: backend {}",

@@ -1,0 +1,39 @@
+import { Button, VerticalBox, AboutSlint } from "std-widgets.slint";
+
+export component MainWindow inherits Window {
+    title: "CloakIQ";
+    preferred-width: 700px;
+    preferred-height: 600px;
+    min-width: 400px;
+    min-height: 300px;
+    always-on-top: true;
+    no-frame: true;
+    resize-border-width: 6px;
+
+    in-out property <string> status: "ready";
+    callback ask();
+
+    VerticalBox {
+        Text { text: "CloakIQ: " + root.status; }
+        Button {
+            text: "Ask";
+            clicked => { root.ask(); }
+        }
+        AboutSlint {}
+    }
+}
+
+export component Tray inherits SystemTrayIcon {
+    icon: @image-url("tray-32.png");
+    in-out property <string> tray-tooltip <=> root.tooltip;
+    callback show-window;
+
+    clicked => { root.show-window(); }
+
+    Menu {
+        MenuItem {
+            title: "Show";
+            activated => { root.show-window(); }
+        }
+    }
+}

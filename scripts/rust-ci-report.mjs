@@ -6,6 +6,7 @@
 // output instead, where the GitHub API can read them.
 //
 //   node scripts/rust-ci-report.mjs <cargo-json-log> <title> [stderr-log]
+//   node scripts/rust-ci-report.mjs /dev/null <title> "" <text-log>
 //
 // Needs GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_RUN_ID and CHECK_NAME. Without
 // them it prints the report and does nothing else, so it is safe to run
@@ -13,9 +14,9 @@
 
 import { readFileSync } from "node:fs";
 
-const [jsonPath, title = "cargo", errPath] = process.argv.slice(2);
+const [jsonPath, title = "cargo", errPath, textPath] = process.argv.slice(2);
 if (!jsonPath) {
-  console.error("usage: rust-ci-report.mjs <cargo-json-log> <title> [stderr-log]");
+  console.error("usage: rust-ci-report.mjs <cargo-json-log> <title> [stderr-log] [text-log]");
   process.exit(2);
 }
 
@@ -57,26 +58,33 @@ const errors = messages.filter((m) => m.level === "error").length;
 const warnings = messages.filter((m) => m.level === "warning").length;
 const outcome = finished === null ? "" : finished ? " — the build finished" : " — the build failed";
 
-let text = `${title}: ${errors} error(s), ${warnings} warning(s)${outcome}\n`;
-let shown = 0;
-for (const m of order) {
-  const block = `\n===== ${m.level} ${m.file}:${m.line}:${m.col} =====\n${m.rendered}\n`;
-  if (text.length + block.length > LIMIT) break;
-  text += block;
-  shown += 1;
-}
-if (shown < order.length) text += `\n[… ${order.length - shown} more diagnostic(s) left out …]\n`;
+// With a text log the report is that file, whole; without one it is the
+// compiler's diagnostics and the tail of what the program printed.
+let text;
+if (textPath) {
+  text = `${title}\n\n${strip(readFileSync(textPath, "utf8")).trim().slice(-LIMIT)}\n`;
+} else {
+  text = `${title}: ${errors} error(s), ${warnings} warning(s)${outcome}\n`;
+  let shown = 0;
+  for (const m of order) {
+    const block = `\n===== ${m.level} ${m.file}:${m.line}:${m.col} =====\n${m.rendered}\n`;
+    if (text.length + block.length > LIMIT) break;
+    text += block;
+    shown += 1;
+  }
+  if (shown < order.length) text += `\n[… ${order.length - shown} more diagnostic(s) left out …]\n`;
 
-const tail = (label, body, max = 8000) => {
-  const t = body.trim();
-  if (t) text += `\n===== ${label} (last ${max} characters) =====\n${t.slice(-max)}\n`;
-};
-tail("program output", plain.join("\n"));
-if (errPath) {
-  try {
-    tail("stderr", strip(readFileSync(errPath, "utf8")), 6000);
-  } catch {
-    /* no stderr log */
+  const tail = (label, body, max = 8000) => {
+    const t = body.trim();
+    if (t) text += `\n===== ${label} (last ${max} characters) =====\n${t.slice(-max)}\n`;
+  };
+  tail("program output", plain.join("\n"));
+  if (errPath) {
+    try {
+      tail("stderr", strip(readFileSync(errPath, "utf8")), 6000);
+    } catch {
+      /* no stderr log */
+    }
   }
 }
 

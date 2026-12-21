@@ -160,6 +160,18 @@ jobs:
           node ../scripts/rust-ci-report.mjs "$RUNNER_TEMP/test.json" test "$RUNNER_TEMP/test.err"
           exit $code
 
+      # The interface starts, the window gets a handle and Windows accepts the
+      # capture exclusion - or this fails.
+      - name: Interface smoke test
+        working-directory: rust
+        shell: bash
+        run: |
+          set +e
+          cargo run -q -p cloakiq-app -- --selftest > "$RUNNER_TEMP/selftest.txt" 2>&1
+          code=$?
+          node ../scripts/rust-ci-report.mjs /dev/null "selftest (exit $code)" "" "$RUNNER_TEMP/selftest.txt"
+          exit $code
+
   rust-installer:
     name: "Rust: Windows build"
     needs: rust-check

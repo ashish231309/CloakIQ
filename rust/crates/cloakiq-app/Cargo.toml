@@ -1,6 +1,6 @@
 [package]
 name = "cloakiq-app"
-description = "The CloakIQ interface. A placeholder until the toolkit is chosen."
+description = "The CloakIQ interface."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,3 +8,9 @@ publish.workspace = true
 
 [dependencies]
 cloakiq-core = { path = "../cloakiq-core" }
+cloakiq-win = { path = "../cloakiq-win" }
+raw-window-handle = "0.6"
+slint = { version = "=1.19.1", features = ["raw-window-handle-06"] }
+
+[build-dependencies]
+slint-build = "=1.19.1"

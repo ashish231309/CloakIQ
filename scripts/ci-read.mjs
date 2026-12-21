@@ -19,14 +19,18 @@ if (!runId || (mode && (mode !== "--blob" || !label || !outFile))) {
   process.exit(2);
 }
 
-const gh = (path) => JSON.parse(execFileSync("gh", ["api", "--paginate", "--slurp", path], { encoding: "utf8", maxBuffer: 1 << 28 }));
-const jobs = gh(`repos/{owner}/{repo}/actions/runs/${runId}/jobs?per_page=100`).flat().flatMap((page) => page.jobs ?? []);
+// One JSON object per line, across all pages.
+const gh = (path, filter) =>
+  execFileSync("gh", ["api", "--paginate", path, "--jq", filter], { encoding: "utf8", maxBuffer: 1 << 28 })
+    .split("\n")
+    .filter((line) => line.trim())
+    .map((line) => JSON.parse(line));
+const jobs = gh(`repos/{owner}/{repo}/actions/runs/${runId}/jobs?per_page=100`, ".jobs[]").filter((j) => j.check_run_url);
 const prefix = mode === "--blob" ? ".ci-blob/" : ".ci-report/";
 
 for (const job of jobs) {
   const id = String(job.check_run_url).split("/").pop();
-  const annotations = gh(`repos/{owner}/{repo}/check-runs/${id}/annotations?per_page=100`)
-    .flat()
+  const annotations = gh(`repos/{owner}/{repo}/check-runs/${id}/annotations?per_page=100`, ".[]")
     .filter((a) => a.path.startsWith(prefix) && (mode !== "--blob" || a.path === `${prefix}${label}`))
     .sort((a, b) => a.start_line - b.start_line);
   if (!annotations.length) continue;

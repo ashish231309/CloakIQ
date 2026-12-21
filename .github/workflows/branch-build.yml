@@ -102,6 +102,8 @@ jobs:
       checks: write
     env:
       CHECK_NAME: "Rust: format, lints and tests"
+      # Not in the environment unless it is passed in.
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
 

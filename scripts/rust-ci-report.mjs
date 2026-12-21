@@ -6,7 +6,7 @@
 // output instead, where the GitHub API can read them.
 //
 //   node scripts/rust-ci-report.mjs <cargo-json-log> <title> [stderr-log]
-//   node scripts/rust-ci-report.mjs /dev/null <title> "" <text-log>
+//   node scripts/rust-ci-report.mjs - <title> "" <text-log>
 //
 // Needs GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_RUN_ID and CHECK_NAME. Without
 // them it prints the report and does nothing else, so it is safe to run
@@ -27,7 +27,7 @@ const seen = new Set();
 const messages = [];
 const plain = [];
 let finished = null;
-for (const line of readFileSync(jsonPath, "utf8").split(/\r?\n/)) {
+for (const line of (jsonPath === "-" ? "" : readFileSync(jsonPath, "utf8")).split(/\r?\n/)) {
   if (!line.trim()) continue;
   let entry = null;
   try {

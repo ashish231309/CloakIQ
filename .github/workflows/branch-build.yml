@@ -190,7 +190,7 @@ jobs:
           set +e
           cargo run -q -p cloakiq-app -- --selftest > "$RUNNER_TEMP/selftest.txt" 2>&1
           code=$?
-          node ../scripts/rust-ci-report.mjs /dev/null "selftest (exit $code)" "" "$RUNNER_TEMP/selftest.txt"
+          node ../scripts/rust-ci-report.mjs - "selftest (exit $code)" "" "$RUNNER_TEMP/selftest.txt" || code=$?
           exit $code
 
   rust-installer:

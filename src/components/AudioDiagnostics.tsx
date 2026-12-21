@@ -22,6 +22,9 @@ const AMBER = "#b45309";
 
 interface AudioDiagnosticsProps {
   onClose: () => void;
+  /** Opened from the Settings panel inside the interview overlay: it takes that
+   *  panel's place, and is no taller than the space the overlay gives it. */
+  contained?: boolean;
 }
 
 // Mirrors the real capture path in useInterviewAudio.ts: this app listens to
@@ -34,7 +37,7 @@ interface AudioDiagnosticsProps {
 // headset) that isn't Windows' current DEFAULT playback device, so loopback
 // captures a device with nothing playing on it. This panel makes that
 // failure visible instead of a blank transcript.
-export const AudioDiagnostics: React.FC<AudioDiagnosticsProps> = ({ onClose }) => {
+export const AudioDiagnostics: React.FC<AudioDiagnosticsProps> = ({ onClose, contained = false }) => {
   const deepgramApiKey = useStore(
     (s) => s.settings.deepgramApiKey || (import.meta as any).env?.VITE_DEEPGRAM_API_KEY || ""
   );
@@ -200,15 +203,13 @@ export const AudioDiagnostics: React.FC<AudioDiagnosticsProps> = ({ onClose }) =
   // except over the card, so whatever is underneath stays visible and clickable.
   return (
     <div
-      className="fixed inset-0 flex justify-center items-center z-[60] p-4"
+      className={`${contained ? "absolute inset-0 p-3" : "fixed inset-0 p-4"} flex justify-center items-center z-[60]`}
       style={{ pointerEvents: "none", fontFamily: "'Inter', -apple-system, sans-serif" }}
     >
       <div
         role="dialog"
         aria-label="Audio diagnostics"
-        className="rounded-[22px] w-[340px] max-h-[86vh] overflow-y-auto flex flex-col"
-        onMouseEnter={() => window.cloakiq.enableMouse()}
-        onMouseLeave={() => window.cloakiq.disableMouse()}
+        className={`rounded-[22px] w-[340px] max-w-full ${contained ? "max-h-full" : "max-h-[86vh]"} overflow-y-auto flex flex-col`}
         style={{
           background: "#ffffff",
           border: `1px solid ${BORDER}`,

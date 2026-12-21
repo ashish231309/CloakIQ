@@ -4,9 +4,16 @@ contextBridge.exposeInMainWorld("cloakiq", {
   // Open URL in system browser (Chrome etc)
   openExternal: (url: string): void => ipcRenderer.send("cloakiq:open-external", url),
 
-  // Mouse click-through control
-  enableMouse: (): void => ipcRenderer.send("cloakiq:enable-mouse"),
-  disableMouse: (): void => ipcRenderer.send("cloakiq:disable-mouse"),
+  // Mouse capture. The renderer decides whether the window should take the
+  // mouse — the pointer is over something the window draws — and the main
+  // process applies it.
+  setMouseCapture: (capture: boolean): void => ipcRenderer.send("cloakiq:mouse-state", capture),
+  // Where the pointer is, a few times a second, so that decision never goes stale.
+  onPointer: (cb: (pointer: { inside: boolean; x: number; y: number; captured: boolean }) => void): (() => void) => {
+    const listener = (_: any, pointer: { inside: boolean; x: number; y: number; captured: boolean }): void => cb(pointer);
+    ipcRenderer.on("cloakiq:pointer", listener);
+    return () => ipcRenderer.removeListener("cloakiq:pointer", listener);
+  },
 
   // Window control
   hide: (): void => ipcRenderer.send("cloakiq:hide"),

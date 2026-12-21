@@ -34,7 +34,6 @@ export const MeetingPrompt: React.FC = () => {
         data-kind="detected"
         className="fixed top-3 left-1/2 -translate-x-1/2 z-[10000] flex items-center gap-3 px-4 py-3 rounded-[20px]"
         style={panel}
-        onMouseEnter={() => window.cloakiq.enableMouse()}
       >
         <span className="text-[16px] shrink-0">📞</span>
         <div className="flex-1 min-w-0">
@@ -77,7 +76,6 @@ export const MeetingPrompt: React.FC = () => {
         data-kind="ended"
         className="fixed top-3 left-1/2 -translate-x-1/2 z-[10000] flex items-center gap-3 px-4 py-3 rounded-[20px]"
         style={panel}
-        onMouseEnter={() => window.cloakiq.enableMouse()}
       >
         <span className="text-[16px] shrink-0">📝</span>
         <div className="flex-1 min-w-0">

@@ -336,7 +336,7 @@ export const ResumeCard: React.FC<ResumeCardProps> = ({
           aria-label="Upload your resume"
           onClick={pick}
           onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } }}
-          onDragEnter={(e) => { e.preventDefault(); window.cloakiq.enableMouse(); setDrag(true); }}
+          onDragEnter={(e) => { e.preventDefault(); setDrag(true); }}
           onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
           onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrag(false); }}
           onDrop={(e) => { e.preventDefault(); setDrag(false); take(e.dataTransfer?.files?.[0]); }}

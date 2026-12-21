@@ -1,6 +1,8 @@
 import { globalShortcut, BrowserWindow } from "electron";
 import { captureFullScreen } from "./capture";
 import { safeguardVisibility } from "./stealth";
+import { setMouseCapture } from "./mouseCapture";
+import { hideFromTaskbar } from "./taskbar";
 import { resizeWindowBy, RESIZE_STEP } from "./windowSize";
 
 const MOVE_STEP = 25;
@@ -49,13 +51,17 @@ function buildActionHandlers(win: BrowserWindow): Record<ShortcutAction, () => v
       if (wasVisible) {
         win.setOpacity(0);
         win.blur();
-        win.setIgnoreMouseEvents(true, { forward: false });
+        // An invisible window must not swallow clicks during the capture.
+        setMouseCapture(win, false);
       }
       await new Promise((r) => setTimeout(r, 150));
       const base64 = await captureFullScreen();
       if (wasVisible) {
         win.setOpacity(1);
-        win.setIgnoreMouseEvents(true, { forward: true });
+        // Clicks fall through until the pointer is over something the window
+        // draws; the renderer says so as soon as it is (see mouseCapture.ts).
+        setMouseCapture(win, false);
+        win.webContents.send("cloakiq:show");
         // No win.focus() here — see toggleVisibility below for why. Stealing OS
         // focus from a fullscreen browser tab mid-capture is exactly what makes
         // assessment platforms like HackerEarth flag a "tab switched" violation.
@@ -71,7 +77,8 @@ function buildActionHandlers(win: BrowserWindow): Record<ShortcutAction, () => v
       // whenever a capture failed, popping it up in front of a shared screen.
       if (wasVisible) {
         win.setOpacity(1);
-        win.setIgnoreMouseEvents(true, { forward: true });
+        setMouseCapture(win, false);
+        win.webContents.send("cloakiq:show");
         safeguardVisibility(win);
       }
       // This used to only log to the terminal — a packaged app's user never
@@ -101,19 +108,26 @@ function buildActionHandlers(win: BrowserWindow): Record<ShortcutAction, () => v
       win.showInactive();
       if (win.isMinimized()) win.restore();
       win.setAlwaysOnTop(true, "screen-saver");
-      win.setIgnoreMouseEvents(false);
+      hideFromTaskbar(win);
+      // The renderer decides whether the window takes the mouse: it does once
+      // the pointer is over something the window draws.
+      setMouseCapture(win, false);
       win.webContents.send("cloakiq:show");
       safeguardVisibility(win);
     } else {
       win.setOpacity(0);
       win.blur();
+      // An invisible window must not swallow clicks meant for what is beneath it.
+      setMouseCapture(win, false);
     }
   };
 
   const solve = () => {
     if (win.getOpacity() === 0) {
       win.setOpacity(1);
-      win.setIgnoreMouseEvents(true, { forward: true });
+      hideFromTaskbar(win);
+      setMouseCapture(win, false);
+      win.webContents.send("cloakiq:show");
       safeguardVisibility(win);
     }
     // No win.focus() — see toggleVisibility above.
@@ -122,8 +136,8 @@ function buildActionHandlers(win: BrowserWindow): Record<ShortcutAction, () => v
 
   const startOver = () => {
     win.webContents.send("cloakiq:start-over");
+    // The renderer re-checks the pointer once the new session is on screen.
     setTimeout(() => {
-      win.setIgnoreMouseEvents(false);
       win.webContents.send("cloakiq:show");
     }, 200);
   };

@@ -25,7 +25,6 @@ import { TranscriptPanel } from "../components/TranscriptPanel";
 import { AnswerPanel, type AnswerPage as QaPage, type InterviewTab } from "../components/AnswerPanel";
 import { HomeSettingsPanel } from "../components/HomeSettingsPanel";
 import { MinimizedLogo } from "../components/MinimizedLogo";
-import { useMinimizedClickThrough } from "../hooks/useMinimizedClickThrough";
 import { SolutionCard } from "../components/SolutionCard";
 import { useInterviewAudio } from "../hooks/useInterviewAudio";
 import { compressScreenshot } from "../lib/utils/imageCompressor";
@@ -37,9 +36,8 @@ import { ACCENT, HAIRLINE, ON_ACCENT, RED, RED_BORDER, SURFACE_2, SURFACE_3, TEX
  *  bottom, "se" the corner. */
 const ResizeHandle: React.FC<{
   dir: "e" | "s" | "se";
-  onDrag: (active: boolean) => void;
   onSize: (size: { width: number; height: number } | null) => void;
-}> = ({ dir, onDrag, onSize }) => {
+}> = ({ dir, onSize }) => {
   const drag = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
   const frame = useRef<number | null>(null);
 
@@ -48,12 +46,10 @@ const ResizeHandle: React.FC<{
     drag.current = null;
     if (frame.current) { cancelAnimationFrame(frame.current); frame.current = null; }
     try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* already released */ }
-    onDrag(false);
     onSize(null);
-    // A drag usually ends with the pointer past the window edge, and no further
-    // mouseout will fire — so hand the mouse back to whatever is underneath.
-    const outside = e.clientX < 0 || e.clientY < 0 || e.clientX > window.innerWidth || e.clientY > window.innerHeight;
-    if (outside) window.cloakiq.disableMouse();
+    // A drag usually ends with the pointer past the window edge. The window
+    // keeps the mouse for as long as a button is held, and hands it back to
+    // whatever is underneath once the pointer is released out there.
   };
 
   return (
@@ -67,7 +63,6 @@ const ResizeHandle: React.FC<{
         // The window's top-left corner stays put while it resizes, so pointer
         // movement inside the page maps 1:1 to the size change.
         drag.current = { x: e.clientX, y: e.clientY, w: window.innerWidth, h: window.innerHeight };
-        onDrag(true);
       }}
       onPointerMove={(e) => {
         const d = drag.current;
@@ -112,11 +107,9 @@ export const Home: React.FC = () => {
   const [collapsed, setCollapsed] = useState(false);
   const [fullyHidden, setFullyHidden] = useState(false);
   const handleMinimize = useCallback(() => setCollapsed(true), []);
-  useMinimizedClickThrough(collapsed);
   const handleExpand = useCallback(() => {
     setFullyHidden(false);
     setCollapsed(false);
-    window.cloakiq.enableMouse();
   }, []);
   const [followUpText, setFollowUpText] = useState("");
   const [activeTab, setActiveTab] = useState<InterviewTab>("ai");
@@ -156,9 +149,6 @@ export const Home: React.FC = () => {
       window.removeEventListener("scroll", mark, opts);
     };
   }, []);
-  // While a drag handle is held the pointer can travel outside the window; the
-  // window must not fall back to click-through underneath it.
-  const resizingRef = useRef(false);
   const [resizeSize, setResizeSize] = useState<{ width: number; height: number } | null>(null);
 
   // Shown briefly whenever streamWithFallback actually switches provider —
@@ -178,7 +168,6 @@ export const Home: React.FC = () => {
   const [chatMessages, setChatMessages] = useState<{ role: "user" | "assistant"; text: string; files?: string[] }[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [chatStreaming, setChatStreaming] = useState(false);
-  const chatEndRef = useRef<HTMLDivElement>(null);
 
   const audio = useInterviewAudio();
 
@@ -188,15 +177,18 @@ export const Home: React.FC = () => {
   const pendingShotsRef = useRef<string[]>([]);
   const pendingShotJobRef = useRef<Promise<void> | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
-  const answerEndRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => () => { abortControllerRef.current?.abort(); }, []);
 
-  // Auto scroll chat
+  // Auto scroll chat. The answer body is the scroll container, so it is moved
+  // directly: scrollIntoView also scrolls whatever encloses it, which can shift
+  // the whole overlay when the window is small.
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [chatMessages, chatStreaming]);
+    if (activeTab !== "chat") return;
+    const body = bodyRef.current;
+    body?.scrollTo({ top: body.scrollHeight, behavior: "smooth" });
+  }, [chatMessages, chatStreaming, activeTab]);
 
   // Keep the connection to every configured provider warm for the whole
   // interview, so neither the first answer nor the first answer after a
@@ -701,7 +693,9 @@ export const Home: React.FC = () => {
   // A different page starts at the top; a streaming answer scrolls along with itself.
   useEffect(() => { bodyRef.current?.scrollTo({ top: 0 }); }, [activePage?.id, activeTab]);
   useEffect(() => {
-    if (activePage?.streaming) answerEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (!activePage?.streaming) return;
+    const body = bodyRef.current;
+    body?.scrollTo({ top: body.scrollHeight, behavior: "smooth" });
   }, [activePage?.answer, activePage?.streaming]);
 
   // Bare Left/Right arrow Q-navigation — only fires while the overlay window has
@@ -862,8 +856,6 @@ export const Home: React.FC = () => {
     handleRestart();
     if (leave) {
       useStore.getState().setAppScreen("home");
-      setTimeout(() => window.cloakiq.enableMouse(), 50);
-      setTimeout(() => window.cloakiq.enableMouse(), 300);
     }
   }, [audio.transcript, saveSessionToHistory, generateNotes, handleRestart, interviewSession]);
   const saveSessionToHistoryRef = useRef(saveSessionToHistory);
@@ -912,8 +904,6 @@ export const Home: React.FC = () => {
 
   const goHome = useCallback(() => {
     useStore.getState().setAppScreen("home");
-    setTimeout(() => window.cloakiq.enableMouse(), 50);
-    setTimeout(() => window.cloakiq.enableMouse(), 300);
   }, []);
 
   // Window opacity from the live bar. The value is saved (debounced), so
@@ -1098,29 +1088,10 @@ export const Home: React.FC = () => {
     }
   }, [chatStreaming, chatMessages, settings, setFallbackNotice, interviewSession]);
 
-  // Force show window, opacity 1, and enable mouse on mount when entering interview screen
+  // Force show window, opacity 1, on mount when entering interview screen
   useEffect(() => {
     window.cloakiq.setOpacity(1);
     window.cloakiq.show();
-    window.cloakiq.enableMouse();
-  }, []);
-
-  // After Ctrl+E/Ctrl+Enter show the answer, hotkeys.ts deliberately puts the
-  // window into click-through mode so the meeting app underneath stays
-  // clickable — but every interactive element's onMouseEnter calls
-  // enableMouse() (full mouse capture) the moment the pointer enters it, and
-  // nothing ever restored click-through afterward. A single window-level
-  // listener here (rather than one per element) restores it once the pointer
-  // actually leaves the overlay entirely. `relatedTarget === null` is the
-  // standard way to distinguish "left the window" from "moved between
-  // child elements" for a mouseout event.
-  useEffect(() => {
-    const onMouseOut = (e: MouseEvent) => {
-      if (resizingRef.current) return;
-      if (e.relatedTarget === null) window.cloakiq.disableMouse();
-    };
-    window.addEventListener("mouseout", onMouseOut);
-    return () => window.removeEventListener("mouseout", onMouseOut);
   }, []);
 
   // Hotkeys — all of these arrive as IPC events from Electron's system-wide
@@ -1201,17 +1172,21 @@ export const Home: React.FC = () => {
   // ── Overlay layout ──────────────────────────────────────────────────────────
   // The window can be anything from 400×300 up to the whole screen, so the
   // transcript panel is drawn beside the answer when there is room for both,
-  // above it when there is not, and not at all in a very narrow window.
-  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
+  // above it when there is not, and not at all when the window is too narrow
+  // for two panels or too short to stack them without squeezing the answer
+  // out of existence.
+  const [windowSize, setWindowSize] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
   useEffect(() => {
-    const onResize = () => setWindowWidth(window.innerWidth);
+    const onResize = () => setWindowSize({ width: window.innerWidth, height: window.innerHeight });
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
+  const windowWidth = windowSize.width;
+  const windowHeight = windowSize.height;
   const [transcriptOpen, setTranscriptOpen] = useState(true);
-  const transcriptAvailable = windowWidth >= 560;
-  const transcriptVisible = transcriptOpen && transcriptAvailable;
   const transcriptLayout = windowWidth >= 900 ? "side" : "stack";
+  const transcriptAvailable = transcriptLayout === "side" || (windowWidth >= 580 && windowHeight >= 420);
+  const transcriptVisible = transcriptOpen && transcriptAvailable;
   const [timer, setTimer] = useState(0);
   useEffect(() => {
     const iv = setInterval(() => setTimer(t => t + 1), 1000);
@@ -1269,7 +1244,6 @@ export const Home: React.FC = () => {
               <span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: ACCENT, animationDelay: "0.4s" }} />
             </div>
           )}
-          <div ref={chatEndRef} />
         </div>
       )}
     </div>
@@ -1439,8 +1413,13 @@ export const Home: React.FC = () => {
             // behind this transparent Electron overlay, and even a 0.94 alpha
             // still let that window's text ghost through the card, so there's no
             // transparency here at all (and no blur — it has nothing to blur).
-            style={{ background: WINDOW_BG, border: `0.5px solid ${HAIRLINE}` }}
-            onMouseEnter={() => window.cloakiq.enableMouse()}
+            //
+            // `no-drag`: the window's root is a drag region, and a drag region is
+            // inherited by everything inside it that does not say otherwise. A
+            // click on a drag region moves the window instead of reaching the
+            // button, so everything interactive in the card — Settings included —
+            // has to be outside it. The title strip below is the drag region.
+            style={{ background: WINDOW_BG, border: `0.5px solid ${HAIRLINE}`, WebkitAppRegion: "no-drag" } as React.CSSProperties}
           >
             {/* ── Title strip: the brand, and the drag region for the window ── */}
             <div
@@ -1528,7 +1507,6 @@ export const Home: React.FC = () => {
                 onClearChat={() => setChatMessages([])}
                 footer={panelFooter}
                 bodyRef={bodyRef}
-                answerEndRef={answerEndRef}
               />
             </div>
             )}
@@ -1564,9 +1542,9 @@ export const Home: React.FC = () => {
 
             {/* ── Resize handles ── the window is frameless, so these are the
                 only edges the mouse can grab. */}
-            <ResizeHandle dir="e" onDrag={(on) => { resizingRef.current = on; }} onSize={setResizeSize} />
-            <ResizeHandle dir="s" onDrag={(on) => { resizingRef.current = on; }} onSize={setResizeSize} />
-            <ResizeHandle dir="se" onDrag={(on) => { resizingRef.current = on; }} onSize={setResizeSize} />
+            <ResizeHandle dir="e" onSize={setResizeSize} />
+            <ResizeHandle dir="s" onSize={setResizeSize} />
+            <ResizeHandle dir="se" onSize={setResizeSize} />
         </div>
       </motion.div>
 
@@ -1591,7 +1569,7 @@ export const Home: React.FC = () => {
         {fallbackNotice && !error && (
           <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
             className="absolute bottom-16 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full pointer-events-auto"
-            style={{ background: "#18181b", border: `0.5px solid ${HAIRLINE}` }}>
+            style={{ background: "#18181b", border: `0.5px solid ${HAIRLINE}`, WebkitAppRegion: "no-drag" } as React.CSSProperties}>
             <p className="text-[12px] flex gap-2 items-center" style={{ color: TEXT }}>
               {fallbackNotice}
               <button onClick={() => setFallbackNotice(null)} className="ml-2 transition-colors" style={{ color: TEXT_3 }}>✕</button>
@@ -1605,7 +1583,7 @@ export const Home: React.FC = () => {
         {error && (
           <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
             className="absolute bottom-16 left-1/2 -translate-x-1/2 px-4 py-2 rounded-[16px] pointer-events-auto"
-            style={{ background: "#18181b", border: `0.5px solid ${RED_BORDER}` }}>
+            style={{ background: "#18181b", border: `0.5px solid ${RED_BORDER}`, WebkitAppRegion: "no-drag" } as React.CSSProperties}>
             <p className="text-[12px] flex gap-2 items-start whitespace-pre-line" style={{ color: "#fecaca" }}>
               <span>⚠️</span> {error}
               <button onClick={() => setError(null)} className="ml-2 transition-colors" style={{ color: "#fca5a5" }}>✕</button>

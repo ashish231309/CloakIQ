@@ -23,8 +23,10 @@ interface StealthStatus {
 interface Window {
   cloakiq: {
     openExternal: (url: string) => void;
-    enableMouse: () => void;
-    disableMouse: () => void;
+    /** The window takes the mouse (true) or lets clicks fall through it (false). */
+    setMouseCapture: (capture: boolean) => void;
+    /** Where the pointer is, reported by the main process several times a second. */
+    onPointer: (cb: (pointer: { inside: boolean; x: number; y: number; captured: boolean }) => void) => () => void;
     hide: () => void;
     show: () => void;
     quit: () => void;

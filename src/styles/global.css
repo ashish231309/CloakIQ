@@ -374,6 +374,16 @@
   line-height: 1.3;
 }
 
+/* The answer panel's header decides what to show from its own width, not the
+   window's: beside the transcript it is about 400 px narrower than the window.
+   The word "Answers" only appears when the whole row still fits with the
+   longest status and the "new" badge (470 px of header content). */
+.answer-header { container-type: inline-size; }
+.answer-header-roomy { display: none; }
+@container (min-width: 470px) {
+  .answer-header-roomy { display: inline; }
+}
+
 /* The range slider in the bottom bar: a thin neutral track, accent fill. */
 input[type="range"] {
   -webkit-appearance: none;

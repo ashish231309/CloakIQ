@@ -118,8 +118,6 @@ export const HomePage: React.FC = () => {
     }).catch(() => {});
   }, [setSavedProfile]);
 
-  useEffect(() => { window.cloakiq.enableMouse(); }, [historyOpen, settingsOpen, audioOpen]);
-
   const handleStartInterview = () => setAppScreen("interview-setup");
 
   return (
@@ -140,7 +138,6 @@ export const HomePage: React.FC = () => {
           boxShadow: "0 24px 60px rgba(20,20,40,0.28), 0 2px 8px rgba(20,20,40,0.08)",
           overflow: "hidden",
         }}
-        onMouseEnter={() => window.cloakiq.enableMouse()}
       >
         {/* ── Header: icon + name + version (left), move/settings/close (right) ── */}
         <div

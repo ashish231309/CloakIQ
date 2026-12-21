@@ -108,14 +108,13 @@ interface AnswerPanelProps {
   /** The follow-up box and the export row, under the answer. */
   footer: React.ReactNode;
   bodyRef: React.RefObject<HTMLDivElement>;
-  answerEndRef: React.RefObject<HTMLDivElement>;
 }
 
 export const AnswerPanel: React.FC<AnswerPanelProps> = ({
   activeTab, page, pageIndex, totalPages, onPrev, onNext, newerCount, onNewest,
   onClearSession, onOpenPicker, overlay, isLiveActive, status, mode, fontSize,
   onFontSizeChange, sectioned, onVote, statusWarning, engineMissing,
-  downloadProgress, onOpenSettings, chat, onClearChat, footer, bodyRef, answerEndRef,
+  downloadProgress, onOpenSettings, chat, onClearChat, footer, bodyRef,
 }) => {
   const speaker = otherSpeaker(mode);
   const statusLabel = status === "answering" ? "Answering"
@@ -138,9 +137,11 @@ export const AnswerPanel: React.FC<AnswerPanelProps> = ({
     >
       {overlay}
 
-      {/* ── Header: status, New, pager, text size, answers, clear ── */}
+      {/* ── Header: status, New, pager, text size, answers, clear ──
+          One row at every width. The status gives way first: it shortens
+          instead of pushing the controls past the edge of the panel. */}
       <div
-        className="flex-none flex items-center gap-2 px-4 h-11"
+        className="answer-header flex-none flex items-center gap-2 px-4 h-11"
         style={{ borderBottom: `0.5px solid ${HAIRLINE}` }}
       >
         {activeTab === "chat" ? (
@@ -159,13 +160,14 @@ export const AnswerPanel: React.FC<AnswerPanelProps> = ({
           <>
             <span
               data-testid="answer-status"
-              className="text-[10px] font-semibold uppercase tracking-[0.08em] whitespace-nowrap"
+              className="min-w-0 truncate text-[10px] font-semibold uppercase tracking-[0.08em] whitespace-nowrap"
               style={{ color: statusColor }}
+              title={statusLabel}
             >
               {statusLabel}
             </span>
 
-            <div className="flex-1" />
+            <div className="flex-1 min-w-0" />
 
             {/* Newer answers are waiting off-screen. The reply on screen stays
                 put until the user comes for them. */}
@@ -226,7 +228,8 @@ export const AnswerPanel: React.FC<AnswerPanelProps> = ({
               style={{ color: TEXT_3, border: `0.5px solid ${HAIRLINE}` }}
             >
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg>
-              <span className="hidden min-[480px]:inline">Answers</span>
+              {/* Only with room to spare in this panel — see .answer-header in global.css. */}
+              <span className="answer-header-roomy">Answers</span>
             </button>
 
             <button
@@ -384,7 +387,6 @@ export const AnswerPanel: React.FC<AnswerPanelProps> = ({
                       </div>
                     )}
                   </div>
-                  <div ref={answerEndRef} />
                   {page && !page.streaming && !!page.answer && (
                     <div className="mt-2 flex items-center justify-between gap-2">
                       {/* How long this answer took to start; red when

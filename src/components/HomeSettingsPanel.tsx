@@ -670,13 +670,6 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
     return () => window.removeEventListener("keydown", onKey);
   }, [recordingAction]);
 
-  // Mouse capture only while the pointer is over the card; everywhere else the
-  // (transparent) window lets clicks fall through to whatever is underneath.
-  useEffect(() => {
-    window.cloakiq.enableMouse();
-    return () => { window.cloakiq.enableMouse(); };
-  }, []);
-
   const tabs: { id: Tab; label: string; icon: string }[] = [
     { id: "keys", label: "API Keys", icon: "🔑" },
     { id: "shortcuts", label: "Shortcuts", icon: "⌨️" },
@@ -697,21 +690,23 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
         onAnimationComplete={() => { if (closing) onClose(); }}
         role="dialog"
         aria-label="Settings"
-        onMouseEnter={() => window.cloakiq.enableMouse()}
-        onMouseLeave={() => window.cloakiq.disableMouse()}
         className="w-full max-w-[400px] flex flex-col"
         style={{
           pointerEvents: closing ? "none" : "auto",
+          // Inside the interview overlay the window's root is a drag region, and
+          // a drag region is inherited: without this a click anywhere on the
+          // panel would move the window instead of pressing the button.
+          WebkitAppRegion: "no-drag",
           maxHeight: contained ? "100%" : topInset ? `calc(100vh - ${32 + topInset}px)` : "88vh",
           background: "#ffffff",
           borderRadius: "24px",
           border: `1px solid ${BORDER}`,
           boxShadow: "0 28px 70px rgba(20,20,40,0.30), 0 2px 8px rgba(20,20,40,0.08)",
           overflow: "hidden",
-        }}
+        } as React.CSSProperties}
       >
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 pt-4 pb-3 shrink-0">
+        {/* Header — a little tighter inside the overlay, where the window can be short. */}
+        <div className={`flex items-center justify-between shrink-0 ${contained ? "px-4 pt-3 pb-2" : "px-5 pt-4 pb-3"}`}>
           <div className="flex items-center gap-2.5">
             <span className="w-8 h-8 rounded-[10px] flex items-center justify-center text-[15px]" style={{ background: PANEL_BG, border: `1px solid ${BORDER}` }}>⚙️</span>
             <div>
@@ -731,7 +726,7 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
         </div>
 
         {/* Tabs */}
-        <div className="px-5 pb-3 shrink-0">
+        <div className={`shrink-0 ${contained ? "px-4 pb-2" : "px-5 pb-3"}`}>
           <div className="relative flex p-1 rounded-2xl" style={{ background: PANEL_BG, border: `1px solid ${BORDER}` }}>
             {tabs.map((t) => {
               const sel = tab === t.id;
@@ -1124,7 +1119,7 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
           </AnimatePresence>
         </div>
       </motion.div>
-      {showDiagnostics && <AudioDiagnostics onClose={() => setShowDiagnostics(false)} />}
+      {showDiagnostics && <AudioDiagnostics contained={contained} onClose={() => setShowDiagnostics(false)} />}
     </div>
   );
 };

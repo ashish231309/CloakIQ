@@ -218,8 +218,6 @@ export const InterviewHistoryModal: React.FC<Props> = ({ open, onClose }) => {
               pointerEvents: "auto",
               transition: "max-width 0.4s cubic-bezier(0.16, 1, 0.3, 1)",
             }}
-            onMouseEnter={() => window.cloakiq.enableMouse()}
-            onMouseLeave={() => window.cloakiq.disableMouse()}
           >
             {/* ── Header ── */}
             <div className="flex items-center justify-between gap-3 px-5 py-4 shrink-0" style={{ borderBottom: `1px solid ${BORDER}` }}>

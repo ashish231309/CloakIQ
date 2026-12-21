@@ -18,17 +18,17 @@ interface Props {
 }
 
 // What the overlay collapses to: just the logo. A real OS minimize would strand the
-// window (it is skipTaskbar), so the overlay collapses in place instead and the logo
-// brings it straight back. The grip beside the logo is the drag handle — a drag region
-// swallows clicks, so the logo itself is not one. Mouse capture while hovering it is
-// handled by useMinimizedClickThrough (it hit-tests the pointer), not by enter/leave here.
+// window (it is never on the taskbar), so the overlay collapses in place instead and
+// the logo brings it straight back. The grip beside the logo is the drag handle — a
+// drag region swallows clicks, so the logo itself is not one. Whether the window
+// takes the mouse is decided for the whole window by useMouseCapture (it hit-tests
+// the pointer), not by enter/leave here.
 export const MinimizedLogo: React.FC<Props> = ({ onExpand, live = false, busy = false, warn = false, left = 12, top = 8, title = "Open CloakIQ" }) => (
   <motion.div
     initial={{ opacity: 0, scale: 0.5 }}
     animate={{ opacity: 1, scale: 1 }}
     exit={{ opacity: 0, scale: 0.6 }}
     transition={{ type: "spring", stiffness: 420, damping: 30 }}
-    data-minimized-logo
     className="fixed z-[70] flex items-center rounded-2xl"
     style={{
       left,

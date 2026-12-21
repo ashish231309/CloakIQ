@@ -330,7 +330,6 @@ export const ApiSetupPage: React.FC = () => {
           boxShadow: "0 20px 50px rgba(20,20,40,0.28), 0 2px 8px rgba(20,20,40,0.08)",
           overflow: "hidden",
         }}
-        onMouseEnter={() => window.cloakiq.enableMouse()}
       >
         {/* ── Header ── */}
         <div className="flex items-center justify-between px-3.5 py-2.5" style={{ WebkitAppRegion: "drag", borderBottom: `1px solid ${BORDER}` } as React.CSSProperties}>

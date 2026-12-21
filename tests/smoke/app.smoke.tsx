@@ -55,6 +55,11 @@ window.matchMedia = ((query: string) => ({
   addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {},
   dispatchEvent: () => false,
 })) as any;
+// jsdom has no layout, so it cannot say what is under a point. The mouse-capture
+// controller asks; this stands in for the answer (the page background by default,
+// which is where the window draws nothing).
+let hit: Element | null = null;
+document.elementFromPoint = (() => hit ?? document.body) as any;
 class NoopObserver {
   observe() {}
   unobserve() {}
@@ -108,8 +113,10 @@ const savedSettings = {
 
 const bridge: Record<string, any> = {
   openExternal: () => {},
-  enableMouse: () => { calls.push("enableMouse"); },
-  disableMouse: () => { calls.push("disableMouse"); },
+  // The renderer decides whether the window takes the mouse; the main process
+  // applies it and reports where the pointer is.
+  setMouseCapture: (capture: boolean) => { calls.push(`setMouseCapture:${capture}`); },
+  onPointer: on("pointer"),
   hide: () => {}, show: () => {}, quit: () => {},
   getVersion: () => "3.5.2",
   onShow: on("show"),
@@ -404,22 +411,30 @@ check(
   const buttons = Array.from(bar?.querySelectorAll("button") ?? []).map((b) => (b.textContent ?? "").trim());
   check("the controls sit in a bottom bar", !!bar && bar.getBoundingClientRect().top >= 0);
   check("the bottom bar carries Listen, Answer, Screen, Chat, More and End", ["Listen", "Answer", "Screen", "Chat", "More", "End"].every((t) => buttons.some((b) => b === t)));
+  // Every control stays in a narrow window: the bar wraps onto a second row
+  // rather than letting the controls on the right run off the card.
+  check("the bottom bar wraps instead of cutting controls off", bar?.className.includes("flex-wrap") === true && ["bottom-auto", "bottom-answer", "bottom-screen", "bottom-chat", "bottom-hide", "bottom-more", "bottom-end", "live-language"].every((id) => q(id) !== null));
   check("there are no top tabs", !byTitle("AI Answer") && !all("button").some((b) => (b.textContent ?? "").trim() === "AI Answer"));
   check("the overlay window is a rounded, hairline-bordered surface", q("overlay-window")?.className.includes("rounded-[20px]") === true && (q("overlay-window") as HTMLElement)?.style.border.includes("0.5px") === true);
   check("the transcript panel is beside the answer panel in a wide window", q("live-transcript")?.className.includes("w-[400px]") === true && q("answer-panel") !== null);
   check("the answer panel says what it is doing", q("answer-status")?.textContent === "Ready");
+  check("the answer panel shortens its status rather than push its buttons out", q("answer-status")?.className.includes("truncate") === true);
   check("the answer panel carries the text-size control", q("answer-size")?.textContent === "A16");
 
   // Responsive: stacked in a medium window, no transcript in a narrow one.
-  const setWidth = async (w: number) => {
+  const setSize = async (w: number, h = 768) => {
     await act(async () => {
       Object.defineProperty(window, "innerWidth", { value: w, configurable: true, writable: true });
+      Object.defineProperty(window, "innerHeight", { value: h, configurable: true, writable: true });
       window.dispatchEvent(new window.Event("resize"));
     });
   };
+  const setWidth = (w: number) => setSize(w);
   await setWidth(700);
   check("in a 700 px window the transcript sits above the answer", q("live-transcript")?.className.includes("max-h-[38%]") === true);
-  await setWidth(420);
+  await setSize(700, 300);
+  check("in a 300 px tall window the transcript is left out so the answer keeps its room", q("live-transcript") === null && q("bottom-transcript") === null && q("answer-panel") !== null);
+  await setSize(420);
   check("in a 420 px window the transcript panel collapses", q("live-transcript") === null && q("bottom-transcript") === null);
   await setWidth(1024);
   check("the transcript comes back when the window is widened", q("live-transcript") !== null);
@@ -436,6 +451,59 @@ check(
   await click(q("answer-size") ?? undefined);
   await click(q("answer-size") ?? undefined);
   check("and back to 16 px", await waitFor("A16", () => size() === "A16") && useStore.getState().settings.answerFontSize === 16);
+}
+
+// 2c. The window takes the mouse only where it draws something — and that is
+// worked out from where the pointer is, never from enter/leave events.
+{
+  const lastCapture = () => calls.filter((c) => c.startsWith("setMouseCapture:")).at(-1);
+  const move = async (x: number, y: number) => {
+    await act(async () => { window.dispatchEvent(new window.MouseEvent("mousemove", { clientX: x, clientY: y, bubbles: true })); });
+  };
+  const report = async (pointer: { inside: boolean; x: number; y: number; captured: boolean }) => {
+    await act(async () => { emit("pointer", pointer); });
+  };
+  const bar = () => document.querySelector('[data-testid="bottom-bar"]');
+
+  // Over a control: the window takes the mouse.
+  hit = bar();
+  await move(120, 560);
+  check("the window takes the mouse over a control", lastCapture() === "setMouseCapture:true");
+
+  // Over the transparent margin around the card: clicks fall through.
+  hit = null;
+  await move(4, 4);
+  check("clicks fall through the transparent margin", lastCapture() === "setMouseCapture:false");
+
+  // A hotkey can leave the window click-through with the pointer resting on a
+  // button. Nothing moves, so nothing used to bring the mouse back — the next
+  // report from the main process does.
+  hit = bar();
+  await report({ inside: true, x: 120, y: 560, captured: false });
+  check("a window left click-through is corrected while the pointer rests on a control", lastCapture() === "setMouseCapture:true");
+
+  // The same when the page has not seen a mouse move at all for a while.
+  hit = null;
+  await move(4, 4);
+  await sleep(850);
+  hit = bar();
+  await report({ inside: true, x: 120, y: 560, captured: false });
+  check("and after a pause, from the main process' own position", lastCapture() === "setMouseCapture:true");
+
+  // The pointer leaves the window.
+  await report({ inside: false, x: -40, y: 200, captured: true });
+  check("the window lets go when the pointer leaves it", lastCapture() === "setMouseCapture:false");
+
+  // A drag that runs out of the window (a resize handle, a text selection) keeps
+  // the mouse until the button is released.
+  await act(async () => { window.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true })); });
+  hit = null;
+  await report({ inside: false, x: -40, y: 200, captured: false });
+  check("a drag that leaves the window keeps the mouse", lastCapture() === "setMouseCapture:true");
+  await act(async () => { window.dispatchEvent(new window.MouseEvent("pointerup", { bubbles: true })); });
+  await report({ inside: false, x: -40, y: 200, captured: true });
+  check("and hands it back when the button is released", lastCapture() === "setMouseCapture:false");
+  hit = null;
 }
 
 // 3. A follow-up question streams an answer into page 1.

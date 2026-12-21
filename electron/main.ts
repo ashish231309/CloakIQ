@@ -4,6 +4,8 @@ import path from "path";
 import { registerHotkeys, unregisterHotkeys, type ShortcutAction } from "./hotkeys";
 import { registerIpcHandlers, getStoredShortcuts, getStoredWindowSize, setStoredWindowSize } from "./ipc";
 import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE, setWindowSize } from "./windowSize";
+import { setMouseCapture, watchPointer } from "./mouseCapture";
+import { hideFromTaskbar } from "./taskbar";
 import { applyStealthMode, removeStealthMode, safeguardVisibility, verifyStealthMode } from "./stealth";
 import { captureFullScreen } from "./capture";
 import { startMeetingDetection, type MeetingApp } from "./meetingDetect";
@@ -126,10 +128,22 @@ function enforceStealthOnWindow(win: BrowserWindow): void {
   win.on("restore", onSurface);
 }
 
+// The shell adds a taskbar button a moment after the window is shown, so the
+// request to remove it is repeated a couple of times after every show.
+function keepOffTaskbar(win: BrowserWindow): void {
+  hideFromTaskbar(win);
+  setTimeout(() => hideFromTaskbar(win), 250);
+  setTimeout(() => hideFromTaskbar(win), 1000);
+}
+
 // While the overlay is visible, confirm every 30 seconds that Windows
-// still has the exclusion on the window.
+// still has the exclusion on the window, and that the shell has not put the
+// window back on the taskbar (it does when the taskbar itself restarts).
 setInterval(() => {
-  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) reportStealth(mainWindow);
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+    hideFromTaskbar(mainWindow);
+    reportStealth(mainWindow);
+  }
 }, 30000);
 
 // Watch for meeting apps and tell the renderer when one starts or ends.
@@ -177,6 +191,9 @@ function createMainWindow(): BrowserWindow {
     transparent: true,
     frame: false,
     alwaysOnTop: true,
+    // A tool window is never given a taskbar button and never appears in
+    // Alt+Tab. `skipTaskbar` alone is not enough on Windows — see taskbar.ts.
+    ...(process.platform === "win32" ? { type: "toolbar" as const } : {}),
     skipTaskbar: true,
     hasShadow: false,
     resizable: true,
@@ -192,7 +209,9 @@ function createMainWindow(): BrowserWindow {
 
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.setAlwaysOnTop(true, "screen-saver");
-  win.setIgnoreMouseEvents(false);
+  setMouseCapture(win, true);
+  win.on("show", () => keepOffTaskbar(win));
+  win.on("restore", () => keepOffTaskbar(win));
 
   // A resize can come from the drag handles, the Ctrl+Shift+Arrow shortcuts or
   // the OS edge drag; whichever it was, remember it for the next launch.
@@ -253,6 +272,7 @@ function createMainWindow(): BrowserWindow {
     win.show();
     win.focus();
     win.setAlwaysOnTop(true, "screen-saver");
+    keepOffTaskbar(win);
     if (app.isPackaged) applyStealthMode(win);
   });
 
@@ -271,7 +291,9 @@ function toggleWindowVisibility() {
     mainWindow.showInactive();
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.setAlwaysOnTop(true, "screen-saver");
-    mainWindow.setIgnoreMouseEvents(false);
+    // The renderer decides whether the window takes the mouse: it does once
+    // the pointer is over something the window draws.
+    setMouseCapture(mainWindow, false);
     mainWindow.webContents.send("cloakiq:show");
     // The 0 -> 1 opacity jump can leave Windows' DWM holding a stale (blank)
     // composited frame for this window — same class of bug as the stealth-mode
@@ -281,6 +303,8 @@ function toggleWindowVisibility() {
   } else {
     mainWindow.setOpacity(0);
     mainWindow.blur();
+    // An invisible window must not swallow clicks meant for what is beneath it.
+    setMouseCapture(mainWindow, false);
   }
 }
 
@@ -322,6 +346,10 @@ if (!gotTheLock) {
 } else {
   // ── App ready ───────────────────────────────────────────────────────────────
   app.whenReady().then(() => {
+    // Give the process the same identity for the Windows shell as the shortcut
+    // the installer writes (electron-builder uses the appId), before any window
+    // exists, so the shell treats the overlay as this app however it is started.
+    if (process.platform === "win32") app.setAppUserModelId("io.github.ashish231309.cloakiq");
 
     protocol.registerFileProtocol("app", (request, callback) => {
       const url = request.url.replace("app://", "");
@@ -333,6 +361,11 @@ if (!gotTheLock) {
 
     registerIpcHandlers();
     mainWindow = createMainWindow();
+    // Tell the renderer where the pointer is, so its mouse-capture decision
+    // can never go stale (the pointer leaving the window, the page changing
+    // under a pointer that is not moving).
+    const stopPointerWatch = watchPointer(mainWindow);
+    app.on("before-quit", stopPointerWatch);
     tray = createTray();
     const hotkeyResult = registerHotkeys(mainWindow, getStoredShortcuts());
     if (!hotkeyResult.ok) {
@@ -400,20 +433,17 @@ if (!gotTheLock) {
       if (!Number.isFinite(width) || !Number.isFinite(height)) return;
       setWindowSize(mainWindow, width, height);
     });
-    ipcMain.on("cloakiq:enable-mouse", () => mainWindow?.setIgnoreMouseEvents(false));
-    // Used to be byte-identical to enable-mouse above (also just (false)) instead
-    // of restoring click-through — after any hotkey capture puts the window into
-    // click-through mode (setIgnoreMouseEvents(true, {forward:true})) so the
-    // meeting app underneath stays clickable, the moment the pointer entered ANY
-    // button (every onMouseEnter across the renderer calls enableMouse()) this
-    // never correctly went back, permanently breaking click-through for the rest
-    // of that visible session.
-    ipcMain.on("cloakiq:disable-mouse", () => mainWindow?.setIgnoreMouseEvents(true, { forward: true }));
+    // Whether the window takes the mouse is decided by the renderer — it is
+    // the only side that knows what the window draws under the pointer — and
+    // applied here. See mouseCapture.ts.
+    ipcMain.on("cloakiq:mouse-state", (_event, capture: unknown) => {
+      if (typeof capture === "boolean") setMouseCapture(mainWindow, capture);
+    });
     ipcMain.on("cloakiq:set-opacity", (_event, value: number) => {
       if (mainWindow) mainWindow.setOpacity(Math.min(1, Math.max(0.1, value)));
     });
     ipcMain.on("cloakiq:hide", () => {
-      if (mainWindow) { mainWindow.setOpacity(0); mainWindow.blur(); mainWindow.setIgnoreMouseEvents(true, { forward: false }); }
+      if (mainWindow) { mainWindow.setOpacity(0); mainWindow.blur(); setMouseCapture(mainWindow, false); }
     });
     ipcMain.on("cloakiq:show", () => {
       if (mainWindow) {
@@ -421,13 +451,13 @@ if (!gotTheLock) {
         // showInactive(), not show() + focus() — see hotkeys.ts's toggleVisibility.
         mainWindow.showInactive();
         mainWindow.setAlwaysOnTop(true, "screen-saver");
-        mainWindow.setIgnoreMouseEvents(false);
+        // Clicks fall through until the pointer is over something the window
+        // draws; the renderer says so as soon as it is.
+        setMouseCapture(mainWindow, false);
+        mainWindow.webContents.send("cloakiq:show");
         safeguardVisibility(mainWindow);
         setTimeout(() => {
-          if (mainWindow) {
-            mainWindow.setAlwaysOnTop(true, "screen-saver");
-            mainWindow.setIgnoreMouseEvents(false);
-          }
+          if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setAlwaysOnTop(true, "screen-saver");
         }, 150);
       }
     });

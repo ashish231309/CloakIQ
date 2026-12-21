@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Controls that stopped responding.** After a keyboard shortcut the overlay
+  lets clicks fall through, so the app underneath stays usable. It used to stay
+  that way until the pointer left the window and came back, which left Settings
+  and the start screen unclickable. Whether the window takes the mouse is now
+  worked out from where the pointer is, several times a second: a button under
+  the pointer always responds, and a click on the empty area around the cards
+  always falls through.
+- **Settings inside a call.** Clicking in the Settings panel opened from the
+  bottom bar moved the window instead of pressing the button. Every control in
+  the overlay is now outside the window's drag area; the title strip and the
+  gap in the bottom bar are the places to drag from.
+- **The overlay in a small window.** The bottom bar no longer cuts off the
+  controls on the right in a narrow window. Every control stays: the bar wraps
+  onto a second row when it has to, and words are dropped before controls are.
+  The transcript is left out when the window is too short to stack it without
+  squeezing the answer, the answer panel shortens its status instead of pushing
+  its buttons out of view, and the audio test opened from Settings stays inside
+  the panel in a short window.
+- **The taskbar.** The overlay no longer gets a taskbar button. The window is
+  created as a tool window, and the request to stay off the taskbar is repeated
+  every time the window is shown or restored and after the taskbar restarts.
+
 ## 4.0.0 — 3 December 2026
 
 The first release with a changelog; earlier versions are on the

@@ -8,6 +8,7 @@ import { AudioSetupPage } from "./pages/AudioSetupPage";
 import { Home } from "./pages/Home";
 import { SplashScreen } from "./components/SplashScreen";
 import { MeetingPrompt } from "./components/MeetingPrompt";
+import { useMouseCapture } from "./hooks/useMouseCapture";
 import "./styles/global.css";
 
 // Mirrors REMAPPABLE_SHORTCUTS' labels in the settings panel — kept as a small
@@ -28,6 +29,9 @@ const App: React.FC = () => {
   const [showSplash, setShowSplash] = React.useState(true);
   const [appReady, setAppReady] = React.useState(false);
   const [hotkeyConflict, setHotkeyConflict] = React.useState<string[] | null>(null);
+  // The window takes the mouse only where it draws something. This keeps that
+  // answer in step with the pointer and with whatever the page shows.
+  const { sync: syncMouse } = useMouseCapture();
 
   useEffect(() => {
     const loadData = async () => {
@@ -85,13 +89,6 @@ const App: React.FC = () => {
     loadData();
   }, []);
 
-  useEffect(() => {
-    window.cloakiq.enableMouse();
-    const t1 = setTimeout(() => window.cloakiq.enableMouse(), 100);
-    const t2 = setTimeout(() => window.cloakiq.enableMouse(), 400);
-    return () => { clearTimeout(t1); clearTimeout(t2); };
-  }, [appScreen]);
-
   // Meeting detection. The main process only reports that a meeting app
   // started or stopped; what to do about it is decided here.
   useEffect(() => {
@@ -129,13 +126,11 @@ const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const offShow = window.cloakiq.onShow(() => {
-      setTimeout(() => {
-        if (useStore.getState().appScreen !== "interview") window.cloakiq.enableMouse();
-      }, 60);
-    });
+    // The main process shows the window — or otherwise changes the mouse
+    // state on its own — and asks for the answer to be worked out again.
+    const offShow = window.cloakiq.onShow(() => syncMouse());
     return () => offShow();
-  }, []);
+  }, [syncMouse]);
 
   if (showSplash || !appReady) return <SplashScreen onComplete={() => setShowSplash(false)} />;
 
@@ -199,7 +194,6 @@ const App: React.FC = () => {
             pointerEvents: "auto",
             maxWidth: "360px",
           }}
-          onMouseEnter={() => window.cloakiq.enableMouse()}
         >
           <span className="text-[16px] shrink-0">⚠️</span>
           <div className="flex-1 min-w-0">

@@ -29,12 +29,16 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   segments, partial, isLiveActive, reconnecting = false, language, mode, layout,
   onSend, canSend,
 }) => {
-  const endRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const shown = segments.slice(-VISIBLE_LINES);
   const speaker = otherSpeaker(mode);
 
+  // The list is its own scroll container and is moved directly: scrollIntoView
+  // also scrolls whatever encloses it, which can shift the whole overlay when
+  // the window is small.
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
+    const list = listRef.current;
+    list?.scrollTo({ top: list.scrollHeight });
   }, [segments.length, partial]);
 
   return (
@@ -74,7 +78,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 flex flex-col gap-3">
+      <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto px-4 py-3 flex flex-col gap-3">
         {shown.map((seg, i) => {
           const question = isQuestion(seg.text);
           const newest = i === shown.length - 1;
@@ -118,7 +122,6 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
             {reconnecting ? "Reconnecting…" : `Listening for ${speaker.toLowerCase()}…`}
           </p>
         )}
-        <div ref={endRef} />
       </div>
     </aside>
   );

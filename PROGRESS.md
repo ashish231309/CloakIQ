@@ -602,10 +602,27 @@ app is still the Electron one.
   `/tmp`: format clean, clippy clean, 36 tests pass. The Windows-only module
   was type-checked and linted with its `cfg` lifted; it has been linked
   against `user32.dll` on the CI runner only.
-- **Not done yet.** The question detector, audio capture and the socket, the
-  provider clients, the store, the interface and an installer.
+- **Not done yet.** Audio capture and the socket, the provider clients, the
+  store, the interface and an installer.
 
-Open: iced or Slint for the interface.
+## The question detector in Rust, milestone 1
+
+`rust/crates/cloakiq-core/src/detector.rs` is the port of
+`src/lib/questionDetector.ts`, with its word lists in `detector_data.rs`.
+
+- **Checked against the TypeScript detector.** `scripts/gen-detector-fixture.mjs`
+  runs the TypeScript detector over 13,834 sentences in five contexts and
+  writes 18,446 verdicts to
+  `rust/crates/cloakiq-core/tests/fixtures/detector-parity.jsonl`. The Rust
+  test `the_two_detectors_decide_alike` compares every one of them: question
+  or not, confidence, reason and completeness.
+- **How it was checked here.** On the same unprivileged copy in `/tmp`:
+  format clean, clippy clean, all tests pass, including the parity test.
+- **Smaller and quicker to scan.** The lists are indexed by first word, so a
+  clause is compared with a handful of phrases instead of about two thousand.
+
+Still not done: audio capture and the socket, the provider clients, the store,
+the interface and an installer. The roadmap is in `rust/README.md`.
 
 ## Decisions, About and release text
 
@@ -622,9 +639,8 @@ The three questions left open by the Rust workspace were answered on
   deleted. The `docs/` folder as a whole is to be removed from the repository
   once the Rust app is finished; `docs/evaluation-rust-desktop.md` stays until
   then.
-- **The interface toolkit** is still open. The recommendation is Slint, with
-  iced as the fallback if the Slint licence is not acceptable; neither is
-  chosen until the user confirms.
+- **The interface toolkit is Slint**, with the AboutSlint notice in the About
+  screen, as the user chose on 21 December 2026. iced is not used.
 - **About.** README and *Settings → More* now carry a short description of the
   app and the topics it helps with.
 - **Release text.** A draft for the 4.1.0 release (the changes from 4.0.0 and

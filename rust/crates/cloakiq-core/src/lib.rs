@@ -1,11 +1,12 @@
 //! The parts of CloakIQ that have no interface and no platform.
 //!
-//! Milestone 0 of the Rust workspace: audio framing, the timing of a live
-//! turn, and the contract the question detector will be plugged in at. The
-//! detector itself is still the TypeScript one
-//! (`src/lib/questionDetector.ts`) until it is ported.
+//! Audio framing, the timing of a live turn, the question detector and the
+//! small JSON reader everything else shares. None of it has an external
+//! dependency.
 
 pub mod detector;
+pub mod detector_data;
+pub mod json;
 pub mod pcm;
 pub mod turn;
 pub mod version;

@@ -532,3 +532,77 @@ Not verified in the sandbox (no Windows, no display, no Electron binary): how
 the opacity slider looks on a real screen, the real times the benchmark
 measures against the providers, and the installer itself, which comes from the
 branch build workflow.
+
+## The question detector rewrite
+
+`src/lib/questionDetector.ts` was rewritten and the live flow around it
+changed (commit `ab128a2`). Nothing about the app's look changed.
+
+- **Detector.** It scores every sentence and clause on its own instead of
+  matching the whole utterance: WH inversion and subject questions, yes/no
+  inversion, interview prompts, coding tasks, short questions, Hinglish and
+  eleven other languages plus Turkish and CJK, question marks and real tag
+  questions. Acknowledgements, small talk and call logistics never count, and
+  a statement that only contains a question word does not either. It also
+  says whether a question reads as finished.
+- **Live flow** (`src/pages/Home.tsx`). The detector is told what the caller
+  knows: for 30 s after an answer a short phrase is a follow-up, the first
+  20 s of a call accept only a clear question or a task, and words the speech
+  engine doubts are not answered unless the question is unmistakable. A
+  finished question is answered 0.2 s after the engine's end-of-speech (0.4 s
+  before); a fragment waits, is not answered from the idle timer, and is held
+  when the engine reports that the speaker has started again.
+- **Audio hook** (`src/hooks/useInterviewAudio.ts`). It now exposes the
+  engine's average word confidence and its `SpeechStarted` event. Word timings
+  were not exposed: nothing uses them yet.
+- **Detector log** (`src/lib/detectorLog.ts`, `tests/detectorLog.test.ts`).
+  Opt-in under *Settings → More → Question detection*: the last 200 verdicts
+  stay in `localStorage`, with the reason and whether Ctrl+0 followed.
+- **Checks.** `tests/questionDetector.test.ts` was rewritten for the new
+  reasons (9 tests over 160 question and non-question rows, the context rules
+  and completeness). The smoke suite gained the unfinished-question,
+  speech-started, doubtful-words and detector-log cases.
+
+| Check | Result |
+| --- | --- |
+| Type-check | pass |
+| Unit tests | 191 pass, 0 fail |
+| Smoke tests | 237 pass, 0 fail |
+| Bundle | pass |
+| Stealth guard | pass |
+
+Not verified in the sandbox: how the detector behaves on a real interview.
+That is what the detector log is for.
+
+## The Rust workspace, milestone 0
+
+`rust/` holds the first five crates of the Rust build and the CI that builds
+them (commits `5b76ac2` and `0f3cddb`). Nothing in it ships; the installed
+app is still the Electron one.
+
+- **Crates.** `cloakiq-core` (16 kHz linear16 framing, the live turn timing as
+  a pollable state machine, the detector contract), `cloakiq-audio` (the
+  Deepgram stream's parameters and URL), `cloakiq-win` (capture exclusion with
+  the policy of `electron/stealth.ts`; the `user32.dll` calls are Windows
+  only), `cloakiq-cli` (`cloakiq info|version|help`) and `cloakiq-app` (a
+  placeholder until the toolkit is chosen). No external dependencies.
+- **Version.** `scripts/check-rust-version.mjs` fails when `rust/Cargo.toml`
+  and `package.json` disagree; it runs in `npm run check` and in `rust-check`.
+- **CI.** Both workflows gained `rust-check` (version parity, `cargo fmt
+  --check`, `cargo clippy -D warnings`, `cargo test`) and `rust-installer`,
+  which uploads a portable zip of `cloakiq.exe` as
+  `cloakiq-windows-installer-rust`.
+- **Runs.** The first run, of `5b76ac2` (50834206800), failed `rust-check` at
+  the format step. The workspace was formatted, an unneeded `mut` removed and
+  the lock file committed; the run of `0f3cddb` (50835787699) passed all four
+  jobs. The Rust artifact was 75,339 bytes; it was not downloaded or run here.
+- **How it was checked here.** Rust 1.99.0 (release commit `b940084d7`) from
+  the `@toolchain-bin` npm packages, run as an unprivileged user on a copy in
+  `/tmp`: format clean, clippy clean, 36 tests pass. The Windows-only module
+  was type-checked and linted with its `cfg` lifted; it has been linked
+  against `user32.dll` on the CI runner only.
+- **Not done yet.** The question detector, audio capture and the socket, the
+  provider clients, the store, the interface and an installer.
+
+Open: iced or Slint for the interface; whether the Rust app shares the
+Electron app's encrypted store or imports it once.

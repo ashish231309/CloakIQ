@@ -59,7 +59,7 @@ fn hwnd(window: &MainWindow) -> Option<isize> {
     let outer = window.window().window_handle();
     let handle = outer.window_handle().ok()?;
     match handle.as_raw() {
-        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as isize),
+        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
         _ => None,
     }
 }

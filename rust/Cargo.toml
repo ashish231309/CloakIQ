@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/cloakiq-app",
+    "crates/cloakiq-audio",
+    "crates/cloakiq-cli",
+    "crates/cloakiq-core",
+    "crates/cloakiq-win",
+]
+
+# The version of the whole workspace. It is the app's version:
+# scripts/check-rust-version.mjs fails when it differs from package.json.
+[workspace.package]
+version = "4.1.0"
+edition = "2021"
+license = "MIT"
+publish = false

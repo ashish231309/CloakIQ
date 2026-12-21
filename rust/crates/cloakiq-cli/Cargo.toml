@@ -1,0 +1,15 @@
+[package]
+name = "cloakiq-cli"
+description = "The headless build of CloakIQ: what the core can do without an interface."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "cloakiq"
+path = "src/main.rs"
+
+[dependencies]
+cloakiq-audio = { path = "../cloakiq-audio" }
+cloakiq-core = { path = "../cloakiq-core" }

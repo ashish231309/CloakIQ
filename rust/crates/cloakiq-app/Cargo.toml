@@ -1,0 +1,10 @@
+[package]
+name = "cloakiq-app"
+description = "The CloakIQ interface. A placeholder until the toolkit is chosen."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cloakiq-core = { path = "../cloakiq-core" }

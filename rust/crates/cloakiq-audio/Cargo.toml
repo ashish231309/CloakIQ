@@ -1,0 +1,10 @@
+[package]
+name = "cloakiq-audio"
+description = "The speech stream: how captured audio is framed and where it is sent."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cloakiq-core = { path = "../cloakiq-core" }

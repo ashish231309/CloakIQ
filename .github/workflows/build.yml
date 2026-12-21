@@ -99,3 +99,76 @@ jobs:
           name: CloakIQ ${{ github.ref_name }}
           generate_release_notes: true
           files: dist/*.exe
+
+  rust-check:
+    name: "Rust: format, lints and tests"
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # The Rust workspace and the Electron app are one product and carry one
+      # version; this fails before cargo runs when the two drift apart.
+      - name: Check the Rust version matches the app version
+        run: node scripts/check-rust-version.mjs
+
+      - name: Rust toolchain
+        working-directory: rust
+        shell: pwsh
+        run: |
+          rustup show
+          rustup component add rustfmt clippy
+
+      - name: Format
+        working-directory: rust
+        run: cargo fmt --all --check
+
+      - name: Lints
+        working-directory: rust
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Tests
+        working-directory: rust
+        run: cargo test --workspace
+
+  rust-installer:
+    name: "Rust: Windows build"
+    needs: rust-check
+    runs-on: windows-latest
+    # A release publishes the Electron installer only: the Rust build is
+    # uploaded as an artifact when the workflow is started by hand.
+    if: github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        working-directory: rust
+        shell: pwsh
+        run: rustup show
+
+      - name: Build
+        working-directory: rust
+        run: cargo build --release --workspace
+
+      # Milestone 0 has no installer: the artifact is a portable zip of the
+      # command-line build. The installer comes with the interface.
+      - name: Package the portable build
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          $dir = "dist-rust"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item rust\target\release\cloakiq.exe $dir
+          Copy-Item rust\README.md $dir
+          Compress-Archive -Path "$dir\cloakiq.exe", "$dir\README.md" -DestinationPath "$dir\CloakIQ-$version-rust-win-x64.zip"
+          Get-ChildItem $dir | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Upload the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloakiq-windows-installer-rust
+          path: dist-rust/*.zip
+          if-no-files-found: error

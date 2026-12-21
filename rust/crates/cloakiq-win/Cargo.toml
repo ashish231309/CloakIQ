@@ -1,0 +1,9 @@
+[package]
+name = "cloakiq-win"
+description = "The Windows calls the overlay depends on: capture exclusion and its read-back."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

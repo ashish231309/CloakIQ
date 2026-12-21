@@ -12,7 +12,8 @@
     "test": "node scripts/run-tests.mjs",
     "test:smoke": "node scripts/smoke.mjs",
     "check:stealth": "node scripts/check-stealth.mjs",
-    "check": "npm run typecheck && npm test && npm run test:smoke && npm run build && npm run check:stealth",
+    "check:versions": "node scripts/check-rust-version.mjs",
+    "check": "npm run typecheck && npm test && npm run test:smoke && npm run check:versions && npm run build && npm run check:stealth",
     "preview": "electron-vite preview",
     "package": "electron-builder --config electron-builder.yml",
     "dist": "electron-vite build && electron-builder --config electron-builder.yml"

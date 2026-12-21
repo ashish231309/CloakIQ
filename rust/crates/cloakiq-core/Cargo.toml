@@ -1,0 +1,9 @@
+[package]
+name = "cloakiq-core"
+description = "The parts of CloakIQ with no interface and no platform: audio framing, the timing of a live turn, and the question detector's contract."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

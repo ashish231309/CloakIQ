@@ -45,7 +45,10 @@ const check = process.argv.includes("--check");
 // It is taken from the page as it stands, from its declaration to the first
 // line that is only a closing brace. It uses nothing but globals, so it
 // needs nothing else from the page.
-const page = readFileSync(join(root, "src/pages/ApiSetupPage.tsx"), "utf8");
+// A checkout with core.autocrlf=true (the Windows CI runner) gives every
+// line a carriage return, which the search for the end of the function below
+// would not find. The page is read as if it always had Unix line endings.
+const page = readFileSync(join(root, "src/pages/ApiSetupPage.tsx"), "utf8").replace(/\r\n/g, "\n");
 const start = page.indexOf("export async function testApiKey(");
 const end = start < 0 ? -1 : page.indexOf("\n}\n", start);
 if (start < 0 || end < 0) {

@@ -21,14 +21,16 @@ use cloakiq_core::export::{self, TranscriptExport};
 use cloakiq_core::keys::{self, KeyStatus};
 use cloakiq_core::notes;
 use cloakiq_core::provider::{Cancel, ReasoningEffort};
-use cloakiq_core::shortcuts::{Action, Shortcuts};
+use cloakiq_core::shortcuts::{format_accelerator, Accelerator, Action, Shortcuts};
 use cloakiq_core::store::{
     self, CandidateProfile, InterviewSession, Mode, Settings, Solution, TranscriptSegment,
     WindowSize, HISTORY_LIMIT,
 };
 
 use crate::platform::Platform;
-use crate::state::{new_id, now_ms, Call, KeyTestState, Notes, NotesStatus, Screen, State, Tab};
+use crate::state::{
+    new_id, now_ms, Call, KeyTestState, Notes, NotesStatus, PageTurn, Screen, State, Tab,
+};
 
 /// A lock that is taken even when the thread that held it panicked: one
 /// panic must not stop the whole app.
@@ -60,6 +62,9 @@ pub(crate) struct Inner {
     /// The answer being written, with the number that tells it from the ones
     /// that were stopped.
     pub(crate) current: Mutex<Option<(u64, Cancel)>>,
+    /// The complaint the last shortcut left, so that a shortcut which is
+    /// accepted can take it away and nothing else is taken away with it.
+    pub(crate) shortcut_error: Mutex<Option<String>>,
     pub(crate) generation: AtomicU64,
     /// The speech stream, while the app is listening.
     pub(crate) speech: Mutex<Option<Speech>>,
@@ -83,6 +88,7 @@ impl App {
                 state: Mutex::new(State::new()),
                 health: Mutex::new(Health::new()),
                 current: Mutex::new(None),
+                shortcut_error: Mutex::new(None),
                 generation: AtomicU64::new(0),
                 speech: Mutex::new(None),
                 live_stop: Mutex::new(None),
@@ -159,10 +165,22 @@ impl App {
 
     pub fn clear_error(&self) {
         self.lock().error = None;
+        *lock(&self.inner.shortcut_error) = None;
     }
 
     pub fn clear_notice(&self) {
         self.lock().notice = None;
+    }
+
+    /// Puts the banner about the shortcuts that are not active away.
+    pub fn clear_conflicts(&self) {
+        self.lock().hotkey_conflicts.clear();
+    }
+
+    /// Puts the banner about the store away. It comes back with the next
+    /// attempt to write the store, if that fails too.
+    pub fn clear_store_error(&self) {
+        self.lock().store_error = None;
     }
 
     // --- Settings -----------------------------------------------------------
@@ -253,15 +271,74 @@ impl App {
     }
 
     /// Binds an action to another key and registers the new bindings at
-    /// once. The actions another program holds are named in the state.
-    pub fn set_shortcut(&self, action: Action, accelerator: &str) {
+    /// once. A combination that is not a shortcut, or that another action
+    /// already has, is refused and said so in the state; nothing changes.
+    /// A combination another program holds is kept, named among the
+    /// shortcuts that are not active, and said so. The answer says whether
+    /// the binding was changed.
+    pub fn set_shortcut(&self, action: Action, accelerator: &str) -> bool {
+        let accelerator = accelerator.trim();
+        let Some(wanted) = Accelerator::parse(accelerator) else {
+            self.settle_shortcut_error(Some(format!(
+                "\"{}\" is not a shortcut — use a modifier and a key, such as Ctrl + Alt + E.",
+                format_accelerator(accelerator)
+            )));
+            return false;
+        };
+        // Only the actions the user can rebind are compared, and by the keys
+        // they stand for: `Ctrl+E` and `CommandOrControl+E` are one combo.
+        let clash = {
+            let st = self.lock();
+            Action::ALL.into_iter().find(|other| {
+                *other != action && Accelerator::parse(st.shortcuts.get(*other)) == Some(wanted)
+            })
+        };
+        if let Some(other) = clash {
+            self.settle_shortcut_error(Some(format!(
+                "\"{}\" is already used by \"{}\" — pick a different combo.",
+                format_accelerator(accelerator),
+                other.label()
+            )));
+            return false;
+        }
         let bindings = {
             let mut st = self.lock();
-            st.shortcuts.set(action, accelerator.trim());
+            st.shortcuts.set(action, accelerator);
             st.shortcuts.clone()
         };
         self.register_shortcuts(&bindings);
+        let refused = self
+            .lock()
+            .hotkey_conflicts
+            .iter()
+            .any(|label| label == action.label());
+        self.settle_shortcut_error(refused.then(|| {
+            format!(
+                "\"{}\" couldn't be registered (already in use by another app?)",
+                format_accelerator(accelerator)
+            )
+        }));
         self.save();
+        true
+    }
+
+    /// Shows the complaint a shortcut has, or takes away the one the last
+    /// shortcut left when this one is accepted. Nothing else is touched.
+    fn settle_shortcut_error(&self, complaint: Option<String>) {
+        let mut st = self.lock();
+        let mut last = lock(&self.inner.shortcut_error);
+        match complaint {
+            Some(message) => {
+                *last = Some(message.clone());
+                st.error = Some(message);
+            }
+            None => {
+                if st.error == *last {
+                    st.error = None;
+                }
+                *last = None;
+            }
+        }
     }
 
     /// Puts every action back on the key a new installation starts with.
@@ -269,7 +346,16 @@ impl App {
         let bindings = Shortcuts::default();
         self.lock().shortcuts = bindings.clone();
         self.register_shortcuts(&bindings);
+        self.settle_shortcut_error(None);
         self.save();
+    }
+
+    /// Registers the shortcuts the app was saved with. The interface asks
+    /// for this once, when it is ready to handle a press; the actions
+    /// another program holds are named in the state.
+    pub fn start_shortcuts(&self) {
+        let bindings = self.lock().shortcuts.clone();
+        self.register_shortcuts(&bindings);
     }
 
     pub(crate) fn register_shortcuts(&self, bindings: &Shortcuts) {
@@ -283,6 +369,41 @@ impl App {
     /// the size has settled.
     pub fn set_window_size(&self, width: u32, height: u32) {
         self.lock().window_size = Some(WindowSize { width, height });
+    }
+
+    /// Changes one field of the resume. The answer says whether there is
+    /// such a field. The caller writes the resume to disk when it is done;
+    /// a resume is not made by clearing the last field of one that was
+    /// never filled in.
+    pub fn set_profile_field(&self, key: &str, value: &str) -> bool {
+        let mut st = self.lock();
+        match st.profile.as_mut() {
+            Some(profile) => profile.set_field(key, value),
+            // Clearing a field of a resume that was never made does not
+            // make one, and neither does a field there is no such thing as.
+            None if value.is_empty() => false,
+            None => {
+                let mut profile = CandidateProfile::default();
+                let known = profile.set_field(key, value);
+                if known {
+                    st.profile = Some(profile);
+                }
+                known
+            }
+        }
+    }
+
+    /// Puts another answer on screen. A turn made by a shortcut is not the
+    /// user touching anything: whether a new automatic answer may take the
+    /// view is decided by the page that is on screen.
+    pub fn turn_page(&self, turn: PageTurn) {
+        let mut st = self.lock();
+        let last = st.pages.len().saturating_sub(1);
+        st.page_index = match turn {
+            PageTurn::Prev => st.page_index.saturating_sub(1),
+            PageTurn::Next => (st.page_index + 1).min(last),
+            PageTurn::Newest => last,
+        };
     }
 
     // --- The session --------------------------------------------------------
@@ -332,7 +453,11 @@ impl App {
         }
         self.restart();
         if leave {
-            self.lock().screen = Screen::Home;
+            let mut st = self.lock();
+            st.screen = Screen::Home;
+            // The settings panel belongs to the interview screen, which is
+            // gone.
+            st.settings_open = false;
         }
     }
 
@@ -621,6 +746,13 @@ impl App {
 
     pub fn meeting_dismiss(&self) {
         self.lock().meeting = None;
+    }
+
+    /// The meeting ended and the user chose to stop: the call is saved, its
+    /// notes are written, and the app goes back to the home screen.
+    pub fn meeting_end(&self) {
+        self.lock().meeting_ended = false;
+        self.finish_session(true);
     }
 
     /// The meeting ended and the user chose to keep listening.

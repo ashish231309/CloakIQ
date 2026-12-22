@@ -22,7 +22,7 @@ use cloakiq_core::provider::{Cancel, Http, HttpRequest, Response, TransportError
 use cloakiq_core::shortcuts::{Action, Shortcuts};
 use cloakiq_core::store::{Protector, QAPair, TranscriptSegment};
 
-use cloakiq_flow::state::{Kind, NotesStatus, Screen};
+use cloakiq_flow::state::{Kind, NotesStatus, Page, PageTurn, Screen};
 use cloakiq_flow::{App, Platform};
 
 // --- The network -----------------------------------------------------------
@@ -47,6 +47,8 @@ struct FakeInner {
     captures: AtomicUsize,
     screenshot: Mutex<Result<String, String>>,
     shortcuts: Mutex<Vec<Shortcuts>>,
+    /// The actions another program holds, as `apply_shortcuts` reports them.
+    conflicts: Mutex<Vec<String>>,
     root: PathBuf,
 }
 
@@ -74,6 +76,7 @@ impl Fake {
                 captures: AtomicUsize::new(0),
                 screenshot: Mutex::new(Ok(String::from("data:image/jpeg;base64,QUJDREVGRw=="))),
                 shortcuts: Mutex::new(Vec::new()),
+                conflicts: Mutex::new(Vec::new()),
                 root,
             }),
         }
@@ -105,6 +108,14 @@ impl Fake {
 
     fn registered(&self) -> Vec<Shortcuts> {
         self.inner.shortcuts.lock().unwrap().clone()
+    }
+
+    /// From now on, the keys of these actions are held by another program.
+    fn hold(&self, actions: &[Action]) {
+        *self.inner.conflicts.lock().unwrap() = actions
+            .iter()
+            .map(|action| action.label().to_string())
+            .collect();
     }
 
     fn root(&self) -> PathBuf {
@@ -344,7 +355,7 @@ impl Platform for Fake {
 
     fn apply_shortcuts(&self, bindings: &Shortcuts) -> Result<Vec<String>, String> {
         self.inner.shortcuts.lock().unwrap().push(bindings.clone());
-        Ok(Vec::new())
+        Ok(self.inner.conflicts.lock().unwrap().clone())
     }
 }
 
@@ -857,5 +868,207 @@ fn automatic_answers_can_be_switched_off() {
     assert!(platform.requests().is_empty());
     assert_eq!(st.transcript.len(), 1);
     drop(st);
+    app.shutdown();
+}
+
+#[test]
+fn a_shortcut_that_is_not_a_shortcut_or_is_taken_is_refused() {
+    let platform = Fake::new();
+    let app = App::new(Arc::new(platform.clone()));
+
+    // No modifier: a bare key would be taken from every window.
+    assert!(!app.set_shortcut(Action::Solve, "F5"));
+    assert_eq!(
+        app.lock().error.as_deref(),
+        Some("\"F5\" is not a shortcut — use a modifier and a key, such as Ctrl + Alt + E.")
+    );
+    assert!(!app.set_shortcut(Action::Solve, "CommandOrControl+"));
+    assert!(app.lock().error.is_some());
+    assert_eq!(
+        app.lock().shortcuts.get(Action::Solve),
+        "CommandOrControl+Return"
+    );
+    assert!(platform.registered().is_empty());
+
+    // The combination of another action, however it is written.
+    assert!(!app.set_shortcut(Action::Solve, "ctrl+e"));
+    assert_eq!(
+        app.lock().error.as_deref(),
+        Some("\"ctrl + e\" is already used by \"Screenshot\" — pick a different combo.")
+    );
+    assert_eq!(
+        app.lock().shortcuts.get(Action::Solve),
+        "CommandOrControl+Return"
+    );
+    assert!(platform.registered().is_empty());
+
+    // A combination of its own is taken, and the complaint goes with it.
+    assert!(app.set_shortcut(Action::Solve, " CommandOrControl+Alt+E "));
+    assert_eq!(
+        app.lock().shortcuts.get(Action::Solve),
+        "CommandOrControl+Alt+E"
+    );
+    assert_eq!(platform.registered().len(), 1);
+    assert_eq!(app.lock().error, None);
+
+    // An error that is not about a shortcut is left alone.
+    app.lock().error = Some(String::from("No API key for groq."));
+    assert!(app.set_shortcut(Action::Solve, "CommandOrControl+Alt+F"));
+    assert_eq!(app.lock().error.as_deref(), Some("No API key for groq."));
+}
+
+#[test]
+fn a_shortcut_another_program_holds_is_kept_and_named() {
+    let platform = Fake::new();
+    let app = App::new(Arc::new(platform.clone()));
+    platform.hold(&[Action::Solve]);
+
+    assert!(app.set_shortcut(Action::Solve, "CommandOrControl+Alt+E"));
+    {
+        let st = app.lock();
+        assert_eq!(st.shortcuts.get(Action::Solve), "CommandOrControl+Alt+E");
+        assert_eq!(st.hotkey_conflicts, vec![String::from("Ask AI")]);
+        assert_eq!(
+            st.error.as_deref(),
+            Some("\"Ctrl + Alt + E\" couldn't be registered (already in use by another app?)")
+        );
+    }
+
+    // The keys are free again: the binding is registered, and nothing is
+    // said about it any more.
+    platform.hold(&[]);
+    app.reset_shortcuts();
+    assert!(app.lock().hotkey_conflicts.is_empty());
+    assert_eq!(app.lock().error, None);
+    assert_eq!(
+        app.lock().shortcuts.get(Action::Solve),
+        "CommandOrControl+Return"
+    );
+}
+
+#[test]
+fn the_saved_shortcuts_are_registered_when_the_interface_asks() {
+    let platform = Fake::new();
+    let app = App::new(Arc::new(platform.clone()));
+    app.set_shortcut(Action::ToggleVisibility, "CommandOrControl+Alt+B");
+    platform.hold(&[Action::StartOver]);
+    let before = platform.registered().len();
+
+    app.start_shortcuts();
+    let registered = platform.registered();
+    assert_eq!(registered.len(), before + 1);
+    assert_eq!(
+        registered[before].get(Action::ToggleVisibility),
+        "CommandOrControl+Alt+B"
+    );
+    assert_eq!(
+        app.lock().hotkey_conflicts,
+        vec![String::from("Start Over")]
+    );
+    app.clear_conflicts();
+    assert!(app.lock().hotkey_conflicts.is_empty());
+}
+
+#[test]
+fn turning_the_pages_shows_another_answer() {
+    let platform = Fake::new();
+    let app = App::new(Arc::new(platform.clone()));
+    // Nothing to turn.
+    app.turn_page(PageTurn::Next);
+    assert_eq!(app.lock().page_index, 0);
+
+    {
+        let mut st = app.lock();
+        for id in ["a", "b", "c"] {
+            st.pages.push(Page {
+                id: id.to_string(),
+                kind: Kind::Live,
+                question: id.to_string(),
+                answer: String::new(),
+                streaming: false,
+                pending: false,
+                latency: None,
+                detected_at: 0,
+            });
+        }
+        st.page_index = 2;
+    }
+    let shown = |app: &App| app.lock().page().map(|page| page.id.clone());
+
+    app.turn_page(PageTurn::Prev);
+    assert_eq!(shown(&app).as_deref(), Some("b"));
+    app.turn_page(PageTurn::Prev);
+    app.turn_page(PageTurn::Prev);
+    assert_eq!(shown(&app).as_deref(), Some("a"));
+    app.turn_page(PageTurn::Next);
+    assert_eq!(shown(&app).as_deref(), Some("b"));
+    app.turn_page(PageTurn::Next);
+    app.turn_page(PageTurn::Next);
+    assert_eq!(shown(&app).as_deref(), Some("c"));
+    app.turn_page(PageTurn::Prev);
+    app.turn_page(PageTurn::Newest);
+    assert_eq!(shown(&app).as_deref(), Some("c"));
+}
+
+#[test]
+fn a_resume_field_is_changed_and_an_empty_resume_is_not_made() {
+    let platform = Fake::new();
+    let app = App::new(Arc::new(platform.clone()));
+    assert!(!app.set_profile_field("fullName", ""));
+    assert!(app.lock().profile.is_none());
+    assert!(!app.set_profile_field("unknown", "x"));
+    assert!(app.lock().profile.is_none());
+
+    assert!(app.set_profile_field("fullName", "Ada"));
+    assert!(app.set_profile_field("skills", "Rust"));
+    {
+        let st = app.lock();
+        let profile = st.profile.as_ref().expect("a resume");
+        assert_eq!(profile.full_name, "Ada");
+        assert_eq!(profile.skills, "Rust");
+    }
+    app.save();
+    let again = App::new(Arc::new(platform.clone()));
+    assert_eq!(
+        again
+            .lock()
+            .profile
+            .as_ref()
+            .map(|profile| profile.full_name.clone()),
+        Some(String::from("Ada"))
+    );
+}
+
+#[test]
+fn ending_a_meeting_saves_the_call_and_goes_home() {
+    let platform = Fake::new();
+    let app = app_with_keys(&platform);
+    let meeting = MeetingApp {
+        id: String::from("zoom"),
+        name: String::from("Zoom"),
+        process: String::from("Zoom.exe"),
+        title: String::from("Zoom Meeting"),
+    };
+    app.meeting_changed(std::slice::from_ref(&meeting));
+    app.meeting_start();
+    wait_until("the stream", || app.lock().live.connected);
+    {
+        let mut st = app.lock();
+        st.settings_open = true;
+        st.transcript.push(segment(0.0, "what is a closure"));
+    }
+    app.meeting_changed(&[]);
+    assert!(app.lock().meeting_ended);
+
+    app.meeting_end();
+    {
+        let st = app.lock();
+        assert!(!st.meeting_ended);
+        assert_eq!(st.screen, Screen::Home);
+        assert!(!st.settings_open);
+        assert!(!st.live.active);
+        assert_eq!(st.history.len(), 1);
+        assert!(st.transcript.is_empty());
+    }
     app.shutdown();
 }

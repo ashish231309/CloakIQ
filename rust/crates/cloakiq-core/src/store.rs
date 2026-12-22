@@ -122,6 +122,28 @@ impl CandidateProfile {
         }
     }
 
+    /// Sets the field stored under `key`. The answer says whether there is
+    /// such a field.
+    pub fn set_field(&mut self, key: &str, value: &str) -> bool {
+        let slot = match key {
+            "fullName" => &mut self.full_name,
+            "email" => &mut self.email,
+            "phone" => &mut self.phone,
+            "location" => &mut self.location,
+            "summary" => &mut self.summary,
+            "skills" => &mut self.skills,
+            "experience" => &mut self.experience,
+            "projects" => &mut self.projects,
+            "education" => &mut self.education,
+            "certifications" => &mut self.certifications,
+            "linkedin" => &mut self.linkedin,
+            "github" => &mut self.github,
+            _ => return false,
+        };
+        *slot = value.to_string();
+        true
+    }
+
     pub fn from_json(value: &Value) -> CandidateProfile {
         CandidateProfile {
             full_name: value.str_at("fullName").to_string(),
@@ -942,6 +964,36 @@ fn map_to_json<T>(map: &BTreeMap<String, T>, write: impl Fn(&T) -> Value) -> Val
 mod tests {
     use super::*;
     use crate::shortcuts::Action;
+
+    #[test]
+    fn a_resume_field_is_read_and_written_by_its_stored_name() {
+        let mut profile = CandidateProfile::default();
+        assert!(profile.set_field("fullName", "Rahul Sharma"));
+        assert!(profile.set_field("github", "github.com/rahul"));
+        assert_eq!(profile.full_name, "Rahul Sharma");
+        assert_eq!(profile.field("fullName"), "Rahul Sharma");
+        assert_eq!(profile.field("github"), "github.com/rahul");
+        assert!(!profile.set_field("nickname", "Rahul"));
+        assert_eq!(profile.field("nickname"), "");
+        // Every field that can be read can be written.
+        for key in [
+            "fullName",
+            "email",
+            "phone",
+            "location",
+            "summary",
+            "skills",
+            "experience",
+            "projects",
+            "education",
+            "certifications",
+            "linkedin",
+            "github",
+        ] {
+            assert!(profile.set_field(key, "x"), "{key}");
+            assert_eq!(profile.field(key), "x", "{key}");
+        }
+    }
 
     /// A protector that is not the Data Protection API: it reverses the
     /// bytes, which is enough to tell sealed text from plain text.

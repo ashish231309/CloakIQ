@@ -82,6 +82,17 @@ impl Screen {
     }
 }
 
+/// Which answer is put on screen when the user turns the pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageTurn {
+    /// The answer before the one on screen.
+    Prev,
+    /// The answer after the one on screen.
+    Next,
+    /// The newest answer.
+    Newest,
+}
+
 /// Which panel of the interview screen is in front.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {

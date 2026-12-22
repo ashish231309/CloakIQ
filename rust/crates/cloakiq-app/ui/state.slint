@@ -1,0 +1,234 @@
+// What the interface is told and what it asks for.
+//
+// Everything the window draws comes from the `Ui` global, which the Rust
+// side fills in from the app's state; everything the user does goes back
+// through its callbacks. The markup holds no logic beyond showing and
+// hiding, so that the app can be tested without a window.
+
+// One key of the API setup: the speech engine's, or an AI provider's.
+export struct KeyRow {
+    id: string,
+    label: string,
+    key: string,
+    status: string,
+    ok: bool,
+    testing: bool,
+    // An AI provider that is switched off is not tried.
+    enabled: bool,
+    speech: bool,
+}
+
+// One shortcut the user can rebind.
+export struct ShortcutRow {
+    id: string,
+    label: string,
+    keys: string,
+    // Another program holds this combination.
+    taken: bool,
+}
+
+// One field of a form.
+export struct Field {
+    id: string,
+    label: string,
+    value: string,
+    multiline: bool,
+}
+
+// One piece of an answer: prose, or code.
+export struct Block {
+    code: bool,
+    text: string,
+}
+
+// One thing that was said.
+export struct Line {
+    at: string,
+    text: string,
+}
+
+// One message of the chat.
+export struct ChatLine {
+    from-user: bool,
+    text: string,
+}
+
+// One finished session.
+export struct HistoryRow {
+    id: string,
+    title: string,
+    when: string,
+    detail: string,
+}
+
+export global Theme {
+    out property <color> bg: #0e0e14;
+    out property <color> panel: #16161f;
+    out property <color> panel-raised: #1d1d29;
+    out property <color> field: #101018;
+    out property <color> hairline: #ffffff1a;
+    out property <color> text: #fffffff2;
+    out property <color> text-dim: #ffffffa6;
+    out property <color> text-faint: #ffffff73;
+    out property <color> accent: #eb9245;
+    out property <color> accent-strong: #f5a55f;
+    out property <color> on-accent: #1a1206;
+    out property <color> good: #34d399;
+    out property <color> warn: #f5a524;
+    out property <color> bad: #f87171;
+    out property <color> pill-on: #ffffff26;
+    out property <color> pill-hover: #ffffff1f;
+    out property <color> code: #08080d;
+    out property <color> veil: #000000b3;
+}
+
+export global Ui {
+    // Where the window is. `about-open` and `transcript-visible` belong to
+    // the window: it opens and closes them itself.
+    in-out property <string> screen: "home";
+    in-out property <string> version: "";
+    in-out property <string> clock: "00:00";
+    in-out property <bool> about-open: false;
+    in-out property <bool> transcript-visible: true;
+    // Where the Back button of a setup screen goes.
+    in-out property <string> back: "home";
+
+    // What the app is telling the user. An empty string shows nothing.
+    in-out property <string> error: "";
+    in-out property <string> notice: "";
+    in-out property <string> conflict: "";
+    in-out property <string> store-error: "";
+
+    // The list that opens over the window: "", "language", "provider",
+    // "model" or "font".
+    in-out property <string> sheet-kind: "";
+    in-out property <string> sheet-title: "";
+    in-out property <[string]> sheet-items;
+    in-out property <int> sheet-index: 0;
+
+    // Home.
+    in-out property <string> greeting: "Ready when you are";
+    in-out property <int> providers-ready: 0;
+    in-out property <bool> speech-ready: false;
+    in-out property <string> notes-status: "idle";
+    in-out property <string> notes-text: "";
+    in-out property <string> notes-error: "";
+    in-out property <int> history-count: 0;
+
+    // History.
+    in-out property <[HistoryRow]> history;
+    in-out property <string> history-selected: "";
+    in-out property <string> history-detail: "";
+
+    // Session setup.
+    in-out property <string> mode: "interview";
+    // The company and the position are filled in, or the session is a call.
+    in-out property <bool> session-ready: false;
+    in-out property <[Field]> session-fields;
+    in-out property <[Field]> profile-fields;
+
+    // Keys, providers, models, languages.
+    in-out property <[KeyRow]> keys;
+    in-out property <string> provider-label: "Groq";
+    in-out property <string> model-label: "";
+    in-out property <string> language-name: "English";
+    in-out property <string> language-short: "EN";
+
+    // Settings.
+    in-out property <bool> auto-ai: true;
+    in-out property <bool> auto-switch: true;
+    in-out property <bool> hedge: true;
+    in-out property <bool> auto-jump: true;
+    in-out property <bool> auto-scroll: true;
+    in-out property <bool> auto-start-meetings: false;
+    in-out property <bool> detector-log: false;
+    in-out property <int> font-size: 16;
+    // 0.2 to 1, as the settings store it.
+    in-out property <float> opacity: 1;
+    in-out property <[ShortcutRow]> shortcuts;
+    in-out property <string> detector-log-text: "";
+    in-out property <string> import-status: "";
+
+    // Audio.
+    in-out property <string> audio-status: "";
+
+    // The interview.
+    in-out property <string> tab: "ai";
+    in-out property <bool> settings-open: false;
+    in-out property <string> speaker: "Interviewer";
+    in-out property <bool> live-active: false;
+    // "listening", "forming" or "answering".
+    in-out property <string> live-state: "listening";
+    in-out property <bool> reconnecting: false;
+    in-out property <string> live-warning: "";
+    in-out property <string> live-text: "";
+    // Goes up every time the words being heard change.
+    in-out property <int> live-rev: 0;
+    in-out property <[Line]> transcript;
+    in-out property <string> question: "";
+    in-out property <string> page-id: "";
+    in-out property <[Block]> answer;
+    // How long the answer on screen is, to know when to scroll along.
+    in-out property <int> answer-length: 0;
+    in-out property <bool> page-pending: false;
+    in-out property <bool> page-streaming: false;
+    in-out property <string> latency: "";
+    in-out property <int> page-number: 0;
+    in-out property <int> page-count: 0;
+    in-out property <int> newer: 0;
+    in-out property <[ChatLine]> chat;
+    in-out property <bool> chat-streaming: false;
+    // How much text the chat holds, to know when to follow it down.
+    in-out property <int> chat-length: 0;
+    in-out property <string> export-status: "";
+
+    // Meetings.
+    in-out property <bool> meeting-open: false;
+    in-out property <string> meeting-name: "";
+    in-out property <bool> meeting-ended: false;
+
+    // What the user does.
+    callback go(string);
+    callback quit();
+    callback hide();
+    callback dismiss(string);
+    callback set-mode(string);
+    callback field-edited(string, string);
+    callback start-session();
+    callback key-edited(string, string);
+    callback key-test(string);
+    callback provider-toggled(string);
+    callback open-sheet(string);
+    callback close-sheet();
+    callback sheet-chosen(int);
+    callback toggle-setting(string);
+    callback opacity-changed(int);
+    // The slider was let go of: what it shows is what is kept.
+    callback opacity-released();
+    callback shortcut-edited(string, string);
+    callback shortcuts-reset();
+    callback import-electron();
+    callback audio-test();
+    callback toggle-live();
+    callback screen-analysis();
+    callback manual-send();
+    callback follow-up(string);
+    callback chat-send(string);
+    callback end-call();
+    callback start-over();
+    callback page-prev();
+    callback page-next();
+    callback page-newest();
+    callback open-settings(bool);
+    callback tab-chosen(string);
+    callback export-transcript();
+    callback regenerate-notes();
+    callback clear-notes();
+    callback history-select(string);
+    callback history-delete(string);
+    callback history-clear();
+    callback meeting-start();
+    callback meeting-dismiss();
+    callback meeting-keep();
+    callback meeting-end();
+}

@@ -1,32 +1,1402 @@
-import { Button, VerticalBox, AboutSlint } from "std-widgets.slint";
+// The window: every screen, the settings panel, and what opens over them.
+//
+// Nothing here decides anything. What is drawn comes from the `Ui` global,
+// which the Rust side fills in from the app's state, and everything the user
+// does is reported through that global's callbacks.
+
+import { ScrollView, Slider, AboutSlint, Palette } from "std-widgets.slint";
+import { Theme, Ui } from "state.slint";
+import {
+    Banner, Card, FieldRow, Input, KeyRowView, Pill, SectionTitle, ShortcutRowView, ToggleRow,
+} from "widgets.slint";
+
+export { Ui, Theme } from "state.slint";
+export { Palette } from "std-widgets.slint";
+
+// ── The strip every screen starts with ──────────────────────────────────────
+// The window has no frame, so this is where it is moved from.
+
+component Header inherits Rectangle {
+    in property <string> note: "";
+    in property <bool> tools: true;
+    in property <bool> quit: false;
+    height: 36px;
+    background: Theme.panel;
+    WindowMoveArea {
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 8px;
+            spacing: 8px;
+            Text {
+                text: "◆";
+                color: Theme.accent;
+                font-size: 11px;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "CloakIQ";
+                font-size: 12px;
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.note;
+                font-size: 10px;
+                color: Theme.text-faint;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: TextOverflow.elide;
+            }
+            if (root.tools) : Pill {
+                text: Ui.settings-open ? "Close" : "Settings";
+                active: Ui.settings-open;
+                clicked => { Ui.open-settings(!Ui.settings-open); }
+            }
+            if (root.quit) : Pill {
+                text: "Quit";
+                danger: true;
+                clicked => { Ui.quit(); }
+            }
+        }
+    }
+}
+
+// ── What the app is telling the user ────────────────────────────────────────
+
+component Banners inherits VerticalLayout {
+    padding-left: 12px;
+    padding-right: 12px;
+    spacing: 6px;
+    if (Ui.error != "") : Banner {
+        text: Ui.error;
+        tint: Theme.bad;
+        dismissed => { Ui.dismiss("error"); }
+    }
+    if (Ui.notice != "") : Banner {
+        text: Ui.notice;
+        tint: Theme.warn;
+        dismiss-label: "OK";
+        dismissed => { Ui.dismiss("notice"); }
+    }
+    if (Ui.conflict != "") : Banner {
+        text: Ui.conflict;
+        tint: Theme.warn;
+        dismissed => { Ui.dismiss("conflict"); }
+    }
+    if (Ui.store-error != "") : Banner {
+        text: Ui.store-error;
+        tint: Theme.bad;
+        dismiss-label: "OK";
+        dismissed => { Ui.dismiss("store-error"); }
+    }
+}
+
+// ── Home ────────────────────────────────────────────────────────────────────
+
+component NotesCard inherits Card {
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: "Notes from your call";
+            font-size: 11px;
+            font-weight: 700;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            wrap: TextWrap.word-wrap;
+        }
+        if (Ui.notes-status == "ready" || Ui.notes-status == "failed") : Pill {
+            text: "Regenerate";
+            clicked => { Ui.regenerate-notes(); }
+        }
+        if (Ui.notes-status != "generating") : Pill {
+            text: "Clear";
+            clicked => { Ui.clear-notes(); }
+        }
+    }
+    if (Ui.notes-status == "generating") : Text {
+        text: "Reading the transcript and writing your notes. They are saved with this call in History.";
+        font-size: 11px;
+        color: Theme.text-dim;
+        wrap: TextWrap.word-wrap;
+    }
+    if (Ui.notes-status == "ready") : Text {
+        text: Ui.notes-text;
+        font-size: 11px;
+        color: Theme.text;
+        wrap: TextWrap.word-wrap;
+    }
+    if (Ui.notes-status == "failed") : Text {
+        text: "Could not write the notes: " + Ui.notes-error;
+        font-size: 11px;
+        color: Theme.bad;
+        wrap: TextWrap.word-wrap;
+    }
+    if (Ui.notes-status == "skipped") : Text {
+        text: "No AI key is set up, so no notes were written. The transcript was still saved with this call.";
+        font-size: 11px;
+        color: Theme.text-dim;
+        wrap: TextWrap.word-wrap;
+    }
+}
+
+component HomeScreen inherits VerticalLayout {
+    padding: 16px;
+    scroll := ScrollView {
+        VerticalLayout {
+            width: scroll.visible-width - 14px;
+            spacing: 12px;
+            Text {
+                text: Ui.greeting;
+                font-size: 18px;
+                font-weight: 700;
+                color: Theme.text;
+                wrap: TextWrap.word-wrap;
+            }
+            Text {
+                text: "No account needed — just start.";
+                font-size: 11px;
+                color: Theme.text-faint;
+                wrap: TextWrap.word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Card {
+                    horizontal-stretch: 1;
+                    SectionTitle { text: "AI"; }
+                    Text {
+                        text: Ui.providers-ready + " of 7 providers have a key";
+                        font-size: 12px;
+                        color: Ui.providers-ready > 0 ? Theme.good : Theme.warn;
+                        wrap: TextWrap.word-wrap;
+                    }
+                }
+                Card {
+                    horizontal-stretch: 1;
+                    SectionTitle { text: "Audio"; }
+                    Text {
+                        text: Ui.speech-ready ? "Deepgram is ready" : "Add a Deepgram key";
+                        font-size: 12px;
+                        color: Ui.speech-ready ? Theme.good : Theme.warn;
+                        wrap: TextWrap.word-wrap;
+                    }
+                }
+            }
+            Pill {
+                text: "Start Interview";
+                primary: true;
+                height: 44px;
+                clicked => { Ui.go("interview-setup"); }
+            }
+            if (Ui.notes-status != "idle") : NotesCard {}
+            Pill {
+                text: Ui.history-count > 0 ? "History (" + Ui.history-count + ")" : "History";
+                clicked => { Ui.go("history"); }
+            }
+            SectionTitle { text: "Tools"; }
+            HorizontalLayout {
+                spacing: 8px;
+                Pill {
+                    text: "API keys";
+                    horizontal-stretch: 1;
+                    clicked => { Ui.go("api-setup"); }
+                }
+                Pill {
+                    text: "Audio test";
+                    horizontal-stretch: 1;
+                    clicked => { Ui.go("audio-setup"); }
+                }
+                Pill {
+                    text: "Settings";
+                    horizontal-stretch: 1;
+                    clicked => { Ui.open-settings(true); }
+                }
+            }
+        }
+    }
+}
+
+// ── The settings panel: the same on the home screen and in an interview ─────
+
+component ChoiceRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    callback chosen;
+    spacing: 8px;
+    Text {
+        text: root.label;
+        font-size: 12px;
+        color: Theme.text-dim;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        wrap: TextWrap.word-wrap;
+    }
+    Pill {
+        text: root.value;
+        clicked => { root.chosen(); }
+    }
+}
+
+component SettingsPanel inherits VerticalLayout {
+    padding: 12px;
+    spacing: 8px;
+    HorizontalLayout {
+        Text {
+            text: "Settings";
+            font-size: 13px;
+            font-weight: 700;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Pill {
+            text: "Done";
+            primary: true;
+            clicked => { Ui.open-settings(false); }
+        }
+    }
+    scroll := ScrollView {
+        VerticalLayout {
+            width: scroll.visible-width - 14px;
+            spacing: 10px;
+            SectionTitle { text: "AI"; }
+            Card {
+                ChoiceRow {
+                    label: "Provider";
+                    value: Ui.provider-label;
+                    chosen => { Ui.open-sheet("provider"); }
+                }
+                ChoiceRow {
+                    label: "Model";
+                    value: Ui.model-label;
+                    chosen => { Ui.open-sheet("model"); }
+                }
+                ToggleRow {
+                    label: "Switch to another provider when one fails";
+                    checked: Ui.auto-switch;
+                    toggled => { Ui.toggle-setting("auto-switch"); }
+                }
+                ToggleRow {
+                    label: "Ask a second provider when the first is slow";
+                    checked: Ui.hedge;
+                    toggled => { Ui.toggle-setting("hedge"); }
+                }
+            }
+            SectionTitle { text: "API keys"; }
+            Card {
+                for row in Ui.keys : KeyRowView {
+                    id: row.id;
+                    label: row.label;
+                    speech: row.speech;
+                    enabled: row.enabled;
+                    status: row.status;
+                    ok: row.ok;
+                    testing: row.testing;
+                    value: row.key;
+                }
+            }
+            SectionTitle { text: "Audio"; }
+            Card {
+                ChoiceRow {
+                    label: "Language";
+                    value: Ui.language-name;
+                    chosen => { Ui.open-sheet("language"); }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Pill {
+                        text: "Test the audio";
+                        clicked => { Ui.audio-test(); }
+                    }
+                    Text {
+                        text: Ui.audio-status;
+                        font-size: 11px;
+                        color: Theme.text-dim;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        wrap: TextWrap.word-wrap;
+                    }
+                }
+            }
+            SectionTitle { text: "Answers"; }
+            Card {
+                ToggleRow {
+                    label: "Answer questions automatically";
+                    checked: Ui.auto-ai;
+                    toggled => { Ui.toggle-setting("auto-ai"); }
+                }
+                ToggleRow {
+                    label: "Jump to a new answer when one arrives";
+                    checked: Ui.auto-jump;
+                    toggled => { Ui.toggle-setting("auto-jump"); }
+                }
+                ToggleRow {
+                    label: "Scroll along with an answer being written";
+                    checked: Ui.auto-scroll;
+                    toggled => { Ui.toggle-setting("auto-scroll"); }
+                }
+                ChoiceRow {
+                    label: "Text size";
+                    value: Ui.font-size + " px";
+                    chosen => { Ui.open-sheet("font"); }
+                }
+            }
+            SectionTitle { text: "Meetings"; }
+            Card {
+                ToggleRow {
+                    label: "Start listening when a meeting starts";
+                    checked: Ui.auto-start-meetings;
+                    toggled => { Ui.toggle-setting("auto-start-meetings"); }
+                }
+                ToggleRow {
+                    label: "Keep a log of what the question detector decides";
+                    checked: Ui.detector-log;
+                    toggled => { Ui.toggle-setting("detector-log"); }
+                }
+                if (Ui.detector-log-text != "") : Rectangle {
+                    height: 120px;
+                    background: Theme.field;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: Theme.hairline;
+                    log := ScrollView {
+                        VerticalLayout {
+                            width: log.visible-width - 14px;
+                            padding: 6px;
+                            Text {
+                                text: Ui.detector-log-text;
+                                font-family: "Consolas";
+                                font-size: 10px;
+                                color: Theme.text-dim;
+                                wrap: TextWrap.char-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+            SectionTitle { text: "Keyboard shortcuts"; }
+            Card {
+                Text {
+                    text: "Press Enter after typing a new combination. Moving and resizing the window are on Ctrl and the arrow keys.";
+                    font-size: 11px;
+                    color: Theme.text-faint;
+                    wrap: TextWrap.word-wrap;
+                }
+                for row in Ui.shortcuts : ShortcutRowView {
+                    id: row.id;
+                    label: row.label;
+                    taken: row.taken;
+                    value: row.keys;
+                }
+                Pill {
+                    text: "Reset to defaults";
+                    clicked => { Ui.shortcuts-reset(); }
+                }
+            }
+            SectionTitle { text: "Data"; }
+            Card {
+                Text {
+                    text: "Your keys, resume and history are kept in this app's own store. The Electron app's store is only ever read.";
+                    font-size: 11px;
+                    color: Theme.text-faint;
+                    wrap: TextWrap.word-wrap;
+                }
+                Pill {
+                    text: "Import from the Electron app";
+                    clicked => { Ui.import-electron(); }
+                }
+                if (Ui.import-status != "") : Text {
+                    text: Ui.import-status;
+                    font-size: 11px;
+                    color: Theme.text-dim;
+                    wrap: TextWrap.word-wrap;
+                }
+            }
+            SectionTitle { text: "About"; }
+            Card {
+                Text {
+                    text: "CloakIQ " + Ui.version;
+                    font-size: 12px;
+                    color: Theme.text;
+                }
+                Pill {
+                    text: "About Slint";
+                    clicked => { Ui.about-open = true; }
+                }
+            }
+        }
+    }
+}
+
+// ── Session setup ───────────────────────────────────────────────────────────
+
+component SetupHeader inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> step;
+    spacing: 8px;
+    Pill {
+        text: "Back";
+        clicked => { Ui.go(Ui.back); }
+    }
+    Text {
+        text: root.title;
+        font-size: 13px;
+        font-weight: 700;
+        color: Theme.text;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+    Text {
+        text: root.step;
+        font-size: 10px;
+        color: Theme.text-faint;
+        vertical-alignment: center;
+    }
+}
+
+component InterviewSetupScreen inherits VerticalLayout {
+    padding: 16px;
+    spacing: 10px;
+    SetupHeader {
+        title: "Session";
+        step: "Step 1 of 2";
+    }
+    scroll := ScrollView {
+        VerticalLayout {
+            width: scroll.visible-width - 14px;
+            spacing: 10px;
+            SectionTitle { text: "What is this session?"; }
+            HorizontalLayout {
+                spacing: 8px;
+                Pill {
+                    text: "Job interview";
+                    active: Ui.mode == "interview";
+                    horizontal-stretch: 1;
+                    clicked => { Ui.set-mode("interview"); }
+                }
+                Pill {
+                    text: "Regular call";
+                    active: Ui.mode == "call";
+                    horizontal-stretch: 1;
+                    clicked => { Ui.set-mode("call"); }
+                }
+            }
+            for field in Ui.session-fields : FieldRow {
+                id: field.id;
+                label: field.label;
+                multiline: field.multiline;
+                value: field.value;
+                edited(id, text) => { Ui.field-edited(id, text); }
+            }
+            ChoiceRow {
+                label: "Interview language";
+                value: Ui.language-name;
+                chosen => { Ui.open-sheet("language"); }
+            }
+            ToggleRow {
+                label: "Answer questions automatically";
+                checked: Ui.auto-ai;
+                toggled => { Ui.toggle-setting("auto-ai"); }
+            }
+            if (Ui.mode == "interview") : SectionTitle { text: "Your resume"; }
+            if (Ui.mode == "interview") : Text {
+                text: "Used for personal and behavioural questions. A regular call never sends it.";
+                font-size: 11px;
+                color: Theme.text-faint;
+                wrap: TextWrap.word-wrap;
+            }
+            if (Ui.mode == "interview") : VerticalLayout {
+                spacing: 10px;
+                for field in Ui.profile-fields : FieldRow {
+                    id: field.id;
+                    label: field.label;
+                    multiline: field.multiline;
+                    value: field.value;
+                    edited(id, text) => { Ui.field-edited(id, text); }
+                }
+            }
+        }
+    }
+    Pill {
+        text: "Continue";
+        primary: true;
+        height: 40px;
+        disabled: !Ui.session-ready;
+        clicked => { Ui.go("audio-setup"); }
+    }
+}
+
+component ApiSetupScreen inherits VerticalLayout {
+    padding: 16px;
+    spacing: 10px;
+    SetupHeader {
+        title: "API keys";
+    }
+    scroll := ScrollView {
+        VerticalLayout {
+            width: scroll.visible-width - 14px;
+            spacing: 10px;
+            Text {
+                text: "Add a Deepgram key to listen, and at least one AI provider to answer. A key is only ever sent to the provider it belongs to.";
+                font-size: 11px;
+                color: Theme.text-faint;
+                wrap: TextWrap.word-wrap;
+            }
+            Card {
+                for row in Ui.keys : KeyRowView {
+                    id: row.id;
+                    label: row.label;
+                    speech: row.speech;
+                    enabled: row.enabled;
+                    status: row.status;
+                    ok: row.ok;
+                    testing: row.testing;
+                    value: row.key;
+                }
+            }
+            SectionTitle { text: "Who answers"; }
+            Card {
+                ChoiceRow {
+                    label: "Provider";
+                    value: Ui.provider-label;
+                    chosen => { Ui.open-sheet("provider"); }
+                }
+                ChoiceRow {
+                    label: "Model";
+                    value: Ui.model-label;
+                    chosen => { Ui.open-sheet("model"); }
+                }
+            }
+        }
+    }
+    Pill {
+        text: "Done";
+        primary: true;
+        height: 40px;
+        clicked => { Ui.go("home"); }
+    }
+}
+
+component AudioSetupScreen inherits VerticalLayout {
+    padding: 16px;
+    spacing: 10px;
+    SetupHeader {
+        title: "Audio";
+        step: "Step 2 of 2";
+    }
+    scroll := ScrollView {
+        VerticalLayout {
+            width: scroll.visible-width - 14px;
+            spacing: 10px;
+            Card {
+                SectionTitle { text: "What CloakIQ listens to"; }
+                Text {
+                    text: "The sound this computer is playing — the other side of the call. Start the call, play something, and test it.";
+                    font-size: 12px;
+                    color: Theme.text-dim;
+                    wrap: TextWrap.word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Pill {
+                        text: "Test the audio";
+                        clicked => { Ui.audio-test(); }
+                    }
+                    Text {
+                        text: Ui.audio-status;
+                        font-size: 11px;
+                        color: Theme.text-dim;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        wrap: TextWrap.word-wrap;
+                    }
+                }
+            }
+            Card {
+                SectionTitle { text: "Speech engine"; }
+                Text {
+                    text: Ui.speech-ready ? "A Deepgram key is set." : "No Deepgram key yet. Add one under API keys, or in Settings.";
+                    font-size: 12px;
+                    color: Ui.speech-ready ? Theme.good : Theme.warn;
+                    wrap: TextWrap.word-wrap;
+                }
+            }
+        }
+    }
+    Pill {
+        text: "Start";
+        primary: true;
+        height: 40px;
+        clicked => { Ui.start-session(); }
+    }
+}
+
+// ── The interview ───────────────────────────────────────────────────────────
+
+component TranscriptPanel inherits VerticalLayout {
+    padding-left: 12px;
+    padding-right: 12px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+    spacing: 6px;
+    property <int> seen-lines: -1;
+    property <int> seen-rev: -1;
+
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: "Transcript";
+            font-size: 11px;
+            font-weight: 700;
+            color: Theme.text-faint;
+            vertical-alignment: center;
+        }
+        Text {
+            text: Ui.language-name;
+            font-size: 11px;
+            color: Theme.text-faint;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: TextOverflow.elide;
+        }
+        if (Ui.live-active) : Pill {
+            text: "Send";
+            primary: true;
+            clicked => { Ui.manual-send(); }
+        }
+    }
+    list := ScrollView {
+        VerticalLayout {
+            width: list.visible-width - 14px;
+            spacing: 8px;
+            for line in Ui.transcript : Text {
+                text: Ui.speaker + " · " + line.at + "\n" + line.text;
+                font-size: 13px;
+                color: Theme.text;
+                wrap: TextWrap.word-wrap;
+            }
+            if (Ui.live-text != "") : Text {
+                text: Ui.live-text;
+                font-size: 13px;
+                color: Theme.text-faint;
+                wrap: TextWrap.word-wrap;
+            }
+            if (Ui.live-active && Ui.live-text == "") : Text {
+                text: Ui.reconnecting ? "Reconnecting…" : "Listening for the " + (Ui.speaker == "Caller" ? "caller" : "interviewer") + "…";
+                font-size: 12px;
+                color: Theme.text-faint;
+                wrap: TextWrap.word-wrap;
+            }
+            if (Ui.live-warning != "") : Text {
+                text: Ui.live-warning;
+                font-size: 11px;
+                color: Theme.warn;
+                wrap: TextWrap.word-wrap;
+            }
+        }
+    }
+    // The newest words are at the bottom, so the list follows them down.
+    Timer {
+        interval: 200ms;
+        running: Ui.screen == "interview" && !Ui.settings-open;
+        triggered() => {
+            if (Ui.transcript.length != root.seen-lines || Ui.live-rev != root.seen-rev) {
+                root.seen-lines = Ui.transcript.length;
+                root.seen-rev = Ui.live-rev;
+                if (Ui.auto-scroll) {
+                    list.content-y = max(0px, list.content-height - list.visible-height);
+                }
+            }
+        }
+    }
+}
+
+component AnswerBlock inherits VerticalLayout {
+    in property <bool> code;
+    in property <string> text;
+    if (root.code) : Rectangle {
+        background: Theme.code;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.hairline;
+        HorizontalLayout {
+            padding: 8px;
+            Text {
+                text: root.text;
+                font-family: "Consolas";
+                font-size: Ui.font-size * 1px - 2px;
+                color: Theme.text-dim;
+                wrap: TextWrap.char-wrap;
+                horizontal-stretch: 1;
+            }
+        }
+    }
+    if (!root.code) : Text {
+        text: root.text;
+        font-size: Ui.font-size * 1px;
+        color: Theme.text;
+        wrap: TextWrap.word-wrap;
+    }
+}
+
+component AnswerPanel inherits VerticalLayout {
+    padding-left: 12px;
+    padding-right: 12px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+    spacing: 6px;
+    property <string> seen-id: "";
+    property <int> seen-length: 0;
+    property <string> follow-up: "";
+
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: "Answer";
+            font-size: 11px;
+            font-weight: 700;
+            color: Theme.text-faint;
+            vertical-alignment: center;
+        }
+        Text {
+            text: Ui.page-count > 0 ? Ui.page-number + " / " + Ui.page-count : "";
+            font-size: 11px;
+            color: Theme.text-faint;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        if (Ui.page-count > 1) : Pill {
+            text: "‹";
+            clicked => { Ui.page-prev(); }
+        }
+        if (Ui.page-count > 1) : Pill {
+            text: "›";
+            clicked => { Ui.page-next(); }
+        }
+        if (Ui.newer > 0) : Pill {
+            text: Ui.newer + " new";
+            primary: true;
+            clicked => { Ui.page-newest(); }
+        }
+        if (Ui.page-count > 0) : Pill {
+            text: "Start over";
+            clicked => { Ui.start-over(); }
+        }
+    }
+    if (Ui.question != "") : Text {
+        text: Ui.question;
+        font-size: 13px;
+        font-weight: 600;
+        color: Theme.accent;
+        wrap: TextWrap.word-wrap;
+    }
+    body := ScrollView {
+        VerticalLayout {
+            width: body.visible-width - 14px;
+            spacing: 10px;
+            for block in Ui.answer : AnswerBlock {
+                code: block.code;
+                text: block.text;
+            }
+            if (Ui.page-pending) : Text {
+                text: "Forming the question…";
+                font-size: 12px;
+                color: Theme.text-faint;
+            }
+            if (Ui.page-streaming && !Ui.page-pending && Ui.answer.length == 0) : Text {
+                text: "Thinking…";
+                font-size: 12px;
+                color: Theme.text-faint;
+            }
+            if (Ui.page-count == 0) : Text {
+                text: "Nothing to show yet. Ctrl+Enter answers what was said; Ctrl+E answers what is on the screen.";
+                font-size: 12px;
+                color: Theme.text-faint;
+                wrap: TextWrap.word-wrap;
+            }
+            if (Ui.latency != "") : Text {
+                text: Ui.latency;
+                font-size: 10px;
+                color: Theme.text-faint;
+                wrap: TextWrap.word-wrap;
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        Input {
+            horizontal-stretch: 1;
+            hint: "Ask a follow-up";
+            value <=> root.follow-up;
+            accepted(text) => {
+                if (text != "") {
+                    Ui.follow-up(text);
+                    root.follow-up = "";
+                }
+            }
+        }
+        Pill {
+            text: "Ask";
+            clicked => {
+                if (root.follow-up != "") {
+                    Ui.follow-up(root.follow-up);
+                    root.follow-up = "";
+                }
+            }
+        }
+    }
+    // A new answer starts at its top; one that is being written is followed.
+    Timer {
+        interval: 120ms;
+        running: Ui.screen == "interview" && !Ui.settings-open && Ui.tab == "ai";
+        triggered() => {
+            if (Ui.page-id != root.seen-id) {
+                root.seen-id = Ui.page-id;
+                body.content-y = 0;
+            } else if (Ui.page-streaming && Ui.auto-scroll && Ui.answer-length != root.seen-length) {
+                body.content-y = max(0px, body.content-height - body.visible-height);
+            }
+            root.seen-length = Ui.answer-length;
+        }
+    }
+}
+
+component ChatPanel inherits VerticalLayout {
+    padding: 12px;
+    spacing: 6px;
+    property <string> draft: "";
+    property <int> seen: -1;
+    property <int> seen-length: -1;
+
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: "Chat";
+            font-size: 11px;
+            font-weight: 700;
+            color: Theme.text-faint;
+            vertical-alignment: center;
+        }
+        Text {
+            text: Ui.chat-streaming ? "Writing…" : "";
+            font-size: 11px;
+            color: Theme.text-faint;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Pill {
+            text: "Export";
+            clicked => { Ui.export-transcript(); }
+        }
+    }
+    if (Ui.export-status != "") : Text {
+        text: Ui.export-status;
+        font-size: 10px;
+        color: Theme.text-faint;
+        wrap: TextWrap.word-wrap;
+    }
+    list := ScrollView {
+        VerticalLayout {
+            width: list.visible-width - 14px;
+            spacing: 10px;
+            for line in Ui.chat : VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: line.from-user ? "You" : "CloakIQ";
+                    font-size: 10px;
+                    font-weight: 700;
+                    color: line.from-user ? Theme.accent : Theme.text-faint;
+                }
+                Text {
+                    text: line.text;
+                    font-size: Ui.font-size * 1px;
+                    color: Theme.text;
+                    wrap: TextWrap.word-wrap;
+                }
+            }
+            if (Ui.chat.length == 0) : Text {
+                text: "Ask anything about the call. The last few messages are kept as context.";
+                font-size: 12px;
+                color: Theme.text-faint;
+                wrap: TextWrap.word-wrap;
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        Input {
+            horizontal-stretch: 1;
+            hint: "Ask anything";
+            value <=> root.draft;
+            accepted(text) => {
+                if (text != "") {
+                    Ui.chat-send(text);
+                    root.draft = "";
+                }
+            }
+        }
+        Pill {
+            text: "Send";
+            primary: true;
+            disabled: Ui.chat-streaming;
+            clicked => {
+                if (root.draft != "") {
+                    Ui.chat-send(root.draft);
+                    root.draft = "";
+                }
+            }
+        }
+    }
+    Timer {
+        interval: 200ms;
+        running: Ui.screen == "interview" && !Ui.settings-open && Ui.tab == "chat";
+        triggered() => {
+            if (Ui.chat.length != root.seen || Ui.chat-length != root.seen-length) {
+                root.seen = Ui.chat.length;
+                root.seen-length = Ui.chat-length;
+                list.content-y = max(0px, list.content-height - list.visible-height);
+            }
+        }
+    }
+}
+
+component AnswerOrChat inherits VerticalLayout {
+    if (Ui.tab == "ai") : AnswerPanel {}
+    if (Ui.tab == "chat") : ChatPanel {}
+}
+
+// What the call is doing and the three views, as one group.
+component BarGroupA inherits HorizontalLayout {
+    spacing: 6px;
+    Pill {
+        text: Ui.live-active ? "Stop" : "Listen";
+        primary: Ui.live-active;
+        clicked => { Ui.toggle-live(); }
+    }
+    Pill {
+        text: "Auto";
+        active: Ui.auto-ai;
+        clicked => { Ui.toggle-setting("auto-ai"); }
+    }
+    Rectangle {
+        width: 1px;
+        background: Theme.hairline;
+    }
+    Pill {
+        text: "Answer";
+        active: Ui.tab == "ai";
+        clicked => { Ui.tab-chosen("ai"); }
+    }
+    Pill {
+        text: "Screen";
+        clicked => { Ui.screen-analysis(); }
+    }
+    Pill {
+        text: "Chat";
+        active: Ui.tab == "chat";
+        clicked => { Ui.tab-chosen("chat"); }
+    }
+    if (Ui.live-active || Ui.transcript.length > 0) : Pill {
+        text: "Transcript";
+        active: Ui.transcript-visible;
+        clicked => { Ui.transcript-visible = !Ui.transcript-visible; }
+    }
+}
+
+// The call and the window, as the other group.
+component BarGroupB inherits HorizontalLayout {
+    spacing: 6px;
+    if (Ui.live-active) : Text {
+        text: "●";
+        font-size: 10px;
+        color: Ui.reconnecting || Ui.live-state == "forming" ? Theme.warn : Theme.accent;
+        vertical-alignment: center;
+    }
+    Text {
+        text: Ui.clock;
+        font-size: 11px;
+        color: Ui.live-active ? Theme.accent : Theme.text-faint;
+        vertical-alignment: center;
+    }
+    Pill {
+        text: Ui.language-short;
+        clicked => { Ui.open-sheet("language"); }
+    }
+    Slider {
+        width: 64px;
+        minimum: 20;
+        maximum: 100;
+        step: 1;
+        value: Ui.opacity * 100;
+        changed(value) => { Ui.opacity-changed(value); }
+        released(value) => { Ui.opacity-released(); }
+    }
+    Pill {
+        text: "Hide";
+        clicked => { Ui.hide(); }
+    }
+    Pill {
+        text: "More";
+        active: Ui.settings-open;
+        clicked => { Ui.open-settings(!Ui.settings-open); }
+    }
+    Pill {
+        text: "End";
+        danger: true;
+        clicked => { Ui.end-call(); }
+    }
+}
+
+component BottomBar inherits Rectangle {
+    background: Theme.panel;
+    // One row when the window is wide enough for both groups, two when not.
+    if (root.width >= 760px) : HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 6px;
+        BarGroupA {}
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        BarGroupB {}
+    }
+    if (root.width < 760px) : VerticalLayout {
+        padding: 6px;
+        spacing: 6px;
+        BarGroupA {}
+        BarGroupB {
+            alignment: end;
+        }
+    }
+}
+
+component InterviewScreen inherits Rectangle {
+    property <bool> wide: root.width >= 900px;
+    property <bool> show-transcript: Ui.transcript-visible && (Ui.live-active || Ui.transcript.length > 0);
+
+    // The layout is placed, not sized by its parent, so that the parent can
+    // decide from its own width which of the two arrangements to use.
+    VerticalLayout {
+    x: 0;
+    if (Ui.settings-open) : SettingsPanel {}
+    if (!Ui.settings-open && root.show-transcript && root.wide) : HorizontalLayout {
+        TranscriptPanel {
+            width: 360px;
+        }
+        Rectangle {
+            width: 1px;
+            background: Theme.hairline;
+        }
+        AnswerOrChat {}
+    }
+    if (!Ui.settings-open && !(root.show-transcript && root.wide)) : VerticalLayout {
+        if (root.show-transcript) : TranscriptPanel {
+            height: 36%;
+        }
+        if (root.show-transcript) : Rectangle {
+            height: 1px;
+            background: Theme.hairline;
+        }
+        AnswerOrChat {}
+    }
+    BottomBar {}
+    }
+}
+
+// ── History ─────────────────────────────────────────────────────────────────
+
+component HistoryScreen inherits VerticalLayout {
+    padding: 16px;
+    spacing: 10px;
+    HorizontalLayout {
+        spacing: 8px;
+        Pill {
+            text: Ui.history-selected != "" ? "All sessions" : "Back";
+            clicked => {
+                if (Ui.history-selected != "") {
+                    Ui.history-select("");
+                } else {
+                    Ui.go("home");
+                }
+            }
+        }
+        Text {
+            text: "History";
+            font-size: 13px;
+            font-weight: 700;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        if (Ui.history.length > 0 && Ui.history-selected == "") : Pill {
+            text: "Clear all";
+            danger: true;
+            clicked => { Ui.history-clear(); }
+        }
+        if (Ui.history-selected != "") : Pill {
+            text: "Delete";
+            danger: true;
+            clicked => { Ui.history-delete(Ui.history-selected); }
+        }
+    }
+    if (Ui.history-selected == "") : list := ScrollView {
+        VerticalLayout {
+            width: list.visible-width - 14px;
+            spacing: 8px;
+            for row in Ui.history : Rectangle {
+                background: Theme.panel;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: Theme.hairline;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 2px;
+                    Text {
+                        text: row.title;
+                        font-size: 12px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: TextWrap.word-wrap;
+                    }
+                    Text {
+                        text: row.when;
+                        font-size: 10px;
+                        color: Theme.text-faint;
+                    }
+                    Text {
+                        text: row.detail;
+                        font-size: 11px;
+                        color: Theme.text-dim;
+                        wrap: TextWrap.word-wrap;
+                    }
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Ui.history-select(row.id); }
+                }
+            }
+            if (Ui.history.length == 0) : Text {
+                text: "No sessions yet. A call is saved here when it ends.";
+                font-size: 12px;
+                color: Theme.text-faint;
+                wrap: TextWrap.word-wrap;
+            }
+        }
+    }
+    if (Ui.history-selected != "") : detail := ScrollView {
+        VerticalLayout {
+            width: detail.visible-width - 14px;
+            Text {
+                text: Ui.history-detail;
+                font-size: 12px;
+                color: Theme.text;
+                wrap: TextWrap.word-wrap;
+            }
+        }
+    }
+}
+
+// ── What opens over the window ──────────────────────────────────────────────
+
+component Sheet inherits Rectangle {
+    background: Theme.veil;
+    TouchArea {
+        clicked => { Ui.close-sheet(); }
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(parent.width - 32px, 380px);
+        height: min(parent.height - 48px, 440px);
+        background: Theme.panel-raised;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.hairline;
+        TouchArea {}
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            Text {
+                text: Ui.sheet-title;
+                font-size: 13px;
+                font-weight: 700;
+                color: Theme.text;
+            }
+            scroll := ScrollView {
+                VerticalLayout {
+                    width: scroll.visible-width - 14px;
+                    spacing: 4px;
+                    for item[index] in Ui.sheet-items : Rectangle {
+                        height: 30px;
+                        border-radius: 6px;
+                        background: index == Ui.sheet-index ? Theme.pill-on : (touch.has-hover ? Theme.pill-hover : #00000000);
+                        Text {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            height: parent.height;
+                            text: item;
+                            font-size: 12px;
+                            color: index == Ui.sheet-index ? Theme.text : Theme.text-dim;
+                            vertical-alignment: center;
+                            overflow: TextOverflow.elide;
+                        }
+                        touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { Ui.sheet-chosen(index); }
+                        }
+                    }
+                }
+            }
+            Pill {
+                text: "Close";
+                clicked => { Ui.close-sheet(); }
+            }
+        }
+    }
+}
+
+component AboutOverlay inherits Rectangle {
+    background: Theme.veil;
+    TouchArea {
+        clicked => { Ui.about-open = false; }
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(parent.width - 32px, 360px);
+        height: 300px;
+        background: Theme.panel-raised;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.hairline;
+        TouchArea {}
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            Text {
+                text: "About";
+                font-size: 13px;
+                font-weight: 700;
+                color: Theme.text;
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                clip: true;
+                AboutSlint {}
+            }
+            Pill {
+                text: "Close";
+                primary: true;
+                clicked => { Ui.about-open = false; }
+            }
+        }
+    }
+}
+
+component MeetingPrompt inherits Rectangle {
+    VerticalLayout {
+        padding: 12px;
+        alignment: start;
+        Rectangle {
+            max-width: 380px;
+            cross-axis-self-alignment: center;
+            background: Theme.panel-raised;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.hairline;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 6px;
+                Text {
+                    text: Ui.meeting-ended ? "The " + Ui.meeting-name + " meeting ended" : "Meeting detected — start listening?";
+                    font-size: 12px;
+                    font-weight: 700;
+                    color: Theme.text;
+                    wrap: TextWrap.word-wrap;
+                }
+                Text {
+                    text: Ui.meeting-ended ? "Stop listening and save the transcript and notes?" : Ui.meeting-name + " is on a call.";
+                    font-size: 11px;
+                    color: Theme.text-dim;
+                    wrap: TextWrap.word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    if (Ui.meeting-ended) : Pill {
+                        text: "Stop & save notes";
+                        danger: true;
+                        clicked => { Ui.meeting-end(); }
+                    }
+                    if (Ui.meeting-ended) : Pill {
+                        text: "Keep listening";
+                        clicked => { Ui.meeting-keep(); }
+                    }
+                    if (!Ui.meeting-ended) : Pill {
+                        text: "Start listening";
+                        primary: true;
+                        clicked => { Ui.meeting-start(); }
+                    }
+                    if (!Ui.meeting-ended) : Pill {
+                        text: "Not now";
+                        clicked => { Ui.meeting-dismiss(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── The window ──────────────────────────────────────────────────────────────
 
 export component MainWindow inherits Window {
     title: "CloakIQ";
     preferred-width: 700px;
     preferred-height: 600px;
-    min-width: 400px;
-    min-height: 300px;
+    min-width: 460px;
+    min-height: 360px;
     always-on-top: true;
     no-frame: true;
     resize-border-width: 6px;
+    // The card is the window; what is left of it at low opacity is the
+    // desktop behind it.
+    background: #00000000;
+    icon: @image-url("tray-32.png");
 
-    in-out property <string> status: "ready";
-    callback ask();
-
-    VerticalBox {
-        Text { text: "CloakIQ: " + root.status; }
-        Button {
-            text: "Ask";
-            clicked => { root.ask(); }
+    Rectangle {
+        opacity: Ui.opacity;
+        background: Theme.bg;
+        VerticalLayout {
+            Header {
+                note: Ui.screen == "interview"
+                    ? (Ui.live-active ? (Ui.reconnecting ? "Reconnecting…" : Ui.live-state == "answering" ? "Answering…" : Ui.live-state == "forming" ? "Forming the question…" : "Listening…") : "v" + Ui.version)
+                    : "v" + Ui.version;
+                tools: Ui.screen != "interview";
+                quit: Ui.screen == "home" || Ui.screen == "history";
+            }
+            Banners {}
+            if (Ui.screen == "home") : HomeScreen {}
+            if (Ui.screen == "interview-setup") : InterviewSetupScreen {}
+            if (Ui.screen == "api-setup") : ApiSetupScreen {}
+            if (Ui.screen == "audio-setup") : AudioSetupScreen {}
+            if (Ui.screen == "interview") : InterviewScreen {
+                vertical-stretch: 1;
+            }
+            if (Ui.screen == "history") : HistoryScreen {}
         }
-        AboutSlint {}
     }
+    if (Ui.meeting-open) : MeetingPrompt {}
+    if (Ui.sheet-kind != "") : Sheet {}
+    if (Ui.about-open) : AboutOverlay {}
 }
 
 export component Tray inherits SystemTrayIcon {
     icon: @image-url("tray-32.png");
     in-out property <string> tray-tooltip <=> root.tooltip;
     callback show-window;
+    callback quit;
 
     clicked => { root.show-window(); }
 
@@ -34,6 +1404,11 @@ export component Tray inherits SystemTrayIcon {
         MenuItem {
             title: "Show";
             activated => { root.show-window(); }
+        }
+        MenuSeparator {}
+        MenuItem {
+            title: "Quit";
+            activated => { root.quit(); }
         }
     }
 }

@@ -1,0 +1,276 @@
+// The small parts the screens are made of.
+
+import { TextEdit } from "std-widgets.slint";
+import { Theme, Ui } from "state.slint";
+
+// A pill button: what the user clicks.
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <bool> active: false;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    in property <bool> disabled: false;
+    callback clicked;
+    height: 30px;
+    min-width: 30px;
+    border-radius: 15px;
+    border-width: 1px;
+    border-color: root.primary || root.active ? #00000000 : Theme.hairline;
+    background: root.primary ? (touch.has-hover ? Theme.accent-strong : Theme.accent)
+        : root.danger ? (touch.has-hover ? #f8717140 : #f8717122)
+        : root.active ? Theme.pill-on
+        : (touch.has-hover ? Theme.pill-hover : #00000000);
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+        Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: 600;
+            color: root.primary ? Theme.on-accent : root.danger ? Theme.bad : root.active ? Theme.text : Theme.text-dim;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        enabled: !root.disabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A heading above a group of settings.
+export component SectionTitle inherits Text {
+    font-size: 11px;
+    font-weight: 700;
+    color: Theme.text-faint;
+}
+
+// A panel with a hairline border.
+export component Card inherits Rectangle {
+    border-radius: 10px;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.hairline;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        @children
+    }
+}
+
+// A line the app wants the user to read, with a way to put it away.
+export component Banner inherits Rectangle {
+    in property <string> text;
+    in property <color> tint: Theme.warn;
+    in property <string> dismiss-label: "Dismiss";
+    callback dismissed;
+    border-radius: 8px;
+    background: root.tint.with-alpha(0.16);
+    border-width: 1px;
+    border-color: root.tint.with-alpha(0.45);
+    HorizontalLayout {
+        padding: 8px;
+        spacing: 8px;
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: 12px;
+            wrap: TextWrap.word-wrap;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+        Pill {
+            text: root.dismiss-label;
+            clicked => { root.dismissed(); }
+        }
+    }
+}
+
+// One line of text the user types.
+export component Input inherits Rectangle {
+    in property <string> hint: "";
+    in property <bool> secret: false;
+    in-out property <string> value;
+    callback edited(string);
+    callback accepted(string);
+    height: 32px;
+    background: Theme.field;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Theme.hairline;
+    TextInput {
+        x: 8px;
+        y: 0;
+        width: parent.width - 16px;
+        height: parent.height;
+        text <=> root.value;
+        font-size: 12px;
+        color: Theme.text;
+        vertical-alignment: center;
+        input-type: root.secret ? InputType.password : InputType.text;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+    }
+    Text {
+        x: 9px;
+        y: 0;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.hint;
+        color: Theme.text-faint;
+        font-size: 12px;
+        visible: root.value == "";
+    }
+}
+
+// A setting that is on or off. The switch only draws what it is told; the
+// click is reported and the app decides.
+export component ToggleRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <bool> checked;
+    callback toggled;
+    spacing: 8px;
+    Text {
+        text: root.label;
+        font-size: 12px;
+        color: Theme.text-dim;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        wrap: TextWrap.word-wrap;
+    }
+    Rectangle {
+        width: 34px;
+        height: 20px;
+        border-radius: 10px;
+        background: root.checked ? Theme.accent : #ffffff26;
+        Rectangle {
+            x: root.checked ? 16px : 2px;
+            y: 2px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: #ffffff;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.toggled(); }
+        }
+    }
+}
+
+// One field of a form, with its label.
+export component FieldRow inherits VerticalLayout {
+    in property <string> id;
+    in property <string> label;
+    in property <bool> multiline: false;
+    in-out property <string> value;
+    callback edited(string, string);
+    spacing: 4px;
+    Text {
+        text: root.label;
+        font-size: 11px;
+        color: Theme.text-dim;
+    }
+    if (root.multiline) : Rectangle {
+        height: 84px;
+        background: Theme.field;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.hairline;
+        TextEdit {
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            x: 2px;
+            y: 2px;
+            text <=> root.value;
+            font-size: 12px;
+            wrap: TextWrap.word-wrap;
+            edited(text) => { root.edited(root.id, text); }
+        }
+    }
+    if (!root.multiline) : Input {
+        value <=> root.value;
+        edited(text) => { root.edited(root.id, text); }
+    }
+}
+
+// One key: its name, the key itself, whether its provider is switched on,
+// a button that tries it, and what the try found.
+export component KeyRowView inherits VerticalLayout {
+    in property <string> id;
+    in property <string> label;
+    in property <bool> speech;
+    in property <bool> enabled;
+    in property <string> status;
+    in property <bool> ok;
+    in property <bool> testing;
+    in-out property <string> value;
+    spacing: 4px;
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.label;
+            font-size: 12px;
+            font-weight: 600;
+            color: root.enabled ? Theme.text : Theme.text-faint;
+            vertical-alignment: center;
+            width: 92px;
+        }
+        Input {
+            horizontal-stretch: 1;
+            secret: true;
+            hint: "API key";
+            value <=> root.value;
+            edited(text) => { Ui.key-edited(root.id, text); }
+        }
+        if (!root.speech) : Pill {
+            text: root.enabled ? "On" : "Off";
+            active: root.enabled;
+            clicked => { Ui.provider-toggled(root.id); }
+        }
+        Pill {
+            text: root.testing ? "Testing…" : "Test";
+            disabled: root.testing;
+            clicked => { Ui.key-test(root.id); }
+        }
+    }
+    if (root.status != "") : Text {
+        text: root.status;
+        font-size: 11px;
+        color: root.ok ? Theme.good : Theme.text-dim;
+        wrap: TextWrap.word-wrap;
+    }
+}
+
+// One shortcut: what it does, and the keys it is bound to. The new binding
+// is registered when the user presses Enter.
+export component ShortcutRowView inherits HorizontalLayout {
+    in property <string> id;
+    in property <string> label;
+    in property <bool> taken;
+    in-out property <string> value;
+    spacing: 8px;
+    Text {
+        text: root.label;
+        font-size: 12px;
+        color: Theme.text;
+        vertical-alignment: center;
+        width: 150px;
+        wrap: TextWrap.word-wrap;
+    }
+    Input {
+        horizontal-stretch: 1;
+        hint: "CommandOrControl+Alt+E";
+        value <=> root.value;
+        accepted(text) => { Ui.shortcut-edited(root.id, text); }
+    }
+    Text {
+        text: root.taken ? "not active" : "";
+        font-size: 11px;
+        color: Theme.bad;
+        vertical-alignment: center;
+        width: 62px;
+    }
+}

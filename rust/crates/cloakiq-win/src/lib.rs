@@ -17,6 +17,14 @@
 //! playing (WASAPI loopback), and `socket` is the WebSocket the stream runs
 //! on. Their Windows calls are compiled on Windows only; what can be tested
 //! on any machine is.
+//!
+//! And `screen` takes the screenshot: the display nearest the cursor, as the
+//! Electron app does, which `cloakiq-core` then scales and encodes.
+//!
+//! Three more are about what the app notices and is told: `hotkeys` holds
+//! the shortcuts that work while another window has the focus, `tasklist`
+//! is the process listing the meeting detector reads, and `meetings` in
+//! `cloakiq-core` is the detector itself.
 
 use std::collections::{HashMap, HashSet};
 
@@ -28,6 +36,12 @@ pub mod http;
 
 #[cfg(windows)]
 pub mod socket;
+
+pub mod screen;
+
+pub mod hotkeys;
+
+pub mod tasklist;
 
 /// No exclusion.
 pub const WDA_NONE: u32 = 0x0000_0000;

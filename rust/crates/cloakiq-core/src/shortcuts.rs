@@ -143,7 +143,7 @@ pub const MOVE_STEP: i32 = 25;
 pub const RESIZE_STEP: i32 = 50;
 
 /// Moving and resizing the window, which cannot be rebound.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Fixed {
     MoveUp,
     MoveDown,

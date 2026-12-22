@@ -9,12 +9,12 @@ Electron app.
 
 | Crate | What it is | State |
 | --- | --- | --- |
-| `cloakiq-core` | Everything with no interface and no platform: the question detector, the prompts, the settings store and its import of the Electron store, the notes, the transcript export, the AI rules (the order providers are tried in, the stand-in model, the health memory, the measured speeds), the seven provider clients (what each is sent and how its answer is read), the fallback chain and the hedge, the model catalog, the shortcuts, the languages, JSON, audio framing and the timing of a live turn | Written and tested. No external dependency. |
+| `cloakiq-core` | Everything with no interface and no platform: the question detector, the prompts, the settings store and its import of the Electron store, the notes, the transcript export, the AI rules (the order providers are tried in, the stand-in model, the health memory, the measured speeds), the seven provider clients (what each is sent and how its answer is read), the fallback chain and the hedge, the model catalog, the shortcuts, the languages, JSON, audio framing, the timing of a live turn, the resume reader (what a model answers about a resume, and what is attached to a chat message) | Written and tested. No external dependency. |
 | `cloakiq-audio` | The speech stream: its parameters and URL, the reading of the engine's messages, the session itself and the audio graph between a capture and the session | Written and tested against a scripted socket. No external dependency. |
 | `cloakiq-win` | The Windows calls: capture exclusion and its read-back, the HTTP transport, the seal of the store, the capture of what the computer is playing, the WebSocket the speech stream runs on, the screenshot, the global hotkeys and the process listing the meeting detector reads | The capture policy is written and tested against a fake. HTTP (`http.rs`) and the WebSocket (`socket.rs`) are written on `winhttp.dll` and tested against local servers. The store's protector (`dpapi.rs`) is the Data Protection API behind a trait. The audio capture (`audio.rs`) is WASAPI loopback, the screenshot (`screen.rs`) is GDI, the hotkeys (`hotkeys.rs`) are `RegisterHotKey` on a thread of their own, and the listing (`tasklist.rs`) runs `tasklist` with no window. The Windows calls are compiled on Windows only; what each of them does with data is tested on any machine. |
 | `cloakiq-flow` | The app without its window: what it knows, what the interface and the shortcuts ask for, how an answer is asked for and shown, how a call is listened to, how a meeting is noticed and what is written to disk | Written and tested end to end against a stand-in for the network, the sound card, the screen and the disk. No external dependency. |
 | `cloakiq-cli` | The headless build (`cloakiq`) | `info`, `version`, `detect` and `help`. |
-| `cloakiq-app` | The interface, in Slint: the window around `cloakiq-flow`, and the one implementation of its `Platform` trait | A window with a status line, the About notice and a tray icon. `--selftest` applies capture exclusion to the real window and reads it back. The screens come with Milestone 3. |
+| `cloakiq-app` | The interface, in Slint: the window around `cloakiq-flow`, and the one implementation of its `Platform` trait | The window and its tray icon, with every screen of the Electron app: home, the interview, API and audio setup, the answer, the chat, the transcript, the history, Settings, the meeting prompt and About. `--selftest` applies capture exclusion to the real window and reads it back. It is built in CI and has not been run on a real screen in this workspace. |
 
 `cloakiq-core`, `cloakiq-audio`, `cloakiq-win`, `cloakiq-flow` and
 `cloakiq-cli` have no external dependency. `cloakiq-app` uses Slint 1.19.1,
@@ -43,13 +43,14 @@ the `rust-check` CI job, before cargo does.
 
 ## Checked against the TypeScript
 
-Seven parts of the core are ports of TypeScript that must not drift: the
+Nine parts of the core are ports of TypeScript that must not drift: the
 question detector, the prompts (with the notes and the transcript export),
 the reading of the Electron app's store, the rules that choose which AI
 provider answers, the provider clients with the chain that moves from
-one to the next, the meeting detector, and the tests of an API key. Each
-has a fixture that a script writes from the TypeScript, and a test that
-checks the Rust gives the same answer for every record in it.
+one to the next, the meeting detector, the tests of an API key, the way
+JavaScript reads Unicode, and the resume reader with the chat attachments.
+Each has a fixture that a script writes from the TypeScript, and a test
+that checks the Rust gives the same answer for every record in it.
 
 | Fixture (in `crates/cloakiq-core/tests/fixtures/`) | Written by | Checked by |
 | --- | --- | --- |
@@ -60,10 +61,12 @@ checks the Rust gives the same answer for every record in it.
 | `ai-stream-parity.jsonl` | `node scripts/gen-ai-stream-fixture.mjs` | `tests/ai_stream_parity.rs` |
 | `meetings-parity.jsonl` | `node scripts/gen-meetings-fixture.mjs` | `tests/meetings_parity.rs` |
 | `keys-parity.jsonl` | `node scripts/gen-keys-fixture.mjs` | `tests/keys_parity.rs` |
+| `unicode.jsonl` | `node scripts/gen-unicode-fixture.mjs` | `tests/unicode_parity.rs` |
+| `resume-parity.jsonl` | `node scripts/gen-resume-fixture.mjs` | `tests/resume_parity.rs` |
 
 Each script takes `--check`, which fails when the fixture on disk is out of
 date. Run a script again after changing the TypeScript it covers, and again
-after changing the Rust. `npm run check:fixtures` runs all seven checks, and
+after changing the Rust. `npm run check:fixtures` runs all nine checks, and
 so does CI.
 
 `cloakiq-core::meetings` is the port of `electron/meetingDetect.ts`: the
@@ -77,6 +80,10 @@ what the user is told. The two keys the Electron app tries through its main
 process (NVIDIA and Anthropic) are tried directly. What a network that fails
 says is the app's own wording: the TypeScript shows what the browser or Node
 said, which is "Failed to fetch" or a DNS error.
+
+`cloakiq-core::unicode` reads text the way JavaScript does: `normalize("NFKC")`, `\p{L}` and `\p{N}`, and `toLowerCase` for the scripts the app meets. `scripts/gen-unicode-table.py` writes the table it uses, and the fixture leaves out the characters Node 20 and Node 22 disagree about, so both write the same file.
+
+`cloakiq-core::resume` is the port of `src/lib/resume/*` and `src/lib/attachments.ts`: the answer a model gives about a resume becomes a profile (a tolerant JSON reader for answers that are fenced, quoted or cut off, the limits of each field, the merging into the form, the redaction of what is shown), the prompts, the choice of provider, and the files attached to a chat message.
 
 `cloakiq-core::detector` is the port of `src/lib/questionDetector.ts`: the
 same word lists (`detector_data.rs`), the same scores, the same reasons. The
@@ -105,8 +112,8 @@ and the socket itself against a small WebSocket server.
 | 0 | The workspace, the crates and the CI that builds them. Done. |
 | 1 | The question detector in Rust, checked against the TypeScript one. Done. |
 | 2 | The engine without an interface: the settings store, the AI providers with their fallback and health rules, the prompts, audio capture and the Deepgram stream, screen capture, hotkeys and stealth. Done. |
-| 3 | The interface in Slint: the overlay, the settings panels, notes, export, attachments and About. In progress: the window, the About notice and the tray icon exist, and the app behind them (`cloakiq-flow`) is written and tested; the screens and the Windows side of the platform come next. |
-| 4 | Parity: every feature of the Electron app has its Rust counterpart, both apps stand alone, and the Rust app imports the Electron store. |
+| 3 | The interface in Slint: the overlay, the settings panels, notes, export, attachments and About. Done: every screen is drawn in Slint and wired to `cloakiq-flow`, and `cloakiq-app` is the Windows side of the platform. |
+| 4 | Parity: every feature of the Electron app has its Rust counterpart, both apps stand alone, and the Rust app imports the Electron store. In progress: the resume reader and the chat attachments are ported and checked against the TypeScript; reading the file formats themselves, the resume card and the attach button come next. |
 | 5 | Packaging: the `.exe` artifacts of both apps and the release. |
 
 ## Decisions
@@ -176,7 +183,7 @@ and the socket itself against a small WebSocket server.
 
 ## What is not here yet
 
-- **The screens of the interface.**
+- **Reading a resume file.** The setup screen has the form the resume fills in; the card that reads a file into it, and the button that attaches a file to a chat message, come with the rest of Milestone 4.
 - **An installer.** The `rust-installer` CI job uploads a portable zip of the
   command-line build as `cloakiq-windows-installer-rust`. A real installer
   comes with the interface.

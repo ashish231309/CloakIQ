@@ -1100,3 +1100,58 @@ written so that it can be tested without Windows and without a window.
   on the unprivileged copy in `/tmp`.
 - **Not done yet.** The screens in Slint, the Windows implementation of the
   platform, and an installer.
+
+## The resume reader and chat attachments (milestone 4, in progress)
+
+Milestone 3 is finished: `85213de` drew every screen in Slint and wired it to
+`cloakiq-flow`, and CI built it. Milestone 4 gives the Rust app what the
+Electron app has and it has not. The first two features are the resume reader
+and the files attached to a chat message. The Electron files are the
+specification (`src/lib/resume/*`, `src/lib/attachments.ts`); they have no
+unit tests, so the fixture was written from them.
+
+- **What a model answers becomes a profile** (`resume/parse.rs`). A tolerant
+  JSON reader for answers that are fenced, wrapped in prose, written with
+  smart or single quotes, cut off or holding an unescaped quote; the aliases
+  of each key; the clean-up and the limit of each field; the two profile URLs;
+  the merging of an import into the form, which never overwrites what the user
+  typed; and the redaction of a provider's text before it is shown.
+- **The file's own text** (`resume/text.rs`). Which kind of file a name and
+  its first bytes stand for; the decoding of UTF-8, UTF-16 and Windows-1252
+  text; the clean-up of what a reader extracted; the test for text that can be
+  read; and the 30,000 character cap.
+- **The prompts and the provider planning** (`resume/prompt.rs`,
+  `resume/analyze.rs`). The three prompts, word for word. The choice of
+  provider, a time limit and a stop flag for each model call, the
+  page-by-page transcription of a scan, and one retry when the answer is
+  unusable. A failure is told apart from the provider's own message only, so
+  the hint to add a second API key is no longer shown for every failure when
+  one provider is configured.
+- **Chat attachments** (`attachments.rs`). The size in words, the 12,000
+  character cap that cuts at a word, and the blocks a file adds to a prompt.
+- **The regular expressions** (`regex.rs`) gained `find_all`, `replace_all`
+  and `split`.
+- **Checked against the TypeScript.** `scripts/gen-resume-fixture.mjs`
+  bundles the TypeScript with esbuild and writes 1,428 records of 23 kinds to
+  `rust/crates/cloakiq-core/tests/fixtures/resume-parity.jsonl`;
+  `tests/resume_parity.rs` checks the Rust against every one of them. The
+  script joins `npm run check:fixtures`.
+- **Node 20 and windows-1252.** The first CI run of this work
+  (run 51023653116, commit `c1b5fe2`) failed at `npm run check:fixtures`: the
+  Rust job passed, and the fixture was out of date under the runner's Node 20.
+  Node 20 decodes the label `windows-1252` as Latin-1, so a smart quote comes
+  out as the invisible U+0093, where Chromium (and Node 22) give U+201C. The
+  generator now applies the Encoding Standard's table itself, which is what
+  the Electron app has, and the fixture is the same on Node 20.20.2 and
+  Node 22.22.3. The fixture file did not change.
+
+| Check | Result |
+| --- | --- |
+| `cargo test --workspace` | pass (the core's 247 unit tests and 10 resume parity tests among them) |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `cargo fmt --all --check` | clean |
+| `npm run check:fixtures` | nine fixtures up to date, on Node 20.20.2 and Node 22.22.3 |
+
+- **Not done yet.** Reading the file formats themselves (DOCX, PDF and
+  images), the resume card in the setup screen, and the button that attaches
+  a file to a chat message.

@@ -58,12 +58,44 @@ const check = process.argv.includes("--check");
 // decodeText and capText are private to extract.ts; the plugin exports them.
 // The file readers (pdf.js, mammoth, JSZip) are loaded when a file is read,
 // and no file is read here, so they stay outside the bundle.
+//
+// The plugin also gives the module the windows-1252 table of the Encoding
+// Standard, which is the one Chromium uses and so the one the Electron app
+// has. Node 20 decodes the label "windows-1252" as Latin-1 instead: a smart
+// quote (0x93) comes out as the invisible U+0093 rather than U+201C. The
+// fixture records what the Electron app answers, so the table is applied
+// here and the fixture is the same on every Node. (The table leaves the five
+// bytes that are controls in both, 0x81, 0x8d, 0x8f, 0x90 and 0x9d, alone.)
+const WINDOWS_1252 = [
+  0x20ac, 0x81, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0x8d, 0x17d, 0x8f,
+  0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0x9d, 0x17e, 0x178,
+];
+const WINDOWS_1252_DECODER = `
+const __TextDecoder = globalThis.TextDecoder; // not TextDecoder: the class below shadows the global
+const __WINDOWS_1252 = ${JSON.stringify(WINDOWS_1252)};
+class TextDecoder extends __TextDecoder {
+  constructor(label, options) {
+    super(label, options);
+    this.windows1252 = label === "windows-1252";
+  }
+  decode(input, options) {
+    const text = super.decode(input, options);
+    if (!this.windows1252) return text;
+    let out = "";
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      out += c >= 0x80 && c <= 0x9f ? String.fromCharCode(__WINDOWS_1252[c - 0x80]) : text[i];
+    }
+    return out;
+  }
+}
+`;
 const outDir = mkdtempSync(join(tmpdir(), "cloakiq-fixture-"));
 const exportPrivates = {
   name: "export-the-private-helpers",
   setup(b) {
     b.onLoad({ filter: /resume[\\/]extract\.ts$/ }, (args) => ({
-      contents: `${readFileSync(args.path, "utf8")}\nexport { capText, decodeText };\n`,
+      contents: `${WINDOWS_1252_DECODER}${readFileSync(args.path, "utf8")}\nexport { capText, decodeText };\n`,
       loader: "ts",
     }));
   },

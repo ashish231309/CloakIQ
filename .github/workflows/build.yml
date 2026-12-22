@@ -225,8 +225,8 @@ jobs:
         working-directory: rust
         run: cargo build --release --workspace
 
-      # Milestone 0 has no installer: the artifact is a portable zip of the
-      # command-line build. The installer comes with the interface.
+      # There is no installer yet: the artifact is a portable zip of the
+      # command-line build. The installer comes with the packaging milestone.
       - name: Package the portable build
         shell: pwsh
         run: |

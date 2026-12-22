@@ -15,6 +15,7 @@ pub mod hedge;
 pub mod image;
 pub mod json;
 pub mod languages;
+pub mod meetings;
 pub mod notes;
 pub mod pcm;
 pub mod prompts;

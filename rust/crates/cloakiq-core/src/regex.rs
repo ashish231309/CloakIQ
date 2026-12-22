@@ -7,6 +7,7 @@
 //!
 //! - literals, `.`, `^`, `$` and `\b`
 //! - classes such as `[a-z]`, `[^.?!]` and `[\w']`, and the escapes `\w`, `\d`, `\s`
+//!   with their negations `\W`, `\D`, `\S`
 //! - groups `( ... )` and `(?: ... )`, and alternation with `|`
 //! - `*`, `+`, `?`, `{n}`, `{n,}` and `{n,m}`, each with an optional `?` to
 //!   make it lazy
@@ -74,6 +75,9 @@ enum ClassItem {
     Word,
     Digit,
     Space,
+    NotWord,
+    NotDigit,
+    NotSpace,
 }
 
 impl Regex {
@@ -213,6 +217,9 @@ impl Class {
             ClassItem::Word => c.is_ascii_alphanumeric() || c == '_',
             ClassItem::Digit => c.is_ascii_digit(),
             ClassItem::Space => is_space(c),
+            ClassItem::NotWord => !(c.is_ascii_alphanumeric() || c == '_'),
+            ClassItem::NotDigit => !c.is_ascii_digit(),
+            ClassItem::NotSpace => !is_space(c),
         });
         hit != self.negated
     }
@@ -255,6 +262,9 @@ enum Escape {
     Word,
     Digit,
     Space,
+    NotWord,
+    NotDigit,
+    NotSpace,
     Boundary,
 }
 
@@ -337,6 +347,9 @@ impl Parser {
                 Escape::Word => Ok(Node::Class(single(ClassItem::Word))),
                 Escape::Digit => Ok(Node::Class(single(ClassItem::Digit))),
                 Escape::Space => Ok(Node::Class(single(ClassItem::Space))),
+                Escape::NotWord => Ok(Node::Class(single(ClassItem::NotWord))),
+                Escape::NotDigit => Ok(Node::Class(single(ClassItem::NotDigit))),
+                Escape::NotSpace => Ok(Node::Class(single(ClassItem::NotSpace))),
             },
             '*' | '+' | '?' => Err(self.error("nothing to repeat")),
             c => Ok(Node::Char(c)),
@@ -352,6 +365,9 @@ impl Parser {
             'w' => Escape::Word,
             'd' => Escape::Digit,
             's' => Escape::Space,
+            'W' => Escape::NotWord,
+            'D' => Escape::NotDigit,
+            'S' => Escape::NotSpace,
             'n' => Escape::Char('\n'),
             'r' => Escape::Char('\r'),
             't' => Escape::Char('\t'),
@@ -414,6 +430,9 @@ impl Parser {
             Escape::Word => ClassItem::Word,
             Escape::Digit => ClassItem::Digit,
             Escape::Space => ClassItem::Space,
+            Escape::NotWord => ClassItem::NotWord,
+            Escape::NotDigit => ClassItem::NotDigit,
+            Escape::NotSpace => ClassItem::NotSpace,
             Escape::Boundary => return Err(self.error("\\b is not allowed in a class")),
         })
     }
@@ -537,6 +556,28 @@ mod tests {
         assert!(!matches("\\bcat\\b", "concatenate"));
         assert!(matches("\\bcat", "cat"));
         assert!(!matches("cat\\b", "cats"));
+    }
+
+    #[test]
+    fn the_negated_escapes_are_what_is_left_over() {
+        assert!(matches("\\S", "a"));
+        assert!(!matches("\\S", " "));
+        assert!(!matches("\\S", "\u{a0}"));
+        assert!(matches("\\D", "a"));
+        assert!(!matches("\\D", "7"));
+        assert!(matches("\\W", "-"));
+        assert!(!matches("\\W", "_"));
+        // What is a word is ASCII only, so anything else is not one.
+        assert!(matches("\\W", "é"));
+        // In a class they are two sets side by side, and `[\s\S]` is
+        // everything, line ends included.
+        assert!(matches("a[\\s\\S]b", "a\nb"));
+        assert!(matches("a[\\s\\S]b", "a b"));
+        assert!(matches("[\\D]+", "12a34"));
+        assert!(matches("[\\w\\W]+", "a-b"));
+        // The flag does not change what is not a word, a digit or a space.
+        assert!(matches_i("\\W", "É"));
+        assert!(matches_i("\\S", "É"));
     }
 
     #[test]

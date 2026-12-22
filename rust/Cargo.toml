@@ -5,6 +5,7 @@ members = [
     "crates/cloakiq-audio",
     "crates/cloakiq-cli",
     "crates/cloakiq-core",
+    "crates/cloakiq-flow",
     "crates/cloakiq-win",
 ]
 

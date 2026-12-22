@@ -12,12 +12,13 @@ Electron app.
 | `cloakiq-core` | Everything with no interface and no platform: the question detector, the prompts, the settings store and its import of the Electron store, the notes, the transcript export, the AI rules (the order providers are tried in, the stand-in model, the health memory, the measured speeds), the seven provider clients (what each is sent and how its answer is read), the fallback chain and the hedge, the model catalog, the shortcuts, the languages, JSON, audio framing and the timing of a live turn | Written and tested. No external dependency. |
 | `cloakiq-audio` | The speech stream: its parameters and URL, the reading of the engine's messages, the session itself and the audio graph between a capture and the session | Written and tested against a scripted socket. No external dependency. |
 | `cloakiq-win` | The Windows calls: capture exclusion and its read-back, the HTTP transport, the seal of the store, the capture of what the computer is playing, the WebSocket the speech stream runs on, the screenshot, the global hotkeys and the process listing the meeting detector reads | The capture policy is written and tested against a fake. HTTP (`http.rs`) and the WebSocket (`socket.rs`) are written on `winhttp.dll` and tested against local servers. The store's protector (`dpapi.rs`) is the Data Protection API behind a trait. The audio capture (`audio.rs`) is WASAPI loopback, the screenshot (`screen.rs`) is GDI, the hotkeys (`hotkeys.rs`) are `RegisterHotKey` on a thread of their own, and the listing (`tasklist.rs`) runs `tasklist` with no window. The Windows calls are compiled on Windows only; what each of them does with data is tested on any machine. |
+| `cloakiq-flow` | The app without its window: what it knows, what the interface and the shortcuts ask for, how an answer is asked for and shown, how a call is listened to, how a meeting is noticed and what is written to disk | Written and tested end to end against a stand-in for the network, the sound card, the screen and the disk. No external dependency. |
 | `cloakiq-cli` | The headless build (`cloakiq`) | `info`, `version`, `detect` and `help`. |
-| `cloakiq-app` | The interface, in Slint | A window with a status line, the About notice and a tray icon. `--selftest` applies capture exclusion to the real window and reads it back. The screens come with Milestone 3. |
+| `cloakiq-app` | The interface, in Slint: the window around `cloakiq-flow`, and the one implementation of its `Platform` trait | A window with a status line, the About notice and a tray icon. `--selftest` applies capture exclusion to the real window and reads it back. The screens come with Milestone 3. |
 
-`cloakiq-core`, `cloakiq-audio`, `cloakiq-win` and `cloakiq-cli` have no
-external dependency. `cloakiq-app` uses Slint 1.19.1, and
-`raw-window-handle` to reach the window. `Cargo.lock` is committed all the
+`cloakiq-core`, `cloakiq-audio`, `cloakiq-win`, `cloakiq-flow` and
+`cloakiq-cli` have no external dependency. `cloakiq-app` uses Slint 1.19.1,
+and `raw-window-handle` to reach the window. `Cargo.lock` is committed all the
 same: the workspace ships binaries, and the lock file keeps every build on
 the same dependency graph. CI republishes it as a build annotation whenever
 cargo changes it.
@@ -104,7 +105,7 @@ and the socket itself against a small WebSocket server.
 | 0 | The workspace, the crates and the CI that builds them. Done. |
 | 1 | The question detector in Rust, checked against the TypeScript one. Done. |
 | 2 | The engine without an interface: the settings store, the AI providers with their fallback and health rules, the prompts, audio capture and the Deepgram stream, screen capture, hotkeys and stealth. Done. |
-| 3 | The interface in Slint: the overlay, the settings panels, notes, export, attachments and About. In progress: the window, the About notice and the tray icon exist; the screens come next, on the engine that is finished. |
+| 3 | The interface in Slint: the overlay, the settings panels, notes, export, attachments and About. In progress: the window, the About notice and the tray icon exist, and the app behind them (`cloakiq-flow`) is written and tested; the screens and the Windows side of the platform come next. |
 | 4 | Parity: every feature of the Electron app has its Rust counterpart, both apps stand alone, and the Rust app imports the Electron store. |
 | 5 | Packaging: the `.exe` artifacts of both apps and the release. |
 

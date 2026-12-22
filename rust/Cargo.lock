@@ -715,7 +715,9 @@ dependencies = [
 name = "cloakiq-app"
 version = "4.1.0"
 dependencies = [
+ "cloakiq-audio",
  "cloakiq-core",
+ "cloakiq-flow",
  "cloakiq-win",
  "raw-window-handle",
  "slint",
@@ -740,6 +742,15 @@ dependencies = [
 [[package]]
 name = "cloakiq-core"
 version = "4.1.0"
+
+[[package]]
+name = "cloakiq-flow"
+version = "4.1.0"
+dependencies = [
+ "cloakiq-audio",
+ "cloakiq-core",
+ "cloakiq-win",
+]
 
 [[package]]
 name = "cloakiq-win"

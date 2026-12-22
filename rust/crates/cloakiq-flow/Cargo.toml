@@ -1,0 +1,12 @@
+[package]
+name = "cloakiq-flow"
+description = "The CloakIQ app without its window: its state, its answers, the live turn, the meetings and the store."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cloakiq-audio = { path = "../cloakiq-audio" }
+cloakiq-core = { path = "../cloakiq-core" }
+cloakiq-win = { path = "../cloakiq-win" }

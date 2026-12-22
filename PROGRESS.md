@@ -1051,3 +1051,52 @@ of Milestone 2 is complete, and the screens of the interface come next.
   `cloakiq-win`. The GDI capture, the hotkey thread, `tasklist` itself and
   a GET with no body are tested on Windows, by the `rust-check` job.
 - **Not done yet.** The screens of the interface and an installer.
+
+## The app without its window (milestone 3, in progress)
+
+Milestone 2 delivered the engine: every part of the app that has no
+interface. What was missing was the thing that holds the parts together and
+decides what the user sees. That is the new crate `cloakiq-flow`, and it is
+written so that it can be tested without Windows and without a window.
+
+- **One state, one lock.** `state.rs` holds everything the interface draws
+  (the screen, the settings, the pages of answers, the chat, the live line,
+  the transcript, the meeting prompt, the notes, the detector log). The
+  workers change it and the interface reads it. `app.rs` is the handle every
+  caller holds: the interface calls it from the window's thread, the
+  shortcuts from theirs, and it hands everything that waits (a provider, the
+  speech engine, a process listing) to a thread of its own.
+- **The machine is a trait.** The network, the speech socket, the seal of the
+  store, the folders, the screenshot, the capture of the sound card, the
+  clock and the registration of shortcuts are one trait, `Platform`. The app
+  is written against it; `cloakiq-app` will be the one place that calls
+  Windows.
+- **Answers** (`answers.rs`) follow `src/pages/Home.tsx`: one request writes
+  into one page, a newer request takes over from the one before it, live and
+  screen answers may be hedged while chat and follow-ups never are, the last
+  four exchanges go with every request, 600 / 1400 / 700 / 2048 tokens for
+  live / screen / follow-up / chat, and an answer nobody asked for takes the
+  view only when the user is on the newest page and has not touched anything
+  for two seconds.
+- **The live turn** (`live.rs`) is the React effect of the Electron app as a
+  loop: it watches what the speech engine says, feeds the `TurnTracker` of
+  the core, shows a question on a page of its own while it is still being
+  formed, and asks for the answer when it is due. A dropped connection takes
+  that page down, as it does in the Electron app.
+- **The rest.** `meetings.rs` turns the meeting detector's changes into the
+  prompt (or straight into listening, when the user chose that).
+  `persist.rs` reads and writes the store and imports the Electron app's file
+  without ever writing it. `format.rs` turns what a model wrote into the
+  blocks the interface draws.
+- **How it was checked here.** `tests/flow.rs` drives the app the way the
+  interface and the shortcuts do, on a machine made of test doubles: a
+  scripted network, a scripted speech engine, a fake sound card, a fake
+  screen and a temporary folder. Fifteen tests cover a question that was
+  heard and answered, a screenshot, a newer answer taking over, a failure,
+  the chat, the call saved with its notes and reloaded from the store, the
+  transcript export, a key test, a rebound shortcut, the import of the
+  Electron store, the meeting prompt, and automatic answers switched off.
+  Eleven more test the state and the formatting. Format and clippy are clean
+  on the unprivileged copy in `/tmp`.
+- **Not done yet.** The screens in Slint, the Windows implementation of the
+  platform, and an installer.

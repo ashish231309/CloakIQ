@@ -823,7 +823,10 @@ The provider clients now have something to send their requests over:
   that cover them: a wait that ignores the stop flag (3 tests fail), a wait
   that ignores the deadline (1), a read that goes on after the caller has had
   enough (1), and a read that asks for the whole buffer (the 3 that failed on
-  Windows). Format and clippy are clean with the Windows calls in place.
+  Windows). Format and clippy are clean on the Windows run in CI. (This
+  machine cannot compile the Windows calls: the check that was meant to do
+  so was passing no `--cfg windows` to the compiler, as the next section
+  explains.)
 - **Not done yet.** Audio capture and the Deepgram socket, screen capture,
   the global hotkeys, the DPAPI protector of the store, the screens of the
   interface and an installer.
@@ -852,11 +855,10 @@ the real one, `cloakiq-win/src/dpapi.rs`.
   calls: the round trip (the text is not in the blob), two blobs of the same
   text differing, a blob that was changed, a blob sealed with another value,
   and the store itself saved and loaded through Windows.
-- **How it was checked here.** On the unprivileged copy in `/tmp`: format
-  and clippy clean with the Windows calls compiled in, and the five tests
-  that run anywhere pass (24 in the crate with the HTTP tests, against the
-  stand-in for WinHTTP). The five that need Windows are for the first CI run
-  on Windows.
+- **How it was checked here.** On the unprivileged copy in `/tmp`: the five
+  tests that run anywhere pass (24 in the crate with the HTTP tests, against
+  the stand-in for WinHTTP). Format and clippy are clean on the Windows run
+  in CI, which is where the Windows calls are compiled.
 - **Not done yet.** Audio capture and the Deepgram socket, screen capture,
   the global hotkeys, the screens of the interface and an installer.
 
@@ -937,6 +939,18 @@ and are tested here, and two that call Windows.
   seven arguments; it takes eight, the last being the context value. The
   tests could not show it, because the stand-in for WinHTTP had the same
   signature. It is fixed, and the stand-in now takes the eighth argument too.
+- **What the first Windows run caught.** It did not get as far as a test:
+  the crate did not compile. Six errors, all in code that only Windows
+  builds: a vtable read as a pointer to the table instead of the table, two
+  values declared inside a block and used after it, an associated function
+  called without its type, the new module's `WinHttpOpenRequest` missing
+  its eighth argument, and two clippy lints. None of it had been caught
+  here, because the check that was meant to compile the Windows-only code on
+  this machine was not doing so: the wrapper that runs the toolchain clears
+  the environment, `RUSTFLAGS` with it, so `--cfg windows` never reached
+  the compiler. The wrapper now passes it through, the compiler is told to
+  accept the flag, and a deliberate mistake in Windows-only code was put in
+  to confirm that the check fails on it.
 - **How it was checked here.** On the unprivileged copy in `/tmp`: format
   clean, clippy clean with the Windows calls compiled in, 220 tests in the
   workspace, and 46 in `cloakiq-win` with the stand-in for WinHTTP. Three

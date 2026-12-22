@@ -377,7 +377,8 @@ mod wasapi {
     ///
     /// `object` must be a live object whose first field is a `T`.
     unsafe fn vtable<T>(object: Handle) -> &'static T {
-        &*(object as *const *const T)
+        let table = *(object as *const *const T);
+        &*table
     }
 
     /// Gives an interface back.
@@ -387,7 +388,7 @@ mod wasapi {
     /// `object` must be an interface this app owns, and not used again.
     unsafe fn release(object: Handle) {
         if !object.is_null() {
-            ((*vtable::<IUnknownVtbl>(object)).release)(object);
+            (vtable::<IUnknownVtbl>(object).release)(object);
         }
     }
 
@@ -466,6 +467,9 @@ mod wasapi {
                 capture: null_mut(),
                 event: null_mut(),
             };
+            // What the unsafe block below finds out.
+            let format;
+            let event_driven;
             // SAFETY: the identifiers are constants, every out parameter
             // points at a local that outlives the call, and every handle is
             // released by `Owned` unless it is handed to the capture.
@@ -493,7 +497,7 @@ mod wasapi {
                         hr,
                     ));
                 }
-                owned.client = activate(owned.device)?;
+                owned.client = Self::activate(owned.device)?;
                 let mut wave = null_mut();
                 let hr = (vtable::<IAudioClientVtbl>(owned.client).get_mix_format)(
                     owned.client,
@@ -513,9 +517,9 @@ mod wasapi {
                 } else {
                     WAVE_FORMAT_EX_BYTES
                 };
-                let format =
+                let parsed =
                     Format::from_wave_format(std::slice::from_raw_parts(wave as *const u8, length));
-                let format = match format {
+                format = match parsed {
                     Some(format) => format,
                     None => {
                         CoTaskMemFree(wave);
@@ -543,11 +547,11 @@ mod wasapi {
                 // Not every device signals a loopback stream. Without the
                 // event the capture is polled instead, and a client that
                 // was initialised wrongly is replaced rather than reused.
-                let event_driven = hr >= 0;
+                event_driven = hr >= 0;
                 if !event_driven {
                     release(owned.client);
                     owned.client = null_mut();
-                    owned.client = activate(owned.device)?;
+                    owned.client = Self::activate(owned.device)?;
                     hr = initialize(owned.client, AUDCLNT_STREAMFLAGS_LOOPBACK);
                 }
                 CoTaskMemFree(wave);

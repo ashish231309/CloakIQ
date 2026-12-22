@@ -99,6 +99,7 @@ extern "system" {
         referrer: *const u16,
         accept_types: *const *const u16,
         flags: u32,
+        context: usize,
     ) -> Handle;
     fn WinHttpSetOption(
         handle: Handle,
@@ -960,10 +961,10 @@ mod tests {
             message.push(0);
         }
         message.extend_from_slice(&bits.to_be_bytes());
-        for chunk in message.chunks_exact(64) {
+        for chunk in message.as_chunks::<64>().0 {
             let mut words = [0u32; 80];
-            for (at, word) in chunk.chunks_exact(4).enumerate() {
-                words[at] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+            for (at, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
+                words[at] = u32::from_be_bytes(*word);
             }
             for at in 16..80 {
                 words[at] = (words[at - 3] ^ words[at - 8] ^ words[at - 14] ^ words[at - 16])

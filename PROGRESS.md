@@ -966,3 +966,88 @@ and are tested here, and two that call Windows.
   DPAPI tests run against the real Data Protection API.
 - **Not done yet.** Screen capture, the global hotkeys, the screens of the
   interface and an installer.
+
+## Screen capture, hotkeys, meeting detection and key tests (milestone 2, finished)
+
+The last pieces of the engine that have no interface: what the app sees,
+what it is told, and how it learns that a key works. With them the engine
+of Milestone 2 is complete, and the screens of the interface come next.
+
+- **The screenshot** (`cloakiq-core/src/image.rs`, `cloakiq-win/src/screen.rs`).
+  `screen.rs` copies the display nearest the cursor with GDI, which is the
+  display `desktopCapturer` picks in the Electron app, and `image.rs` makes
+  of it what the AI gets: at most 1600 pixels wide, JPEG at quality 82, as a
+  `data:image/jpeg;base64,` URL. The scaling is a separable triangle-weighted
+  average, so a thin line is not lost between samples. The encoder is checked
+  against Pillow, which is not a dependency of the project: on a screen-like
+  picture the two are on par (mean error 1.8 against 3.4 at 64×48, 2.1
+  against 2.5 at 160×90). `jpeg_size` reads the size back out of the bytes,
+  which is how the tests know what was encoded. The app's own window is not
+  in the picture: the capture exclusion leaves it out, as it does for the
+  Electron app.
+- **The global hotkeys** (`cloakiq-win/src/hotkeys.rs`). Nineteen keys, in
+  the order the Electron app registers them: the eight actions, the three
+  older aliases, and the eight that move and resize the window. Windows
+  gives a hot key to the thread that registered it and to no window, so a
+  thread of their own registers them and listens. A key another program
+  holds is left out and named in the report, which is what the settings
+  screen shows; the rest are registered all the same. Holding a key down
+  counts once (`MOD_NOREPEAT`), as in Electron. What the plan is, and which
+  keys fail and why (not an accelerator, a duplicate of an earlier key, or
+  Windows refusing with its code), is plain data and tested anywhere; the
+  thread, the loop and the real calls are tested on Windows.
+- **Meeting detection** (`cloakiq-core/src/meetings.rs`,
+  `cloakiq-win/src/tasklist.rs`). The port of `electron/meetingDetect.ts`:
+  the eight rules, the reading of `tasklist /FO CSV /V /NH`, and a detector
+  that polls every five seconds and reports only changes. A listing runs on
+  a thread of its own and has four seconds, so one that hangs cannot hold
+  up the caller, and polls never overlap.
+  `scripts/gen-meetings-fixture.mjs` writes 108 records (the rules, 23
+  listings and 84 sets of rows, in which 272 apps are found), and
+  `tests/meetings_parity.rs` compares every one. `tasklist.rs` runs the
+  program with no console window (`CREATE_NO_WINDOW`), reads at most 8 MiB
+  and stops it after four seconds, as the Electron app's `execFile` options
+  do. The regular-expression engine gained `\W`, `\D` and `\S`, which the
+  Teams rule needs for `[\s\S]`.
+- **Key tests** (`cloakiq-core/src/keys.rs`). The port of `testApiKey` in
+  `src/pages/ApiSetupPage.tsx`: what each of the eight keys is tried with
+  (a one-token answer, a listing of models, or a second of silence for the
+  speech key), what the user is told, and how long the test may take (10 s,
+  15 s for NVIDIA, 30 s for Anthropic). The two keys the Electron app tries
+  through its main process are tried directly. A request body is bytes now
+  (`HttpRequest.body`), because the speech key is tried with a sound file.
+  `scripts/gen-keys-fixture.mjs` takes the function from the page as it
+  stands, runs it against a network that is replaced, and writes 322
+  records; `tests/keys_parity.rs` compares every request (method, address,
+  headers, body) and every answer.
+- **What the fixtures caught.** The keys fixture showed that the page's
+  `message` is not always text: a provider whose error message is a number
+  gets a number back, which the Rust shows as text. It also pins the
+  25-character rule of the Gemini message to JavaScript's way of counting
+  (an emoji is two), which the Rust does with `text::utf16_len`. The
+  meeting rules and the listing reader matched on the first run.
+- **The fixture checks run in CI.** `npm run check:fixtures` runs the
+  `--check` of all seven fixture scripts, and the `check` job of both
+  workflows runs it, so a fixture that no longer matches its TypeScript
+  fails the build instead of checking nothing.
+- **Mistakes on the way.** A local variable was given the name of the
+  function it was called from (`rules`, `listing`, `frame`), three times,
+  which does not compile. `Hotkeys::update` handed an `Arc` of the handler
+  to a parameter that wants a closure; it calls the constructor that takes
+  the `Arc`. A test expected a rebound action to lose its key to the fixed
+  key that shares it; actions are registered first, so the fixed key is the
+  one left out. And a patch made only to the scratch copy in `/tmp` (the
+  `std::os::windows` call, which cannot be compiled on Linux even with
+  `--cfg windows`) was copied back to the repository by the step that
+  brings formatted files back, because the scratch copy had not been
+  re-synchronised first: `tasklist` lost its `CREATE_NO_WINDOW` flag for a
+  while. It is restored, and the scratch copy is now synchronised before
+  every format.
+- **How it was checked here.** On the unprivileged copy in `/tmp`: format
+  clean, clippy clean (also with the Windows calls compiled in, by passing
+  `--cfg windows`; the one call that needs a Windows standard library is
+  left out of that run and compiled by CI), 201 tests in `cloakiq-core`,
+  2 + 2 + 1 + 2 + 4 + 2 + 3 parity tests, 34 in `cloakiq-audio` and 35 in
+  `cloakiq-win`. The GDI capture, the hotkey thread, `tasklist` itself and
+  a GET with no body are tested on Windows, by the `rust-check` job.
+- **Not done yet.** The screens of the interface and an installer.

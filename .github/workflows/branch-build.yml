@@ -42,6 +42,11 @@ jobs:
 
       - run: npm test
 
+      # The Rust code is checked against fixtures written from the
+      # TypeScript; a fixture that no longer matches its TypeScript would
+      # check nothing.
+      - run: npm run check:fixtures
+
       - run: npm run build
 
       # The same markers scripts/check-stealth.mjs looks for: the overlay must

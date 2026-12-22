@@ -11,7 +11,7 @@ Electron app.
 | --- | --- | --- |
 | `cloakiq-core` | Everything with no interface and no platform: the question detector, the prompts, the settings store and its import of the Electron store, the notes, the transcript export, the AI rules (the order providers are tried in, the stand-in model, the health memory, the measured speeds), the seven provider clients (what each is sent and how its answer is read), the fallback chain and the hedge, the model catalog, the shortcuts, the languages, JSON, audio framing and the timing of a live turn | Written and tested. No external dependency. |
 | `cloakiq-audio` | The speech stream: its parameters and URL, the reading of the engine's messages, the session itself and the audio graph between a capture and the session | Written and tested against a scripted socket. No external dependency. |
-| `cloakiq-win` | The Windows calls: capture exclusion and its read-back, the HTTP transport, the seal of the store, the capture of what the computer is playing and the WebSocket the speech stream runs on | The capture policy is written and tested against a fake. HTTP (`http.rs`) and the WebSocket (`socket.rs`) are written on `winhttp.dll` and tested against local servers. The store's protector (`dpapi.rs`) is the Data Protection API behind a trait. The audio capture (`audio.rs`) is WASAPI loopback. The Windows calls are compiled on Windows only. |
+| `cloakiq-win` | The Windows calls: capture exclusion and its read-back, the HTTP transport, the seal of the store, the capture of what the computer is playing, the WebSocket the speech stream runs on, the screenshot, the global hotkeys and the process listing the meeting detector reads | The capture policy is written and tested against a fake. HTTP (`http.rs`) and the WebSocket (`socket.rs`) are written on `winhttp.dll` and tested against local servers. The store's protector (`dpapi.rs`) is the Data Protection API behind a trait. The audio capture (`audio.rs`) is WASAPI loopback, the screenshot (`screen.rs`) is GDI, the hotkeys (`hotkeys.rs`) are `RegisterHotKey` on a thread of their own, and the listing (`tasklist.rs`) runs `tasklist` with no window. The Windows calls are compiled on Windows only; what each of them does with data is tested on any machine. |
 | `cloakiq-cli` | The headless build (`cloakiq`) | `info`, `version`, `detect` and `help`. |
 | `cloakiq-app` | The interface, in Slint | A window with a status line, the About notice and a tray icon. `--selftest` applies capture exclusion to the real window and reads it back. The screens come with Milestone 3. |
 
@@ -42,13 +42,13 @@ the `rust-check` CI job, before cargo does.
 
 ## Checked against the TypeScript
 
-Five parts of the core are ports of TypeScript that must not drift: the
+Seven parts of the core are ports of TypeScript that must not drift: the
 question detector, the prompts (with the notes and the transcript export),
 the reading of the Electron app's store, the rules that choose which AI
-provider answers, and the provider clients with the chain that moves from
-one to the next. Each has a fixture that a script writes from the
-TypeScript, and a test that checks the Rust gives the same answer for every
-record in it.
+provider answers, the provider clients with the chain that moves from
+one to the next, the meeting detector, and the tests of an API key. Each
+has a fixture that a script writes from the TypeScript, and a test that
+checks the Rust gives the same answer for every record in it.
 
 | Fixture (in `crates/cloakiq-core/tests/fixtures/`) | Written by | Checked by |
 | --- | --- | --- |
@@ -57,10 +57,25 @@ record in it.
 | `electron-store.jsonl` | `node scripts/gen-store-fixture.mjs` | `tests/store_parity.rs` |
 | `ai-parity.jsonl` | `node scripts/gen-ai-fixture.mjs` | `tests/ai_parity.rs` |
 | `ai-stream-parity.jsonl` | `node scripts/gen-ai-stream-fixture.mjs` | `tests/ai_stream_parity.rs` |
+| `meetings-parity.jsonl` | `node scripts/gen-meetings-fixture.mjs` | `tests/meetings_parity.rs` |
+| `keys-parity.jsonl` | `node scripts/gen-keys-fixture.mjs` | `tests/keys_parity.rs` |
 
 Each script takes `--check`, which fails when the fixture on disk is out of
 date. Run a script again after changing the TypeScript it covers, and again
-after changing the Rust.
+after changing the Rust. `npm run check:fixtures` runs all seven checks, and
+so does CI.
+
+`cloakiq-core::meetings` is the port of `electron/meetingDetect.ts`: the
+rules, the reading of `tasklist /FO CSV /V /NH`, and a detector that polls
+every five seconds and reports only changes. What the listing is on Windows
+is `cloakiq-win::tasklist`.
+
+`cloakiq-core::keys` is the port of `testApiKey` in
+`src/pages/ApiSetupPage.tsx`: what each of the eight keys is tried with, and
+what the user is told. The two keys the Electron app tries through its main
+process (NVIDIA and Anthropic) are tried directly. What a network that fails
+says is the app's own wording: the TypeScript shows what the browser or Node
+said, which is "Failed to fetch" or a DNS error.
 
 `cloakiq-core::detector` is the port of `src/lib/questionDetector.ts`: the
 same word lists (`detector_data.rs`), the same scores, the same reasons. The
@@ -88,8 +103,8 @@ and the socket itself against a small WebSocket server.
 | --- | --- |
 | 0 | The workspace, the crates and the CI that builds them. Done. |
 | 1 | The question detector in Rust, checked against the TypeScript one. Done. |
-| 2 | The engine without an interface: the settings store, the AI providers with their fallback and health rules, the prompts, audio capture and the Deepgram stream, screen capture, hotkeys and stealth. In progress: the store and its import, the prompts, the notes, the export, the AI rules, the provider clients with the fallback chain and the hedge, the model catalog, the shortcuts, the languages, the network transport, the store's seal, the audio capture and the speech stream are written and checked. Screen capture and hotkeys are next. |
-| 3 | The interface in Slint: the overlay, the settings panels, notes, export, attachments and About. |
+| 2 | The engine without an interface: the settings store, the AI providers with their fallback and health rules, the prompts, audio capture and the Deepgram stream, screen capture, hotkeys and stealth. Done. |
+| 3 | The interface in Slint: the overlay, the settings panels, notes, export, attachments and About. In progress: the window, the About notice and the tray icon exist; the screens come next, on the engine that is finished. |
 | 4 | Parity: every feature of the Electron app has its Rust counterpart, both apps stand alone, and the Rust app imports the Electron store. |
 | 5 | Packaging: the `.exe` artifacts of both apps and the release. |
 
@@ -141,6 +156,18 @@ and the socket itself against a small WebSocket server.
   gives the browser. It then goes through the same gain and compressor
   settings as the Electron app's audio graph, is averaged down to the rate
   the speech model expects, and is sent in frames of 160 samples.
+- **The hotkeys live on a thread of their own.** Windows gives a hot key
+  to the thread that registered it, and to no window, so a thread registers
+  the nineteen keys and listens for them. The interface is not in the path:
+  a key pressed while a fullscreen browser has the focus arrives all the
+  same, and the window never has to be focused. A key another program holds
+  is left out and named, as the Electron app reports it; the rest are
+  registered all the same.
+- **A key test is the cheapest request the provider has.** A one-token
+  answer, a listing of models, or a second of silence for the speech key.
+  The time it may take is the Electron app's (10 s, 15 s for NVIDIA, 30 s
+  for Anthropic); when it is up, the request is stopped, which the
+  transport notices within 20 ms.
 - **The hedge runs its two requests on two threads.** The first is the
   normal chain, the second is one provider with no fallback, and the thread
   that asked for the answer decides which of them is shown. Neither request
@@ -148,7 +175,6 @@ and the socket itself against a small WebSocket server.
 
 ## What is not here yet
 
-- **Screen capture** and the **global hotkeys**.
 - **The screens of the interface.**
 - **An installer.** The `rust-installer` CI job uploads a portable zip of the
   command-line build as `cloakiq-windows-installer-rust`. A real installer

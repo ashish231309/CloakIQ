@@ -306,6 +306,36 @@ pub fn encode_jpeg(
     Ok(out)
 }
 
+/// The width and height a decoder reads from the start of a JPEG, or `None`
+/// when the bytes are not a JPEG with a frame header before the picture.
+pub fn jpeg_size(jpeg: &[u8]) -> Option<(u32, u32)> {
+    if jpeg.len() < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 {
+        return None;
+    }
+    let mut pos = 2;
+    while pos + 4 <= jpeg.len() && jpeg[pos] == 0xFF {
+        let marker = jpeg[pos + 1];
+        // The start and the end of the picture, and the start of the
+        // picture data, carry no size.
+        if matches!(marker, 0xD8..=0xDA) {
+            return None;
+        }
+        let length = u16::from_be_bytes([jpeg[pos + 2], jpeg[pos + 3]]) as usize;
+        // A frame header: how precise the samples are, how high, how wide.
+        if (0xC0..=0xCF).contains(&marker) && marker != 0xC4 && marker != 0xC8 && marker != 0xCC {
+            // The size is in the bytes from `pos + 5` to `pos + 8`.
+            if pos + 9 > jpeg.len() || length < 8 {
+                return None;
+            }
+            let height = u16::from_be_bytes([jpeg[pos + 5], jpeg[pos + 6]]);
+            let width = u16::from_be_bytes([jpeg[pos + 7], jpeg[pos + 8]]);
+            return Some((u32::from(width), u32::from(height)));
+        }
+        pos += 2 + length;
+    }
+    None
+}
+
 /// The bytes as a data URL, the form every provider takes a screenshot in.
 pub fn jpeg_data_url(jpeg: &[u8]) -> String {
     format!("data:image/jpeg;base64,{}", base64(jpeg))
@@ -1183,24 +1213,9 @@ mod tests {
 
     #[test]
     fn a_screenshot_is_a_jpeg_data_url_of_the_right_size() {
-        // The size a decoder reads from the start of the picture.
-        fn size_of(jpeg: &[u8]) -> (u16, u16) {
-            let mut pos = 2;
-            loop {
-                assert_eq!(jpeg[pos], 0xFF);
-                let marker = jpeg[pos + 1];
-                let length = u16::from_be_bytes([jpeg[pos + 2], jpeg[pos + 3]]) as usize;
-                if marker == 0xC0 {
-                    let height = u16::from_be_bytes([jpeg[pos + 5], jpeg[pos + 6]]);
-                    let width = u16::from_be_bytes([jpeg[pos + 7], jpeg[pos + 8]]);
-                    return (width, height);
-                }
-                pos += 2 + length;
-            }
-        }
         assert_eq!(
-            size_of(&[0xFF, 0xD8, 0xFF, 0xC0, 0, 11, 8, 0, 1, 0, 1, 0]),
-            (1, 1)
+            jpeg_size(&[0xFF, 0xD8, 0xFF, 0xC0, 0, 11, 8, 0, 1, 0, 1, 0]),
+            Some((1, 1))
         );
         // A display wider than 1600 is made 1600 wide, in proportion.
         let url = screenshot(1920, 1080, &scene(1920, 1080)).expect("a screenshot");
@@ -1208,15 +1223,50 @@ mod tests {
         let body = &url["data:image/jpeg;base64,".len()..];
         assert_eq!(body.len() % 4, 0, "base64 comes in fours");
         let jpeg = unbase64(body);
-        assert_eq!(size_of(&jpeg), (1600, 900));
+        assert_eq!(jpeg_size(&jpeg), Some((1600, 900)));
         assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
         assert_eq!(&jpeg[jpeg.len() - 2..], &[0xFF, 0xD9]);
         // A display that is not wider is left as it is.
         let url = screenshot(64, 48, &scene(64, 48)).expect("a screenshot");
         let jpeg = unbase64(&url["data:image/jpeg;base64,".len()..]);
-        assert_eq!(size_of(&jpeg), (64, 48));
+        assert_eq!(jpeg_size(&jpeg), Some((64, 48)));
         let error = screenshot(0, 0, &[]).expect_err("no picture");
         assert!(error.to_string().contains("cannot be scaled"), "{error}");
+    }
+
+    #[test]
+    fn the_size_of_a_picture_is_read_from_its_frame_header() {
+        let jpeg = encode_jpeg(5, 3, &flat(5, 3, [1, 2, 3]), 82).expect("a JPEG");
+        assert_eq!(jpeg_size(&jpeg), Some((5, 3)));
+        // The header of a picture is found wherever it is.
+        let mut moved = vec![0xFF, 0xD8, 0xFF, 0xE1, 0, 6, 1, 2, 3, 4];
+        moved.extend_from_slice(&jpeg[2..]);
+        assert_eq!(jpeg_size(&moved), Some((5, 3)));
+        // What is not a JPEG has no size.
+        assert_eq!(jpeg_size(b""), None);
+        assert_eq!(jpeg_size(b"not a picture"), None);
+        assert_eq!(jpeg_size(&[0xFF, 0xD8]), None);
+        assert_eq!(jpeg_size(&[0xFF, 0xD8, 0xFF, 0xD9]), None);
+        assert_eq!(jpeg_size(&[0xFF, 0xD8, 0xFF, 0xDA, 0, 8, 1, 2, 3, 4]), None);
+        assert_eq!(jpeg_size(&[0xFF, 0xD8, 0xFF, 0xC0, 0, 11, 8, 0]), None);
+        assert_eq!(
+            jpeg_size(&[0xFF, 0xD8, 0xFF, 0xC0, 0, 11, 8, 0, 1, 0]),
+            None
+        );
+        // A header that ends with its last byte is whole.
+        assert_eq!(
+            jpeg_size(&[0xFF, 0xD8, 0xFF, 0xC0, 0, 11, 8, 0, 2, 0, 3]),
+            Some((3, 2))
+        );
+        // A table is not a frame.
+        assert_eq!(
+            jpeg_size(&[0xFF, 0xD8, 0xFF, 0xC4, 0, 11, 8, 0, 1, 0, 1, 0]),
+            None
+        );
+        assert_eq!(
+            jpeg_size(&[0xFF, 0xD8, 0xFF, 0xC0, 0, 4, 8, 0, 1, 0, 1, 0]),
+            None
+        );
     }
 
     #[test]

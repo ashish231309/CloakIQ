@@ -13,7 +13,7 @@
     "test:smoke": "node scripts/smoke.mjs",
     "check:stealth": "node scripts/check-stealth.mjs",
     "check:versions": "node scripts/check-rust-version.mjs",
-    "check:fixtures": "node scripts/gen-ai-fixture.mjs --check && node scripts/gen-ai-stream-fixture.mjs --check && node scripts/gen-detector-fixture.mjs --check && node scripts/gen-keys-fixture.mjs --check && node scripts/gen-meetings-fixture.mjs --check && node scripts/gen-prompts-fixture.mjs --check && node scripts/gen-store-fixture.mjs --check && node scripts/gen-unicode-fixture.mjs --check",
+    "check:fixtures": "node scripts/gen-ai-fixture.mjs --check && node scripts/gen-ai-stream-fixture.mjs --check && node scripts/gen-detector-fixture.mjs --check && node scripts/gen-keys-fixture.mjs --check && node scripts/gen-meetings-fixture.mjs --check && node scripts/gen-prompts-fixture.mjs --check && node scripts/gen-resume-fixture.mjs --check && node scripts/gen-store-fixture.mjs --check && node scripts/gen-unicode-fixture.mjs --check",
     "check": "npm run typecheck && npm test && npm run test:smoke && npm run check:versions && npm run check:fixtures && npm run build && npm run check:stealth",
     "preview": "electron-vite preview",
     "package": "electron-builder --config electron-builder.yml",

@@ -16,7 +16,8 @@
 //! `\w`, `\d` and `\b` are ASCII, as they are in JavaScript without the `u`
 //! flag, and so is case folding. A match is looked for at every position, so
 //! [`Regex::is_match`] answers what `RegExp.prototype.test` answers. Nothing
-//! is captured, unless asked for with [`Regex::captures`].
+//! is captured, unless asked for with [`Regex::captures`]. [`Regex::find_all`],
+//! [`Regex::replace_all`] and [`Regex::split`] do what the global flag does.
 
 use std::fmt;
 
@@ -135,11 +136,75 @@ impl Regex {
     /// and ends in characters, group 0 being the whole match. A group that
     /// took no part in the match is `None`.
     pub fn captures(&self, text: &str) -> Option<Vec<Option<(usize, usize)>>> {
+        self.captures_from(&text.chars().collect::<Vec<char>>(), 0)
+    }
+
+    /// Every match of the pattern in `text`, from left to right and not
+    /// overlapping: where each starts and ends, in characters, as
+    /// [`Regex::find`] gives them.
+    pub fn find_all(&self, text: &str) -> Vec<(usize, usize)> {
+        self.matches(text, false)
+    }
+
+    /// [`Regex::find_all`] in bytes, for the callers that cut `text` up.
+    fn matches(&self, text: &str, in_bytes: bool) -> Vec<(usize, usize)> {
         let chars: Vec<char> = text.chars().collect();
-        for start in 0..=chars.len() {
+        let mut bytes: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
+        bytes.push(text.len());
+        let mut found = Vec::new();
+        let mut from = 0;
+        while let Some(groups) = self.captures_from(&chars, from) {
+            let Some((start, end)) = groups[0] else {
+                break;
+            };
+            found.push(if in_bytes {
+                (bytes[start], bytes[end])
+            } else {
+                (start, end)
+            });
+            // A pattern that matches nothing would match in the same place
+            // for ever; the search goes on at the next character.
+            from = if end > start { end } else { start + 1 };
+            if from > chars.len() {
+                break;
+            }
+        }
+        found
+    }
+
+    /// `text` with every match of the pattern replaced by `with`.
+    pub fn replace_all(&self, text: &str, with: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut last = 0;
+        for (start, end) in self.matches(text, true) {
+            out.push_str(&text[last..start]);
+            out.push_str(with);
+            last = end;
+        }
+        out.push_str(&text[last..]);
+        out
+    }
+
+    /// The pieces of `text` between the matches of the pattern, as
+    /// `String.prototype.split` gives them for a pattern that never matches
+    /// the empty text.
+    pub fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
+        let mut pieces = Vec::new();
+        let mut last = 0;
+        for (start, end) in self.matches(text, true) {
+            pieces.push(&text[last..start]);
+            last = end;
+        }
+        pieces.push(&text[last..]);
+        pieces
+    }
+
+    /// The leftmost match that starts at or after `from` characters.
+    fn captures_from(&self, chars: &[char], from: usize) -> Option<Vec<Option<(usize, usize)>>> {
+        for start in from..=chars.len() {
             let mut groups: Vec<Option<(usize, usize)>> = vec![None; self.groups + 1];
             let matched = self.node.matches(
-                &chars,
+                chars,
                 start,
                 self.ignore_case,
                 &mut groups,
@@ -156,15 +221,22 @@ impl Regex {
     }
 }
 
+/// The byte offset of the character `chars` of `text`, or its length when
+/// there are fewer.
+fn byte_of(text: &str, chars: usize) -> usize {
+    text.char_indices()
+        .nth(chars)
+        .map_or(text.len(), |(byte, _)| byte)
+}
+
 /// The text between two character offsets of `text`, as [`Regex::find`]
 /// and [`Regex::captures`] give them.
 pub fn slice(text: &str, span: (usize, usize)) -> &str {
-    let mut offsets = text.char_indices().map(|(at, _)| at);
-    let start = offsets.nth(span.0).unwrap_or(text.len());
+    let start = byte_of(text, span.0);
     let end = if span.1 <= span.0 {
         start
     } else {
-        offsets.nth(span.1 - span.0 - 1).unwrap_or(text.len())
+        byte_of(text, span.1)
     };
     &text[start..end]
 }
@@ -818,6 +890,45 @@ mod tests {
         // A non-capturing group is not numbered.
         assert_eq!(group("(?:a)(b)", "ab", 1).as_deref(), Some("b"));
         assert_eq!(group("x(y)?z", "xz", 1), None);
+    }
+
+    #[test]
+    fn every_match_is_found() {
+        let all = |pattern: &str, text: &str| {
+            let regex = Regex::new(pattern, false).unwrap_or_else(|err| panic!("{pattern}: {err}"));
+            regex
+                .find_all(text)
+                .into_iter()
+                .map(|span| slice(text, span).to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(all("a+", "baaab aa"), ["aaa", "aa"]);
+        assert_eq!(all("\\s+", "a  b\nc"), ["  ", "\n"]);
+        assert_eq!(all("x", "abc"), Vec::<String>::new());
+        // Matches do not overlap and a lazy quantifier takes the shortest.
+        assert_eq!(all("a.*?b", "a1b2b"), ["a1b"]);
+        assert_eq!(all("a.*b", "a1b2b"), ["a1b2b"]);
+        assert_eq!(all("[0-9]{2}", "12345"), ["12", "34"]);
+        // A match after a multi-byte character is still found, and its
+        // offsets are characters: `slice` takes them as they are.
+        assert_eq!(all("b", "é b"), ["b"]);
+        assert_eq!(all("é+", "aéé b"), ["éé"]);
+    }
+
+    #[test]
+    fn text_is_replaced_and_split() {
+        let regex = Regex::new("a+", false).expect("a+");
+        assert_eq!(regex.replace_all("baaab aa", "-"), "b-b -");
+        assert_eq!(regex.replace_all("bbb", "-"), "bbb");
+        assert_eq!(regex.split("baaab aa"), ["b", "b ", ""]);
+        assert_eq!(regex.split("aaa"), ["", ""]);
+        assert_eq!(regex.split("bbb"), ["bbb"]);
+        let spaced = Regex::new("\\s*,\\s*", false).expect("spaced");
+        assert_eq!(spaced.split("a, b ,c"), ["a", "b", "c"]);
+        assert_eq!(spaced.replace_all("a, b ,c", "; "), "a; b; c");
+        // A pattern that matches nothing does not go round for ever.
+        let empty = Regex::new("x*", false).expect("x*");
+        assert_eq!(empty.replace_all("ab", "-"), "-a-b-");
     }
 
     #[test]

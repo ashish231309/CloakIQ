@@ -230,7 +230,7 @@ impl Http for WinHttp {
             method: wide(request.method),
             header_count: (headers.len() - 1) as u32,
             headers,
-            body: request.body.as_bytes().to_vec(),
+            body: request.body.clone(),
             body_length,
         };
         let (commands, commands_rx) = mpsc::channel::<()>();
@@ -818,7 +818,7 @@ mod tests {
                 ("Content-Type".to_string(), "application/json".to_string()),
                 ("Authorization".to_string(), "Bearer k-test".to_string()),
             ],
-            body: "{\"model\":\"m\"}".to_string(),
+            body: b"{\"model\":\"m\"}".to_vec(),
             cancel: cancel.clone(),
         }
     }
@@ -911,6 +911,40 @@ mod tests {
         assert!(received.head.contains("Authorization: Bearer k-test\r\n"));
         assert!(received.head.contains("Content-Type: application/json\r\n"));
         assert_eq!(received.body, "{\"model\":\"m\"}");
+    }
+
+    #[test]
+    fn a_request_without_a_body_is_sent_as_a_get() {
+        let (seen_tx, seen_rx) = mpsc::channel::<Received>();
+        let server = Server::start(move |mut stream, request| {
+            let _ = seen_tx.send(request);
+            reply(&mut stream, 200, "OK", "{\"data\":{\"label\":\"ok\"}}");
+        });
+        let http = WinHttp::new().expect("a session");
+        // What a key test that only asks what a key may do is sent as.
+        let request = HttpRequest {
+            method: "GET",
+            url: server.url("/v1/auth/key?x=1"),
+            headers: vec![("Authorization".to_string(), "Bearer k-test".to_string())],
+            body: Vec::new(),
+            cancel: Cancel::new(),
+        };
+        let mut response = http.send(&request).expect("the request is sent");
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            read_all(response.as_mut()).expect("the body"),
+            "{\"data\":{\"label\":\"ok\"}}"
+        );
+        let received = seen_rx.recv_timeout(PATIENCE).expect("the request");
+        assert!(
+            received
+                .head
+                .starts_with("GET /v1/auth/key?x=1 HTTP/1.1\r\n"),
+            "{:?}",
+            received.head
+        );
+        assert!(received.head.contains("Authorization: Bearer k-test\r\n"));
+        assert_eq!(received.body, "");
     }
 
     #[test]

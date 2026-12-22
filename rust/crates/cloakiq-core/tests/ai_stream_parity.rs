@@ -249,14 +249,14 @@ fn shown_request(request: &HttpRequest) -> String {
             "nvidia {} {} {}",
             header(request, "Authorization"),
             header(request, "Content-Type"),
-            request.body
+            String::from_utf8_lossy(&request.body)
         );
     } else if request.url == provider::ANTHROPIC_URL {
         return format!(
             "anthropic {} {} {}",
             header(request, "x-api-key"),
             header(request, "anthropic-version"),
-            request.body
+            String::from_utf8_lossy(&request.body)
         );
     } else {
         "fetch"
@@ -273,7 +273,7 @@ fn shown_request(request: &HttpRequest) -> String {
         request.method,
         request.url,
         headers.to_json(),
-        request.body
+        String::from_utf8_lossy(&request.body)
     )
 }
 

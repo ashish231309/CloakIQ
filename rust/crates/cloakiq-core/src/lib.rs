@@ -14,6 +14,7 @@ pub mod export;
 pub mod hedge;
 pub mod image;
 pub mod json;
+pub mod keys;
 pub mod languages;
 pub mod meetings;
 pub mod notes;

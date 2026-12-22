@@ -180,7 +180,9 @@ pub struct HttpRequest {
     pub method: &'static str,
     pub url: String,
     pub headers: Vec<(String, String)>,
-    pub body: String,
+    /// What is sent, as bytes: JSON for every provider, and a sound file
+    /// for the test of a speech key. Empty for a request that has none.
+    pub body: Vec<u8>,
     /// Raised when the request must stop. A transport that cannot stop a
     /// request in the middle checks this before it sends and between the
     /// pieces it reads.
@@ -270,7 +272,7 @@ pub fn stream_answer(
 
 /// A request that never got an answer is an ordinary failure another
 /// provider may still answer.
-fn transport_error(error: TransportError, label: &str) -> ProviderError {
+pub(crate) fn transport_error(error: TransportError, label: &str) -> ProviderError {
     match error {
         TransportError::Aborted(message) => ProviderError {
             message,
@@ -306,7 +308,7 @@ fn read_error(error: TransportError) -> ProviderError {
 }
 
 /// Whether a value is one JavaScript treats as true.
-fn truthy(value: &Value) -> bool {
+pub(crate) fn truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(flag) => *flag,
@@ -328,7 +330,7 @@ fn number_to_string(number: f64) -> String {
 }
 
 /// A value the way `String(value)` writes it.
-fn display(value: &Value) -> String {
+pub fn display(value: &Value) -> String {
     match value {
         Value::Null => "null".to_string(),
         Value::Bool(flag) => flag.to_string(),
@@ -436,7 +438,7 @@ fn user_message(content: Value) -> Value {
     json::object(vec![("role", Value::from("user")), ("content", content)])
 }
 
-fn header(name: &str, value: &str) -> (String, String) {
+pub(crate) fn header(name: &str, value: &str) -> (String, String) {
     (name.to_string(), value.to_string())
 }
 
@@ -444,7 +446,7 @@ fn send(
     http: &dyn Http,
     url: &str,
     headers: Vec<(String, String)>,
-    body: String,
+    body: Vec<u8>,
     cancel: &Cancel,
     label: &str,
 ) -> Result<Box<dyn Response>, ProviderError> {
@@ -458,12 +460,12 @@ fn send(
     .map_err(|error| transport_error(error, label))
 }
 
-fn is_ok(status: u16) -> bool {
+pub(crate) fn is_ok(status: u16) -> bool {
     (200..300).contains(&status)
 }
 
 /// The whole body of an answer.
-fn read_all(response: &mut dyn Response) -> Result<String, TransportError> {
+pub(crate) fn read_all(response: &mut dyn Response) -> Result<String, TransportError> {
     let mut bytes = Vec::new();
     response.read(&mut |chunk| {
         bytes.extend_from_slice(chunk);
@@ -801,6 +803,7 @@ fn gemini(
             ("generationConfig", json::object(config)),
         ])
         .to_json()
+        .into_bytes()
     };
     let send_once = |with_thinking: bool| {
         send(
@@ -912,7 +915,7 @@ fn groq(
             header("Authorization", &format!("Bearer {}", request.key())),
             header("Content-Type", "application/json"),
         ],
-        json::object(body).to_json(),
+        json::object(body).to_json().into_bytes(),
         cancel,
         "Groq",
     )?;
@@ -951,7 +954,7 @@ fn openai(
             header("Authorization", &format!("Bearer {}", request.key())),
             header("Content-Type", "application/json"),
         ],
-        body.to_json(),
+        body.to_json().into_bytes(),
         cancel,
         "OpenAI",
     )?;
@@ -1008,7 +1011,7 @@ fn openrouter(
             header("HTTP-Referer", "https://github.com/ashish231309/CloakIQ"),
             header("X-Title", "CloakIQ"),
         ],
-        body.to_json(),
+        body.to_json().into_bytes(),
         cancel,
         "OpenRouter",
     )?;
@@ -1056,7 +1059,7 @@ fn grok(
             header("Authorization", &format!("Bearer {}", request.key())),
             header("Content-Type", "application/json"),
         ],
-        body.to_json(),
+        body.to_json().into_bytes(),
         cancel,
         "Grok",
     )?;
@@ -1101,7 +1104,7 @@ fn nvidia(
             header("Content-Type", "application/json"),
             header("Authorization", &format!("Bearer {}", request.key())),
         ],
-        body.to_json(),
+        body.to_json().into_bytes(),
         cancel,
         "NVIDIA",
     )?;
@@ -1186,7 +1189,7 @@ fn anthropic(
             header("x-api-key", request.key()),
             header("anthropic-version", "2023-06-01"),
         ],
-        body.to_json(),
+        body.to_json().into_bytes(),
         cancel,
         "Anthropic",
     )?;

@@ -16,13 +16,16 @@ mod docx_inflate;
 mod docx_read;
 mod docx_xml;
 mod docx_zip;
+pub mod entry;
 pub mod parse;
+pub mod pdf;
 pub mod prompt;
 pub mod text;
 
 pub use analyze::{
     analyze_resume, plan_provider, AnalyzeOptions, AnalyzeResult, ProviderInfo, ProviderReason,
 };
+pub use entry::extract_resume;
 pub use parse::{
     clamp_field, count_filled, extract_json_object, is_placeholder, merge_imported_profile,
     normalize_profile, normalize_profile_url, parse_resume_response, redact_for_display,
@@ -91,6 +94,10 @@ pub const MIN_TEXT_CHARS: usize = 120;
 pub const AI_TIMEOUT: Duration = Duration::from_millis(45_000);
 /// Reading a file is stopped after this long.
 pub const EXTRACT_TIMEOUT: Duration = Duration::from_millis(40_000);
+
+/// "No readable text" is said the same way by every reader.
+pub(crate) const NO_TEXT: &str =
+    "We couldn't find any readable text in that file. If it's a scan, upload it as a PDF or image instead.";
 
 /// Why a resume could not be read, in the words the Electron app uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

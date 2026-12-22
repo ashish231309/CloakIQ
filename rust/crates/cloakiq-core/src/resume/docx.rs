@@ -10,7 +10,9 @@
 
 use super::docx_read::{self, Html, Tag};
 use super::docx_zip::Zip;
-use super::{cap_text, clean_extracted_text, ErrorCode, Extracted, ResumeError, SourceKind};
+use super::{
+    cap_text, clean_extracted_text, ErrorCode, Extracted, ResumeError, SourceKind, NO_TEXT,
+};
 use crate::text;
 
 /// How few non-space characters in the body makes mammoth's raw text the
@@ -18,7 +20,6 @@ use crate::text;
 const MIN_BODY_CHARS: usize = 20;
 
 const BAD_DOCX: &str = "We couldn't open that Word file — it looks damaged or isn't a real .docx document. Try saving it again as .docx or PDF.";
-const NO_TEXT: &str = "We couldn't find any readable text in that file. If it's a scan, upload it as a PDF or image instead.";
 
 /// Reads a .docx that the sniffing already identified, the way
 /// `extractDocx` does.

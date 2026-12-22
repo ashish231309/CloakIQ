@@ -32,6 +32,7 @@
 //   {"k":"attachmentPrompt","q":"<question>","list":[<attachment>],"o":"<prompt>"}
 //   {"k":"firstImage","list":[<attachment>],"o":"<data url>"|null}
 //   {"k":"docx","label":"<case>","b":"<hex>","name":"<file name>","o":{"r":<typed>}|{"e":{"code","message","retryable"}}}
+//   {"k":"file","label":"<case>","b":"<hex>","name":"<file name>","mime":"<mime>","min":<n>,"o":{"r":<typed>}|{"e":{"code","message","retryable"}}}
 //
 // A typed value is ["z"] (null), ["b",<bool>], ["n",<number>], ["s",<string>],
 // ["a",[<typed>]] or ["o",[[<key>,<typed>]]], so that the reader's own
@@ -1482,6 +1483,128 @@ for (const { label, files, name } of DOCX) {
     o = { e: { code: err.code, message: err.message, retryable: err.retryable } };
   }
   push({ k: "docx", label, b: hex(bytes), name, o });
+}
+
+// --- Reading a file. -------------------------------------------------------
+// The entry point's own answers: the size checks, the type guessed from the
+// first bytes, and the text reader behind that guess. Like the Word cases the
+// bytes are stored, so the Rust side runs them through its own entry point.
+const FILE = [];
+const fileCase = (label, bytes, name, mime = "", min) =>
+  FILE.push({ label, bytes, name, mime, min });
+
+// UTF-16BE text: Node only writes little-endian, so swap the pairs.
+function utf16be(text) {
+  const le = Buffer.from(text, "utf16le");
+  const be = Buffer.alloc(le.length);
+  for (let i = 0; i < le.length; i += 2) {
+    be[i] = le[i + 1];
+    be[i + 1] = le[i];
+  }
+  return be;
+}
+
+fileCase("emptyFile", Buffer.alloc(0), "resume.txt");
+fileCase(
+  "plainText",
+  Buffer.from("Ada Lovelace\nSenior Engineer in London\nada@example.com\n", "utf8"),
+  "resume.txt",
+);
+fileCase(
+  "utf8Bom",
+  Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("The byte order mark hides before these words.", "utf8")]),
+  "resume.txt",
+);
+fileCase(
+  "utf16le",
+  Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("Little endian text with a mark.", "utf16le")]),
+  "notes.txt",
+);
+fileCase("utf16be", Buffer.concat([Buffer.from([0xfe, 0xff]), utf16be("Big endian text with a mark.")]), "notes.txt");
+fileCase(
+  "windows1252",
+  Buffer.from([
+    0x43, 0x61, 0x66, 0xe9, 0x20, 0x96, 0x20, 0x6e, 0x61, 0xef, 0x76, 0xe9, 0x20, 0x72, 0xe9,
+    0x73, 0x75, 0x6d, 0xe9, 0x3a, 0x20, 0x68, 0x69, 0x72, 0x65, 0x64, 0x21,
+  ]),
+  "resume.txt",
+);
+fileCase(
+  "invalidUtf8",
+  Buffer.concat([
+    Buffer.from("Hi "),
+    Buffer.from([0xe9]),
+    Buffer.from("! This file has invalid UTF-8 inside it, so it reads as Windows-1252."),
+  ]),
+  "resume.txt",
+);
+fileCase("blankContent", Buffer.from("  \n\t \r\n", "utf8"), "resume.txt");
+fileCase("shortText", Buffer.from("Hello world", "utf8"), "resume.txt");
+// Exactly nineteen, then exactly twenty, non-space characters around the
+// minimum a text file needs (min(20, 120)).
+fileCase("boundary19", Buffer.from("1234567890123456789", "utf8"), "resume.txt");
+fileCase("boundary20", Buffer.from("12345678901234567890", "utf8"), "resume.txt");
+// Symbols pass the text reader: only PDFs and Word files ask for letters.
+fileCase("symbolsOnly", Buffer.from("!?#%&*+=<>~^()[]{}|".repeat(4), "utf8"), "resume.txt");
+// The chat attachment reader may ask for less text than a resume does.
+fileCase("minOverride", Buffer.from("Just eight!", "utf8"), "note.txt", "", 5);
+fileCase(
+  "textNamedPdf",
+  Buffer.from("A resume saved with the wrong extension still reads as text.", "utf8"),
+  "resume.pdf",
+);
+fileCase(
+  "textNamedDocx",
+  Buffer.from("Wrong extension again, this time claiming to be Word.", "utf8"),
+  "resume.docx",
+);
+fileCase(
+  "utf16NamedPdf",
+  Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("A scan with a text layer, named .pdf.", "utf16le")]),
+  "scan.pdf",
+);
+fileCase(
+  "oleMagic",
+  Buffer.concat([Buffer.from("d0cf11e0a1b11ae1", "hex"), Buffer.alloc(64)]),
+  "old.doc",
+  "application/msword",
+);
+fileCase(
+  "rtfMagic",
+  Buffer.from("{\\rtf1\\ansi deff0 {\\fonttbl{\\f0 Times;}}\\f0 This file is rich text.}"),
+  "resume.rtf",
+);
+fileCase(
+  "binaryOther",
+  Buffer.from([0x00, 0x01, 0x02, 0x03, 0x7f, 0x80, 0xff]),
+  "payload.bin",
+  "application/octet-stream",
+);
+fileCase("unknownOther", Buffer.from([0x01, 0x02, 0x03, 0x04, 0x05]), "mystery.xyz");
+fileCase(
+  "zipGarbage",
+  Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from("not really a zip container at all.")]),
+  "resume.docx",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+);
+// One real Word file through the entry, as a dropped file would arrive.
+fileCase(
+  "docxViaEntry",
+  await docxZip({ "word/document.xml": doc(para("Dropped as a file, this Word document reads through the entry.")) }),
+  "resume.docx",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+);
+
+for (const { label, bytes, name, mime, min } of FILE) {
+  const file = new File([bytes], name, { type: mime });
+  let o;
+  try {
+    const r = await extract.extractResume(file, min === undefined ? {} : { minTextChars: min });
+    o = { r: typed(r) };
+  } catch (err) {
+    o = { e: { code: err.code, message: err.message, retryable: err.retryable } };
+  }
+  push({ k: "file", label, b: hex(bytes), name, mime, ...(min === undefined ? {} : { min }), o });
 }
 
 // --- The file. -------------------------------------------------------------

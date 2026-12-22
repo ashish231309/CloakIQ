@@ -10,7 +10,7 @@ use cloakiq_core::crypto::hex_decode;
 use cloakiq_core::json::{self, Value};
 use cloakiq_core::resume::docx;
 use cloakiq_core::resume::parse::{self, Loose, UrlKind};
-use cloakiq_core::resume::{prompt, text, Extracted, PROFILE_KEYS};
+use cloakiq_core::resume::{entry, prompt, text, Extracted, PROFILE_KEYS};
 use cloakiq_core::store::CandidateProfile;
 
 const FIXTURE: &str = include_str!("fixtures/resume-parity.jsonl");
@@ -247,6 +247,96 @@ fn word_files_read_the_same() {
             }
         }
     }
+}
+
+#[test]
+fn whole_files_read_the_same() {
+    let records = records();
+    let cases = of_kind(&records, "file");
+    assert!(cases.len() >= 20);
+    for (record, shown) in cases {
+        let bytes = bytes_of(record, "b");
+        let name = record.str_at("name");
+        let mime = record.str_at("mime");
+        let min = record
+            .get("min")
+            .map(|value| value.as_f64().unwrap_or(0.0) as usize);
+        let expected = record.at("o");
+        match expected.get("r") {
+            Some(want) => {
+                let got = match entry::extract_resume(&bytes, name, mime, min) {
+                    Ok(extracted) => extracted,
+                    Err(error) => panic!("{shown}: unexpected {error:?}"),
+                };
+                let (text, source, truncated) = match got {
+                    Extracted::Text {
+                        text,
+                        source,
+                        truncated,
+                    } => (text, source.as_str().to_string(), truncated),
+                    other => panic!("{shown}: not text: {other:?}"),
+                };
+                let loose = Loose::Object(vec![
+                    ("kind".to_string(), Loose::Str("text".to_string())),
+                    ("text".to_string(), Loose::Str(text)),
+                    ("source".to_string(), Loose::Str(source)),
+                    ("truncated".to_string(), Loose::Bool(truncated)),
+                ]);
+                assert!(
+                    typed_matches(&loose, want),
+                    "{shown}\n  got:  {loose:?}\n  want: {want:?}"
+                );
+            }
+            None => {
+                let error = match entry::extract_resume(&bytes, name, mime, min) {
+                    Ok(extracted) => panic!("{shown}: expected an error, got {extracted:?}"),
+                    Err(error) => error,
+                };
+                let want = expected.at("e");
+                assert_eq!(error.code.as_str(), want.str_at("code"), "{shown}");
+                assert_eq!(error.message, want.str_at("message"), "{shown}");
+                assert_eq!(error.retryable, want.bool_at("retryable", false), "{shown}");
+            }
+        }
+    }
+}
+
+#[test]
+fn size_limits_and_empty_edges() {
+    // JavaScript's `(n / (1024 * 1024)).toFixed(1)` in the size message;
+    // the values are what Node answers for those sizes.
+    for (size, shown_mb) in [
+        (10_485_761usize, "10.0"),
+        (11_010_048, "10.5"),
+        (12_345_678, "11.8"),
+        (10_747_904, "10.3"), // a tenth that lands exactly halfway
+    ] {
+        let bytes = vec![0u8; size];
+        let error = entry::extract_resume(&bytes, "resume.pdf", "", None).unwrap_err();
+        assert_eq!(error.code.as_str(), "too_large", "{size}");
+        assert!(
+            error
+                .message
+                .starts_with(&format!("That file is {shown_mb} MB")),
+            "{size}: {}",
+            error.message
+        );
+        assert!(
+            error.message.ends_with(
+                "the limit is 10 MB. Export a smaller copy (for example \"Save as PDF\") and try again."
+            ),
+            "{size}: {}",
+            error.message
+        );
+    }
+
+    // Whitespace is no text at all, whatever the minimum would allow.
+    let error = entry::extract_resume(b"  \n\t ", "note.txt", "", Some(0)).unwrap_err();
+    assert_eq!(error.code.as_str(), "empty");
+    assert_eq!(
+        error.message,
+        "That file has no text in it. Pick your resume file again."
+    );
 }
 
 #[test]

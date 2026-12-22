@@ -22,7 +22,9 @@ fn ranges(record: &Value, key: &str) -> Vec<(u32, u32)> {
         .iter()
         .map(|range| {
             let bounds = range.as_array().unwrap_or_else(|| panic!("a range"));
-            let first = bounds[0].as_f64().unwrap_or_else(|| panic!("a range start"));
+            let first = bounds[0]
+                .as_f64()
+                .unwrap_or_else(|| panic!("a range start"));
             let last = bounds[1].as_f64().unwrap_or_else(|| panic!("a range end"));
             (first as u32, last as u32)
         })

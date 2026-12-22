@@ -6,16 +6,19 @@
 
 pub mod ai;
 pub mod catalog;
+pub mod chain;
 pub mod crypto;
 pub mod detector;
 pub mod detector_data;
 pub mod export;
+pub mod hedge;
 pub mod json;
 pub mod languages;
 pub mod notes;
 pub mod pcm;
 pub mod prompts;
 pub mod prompts_data;
+pub mod provider;
 pub mod regex;
 pub mod shortcuts;
 pub mod store;

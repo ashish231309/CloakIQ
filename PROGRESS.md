@@ -706,3 +706,66 @@ platform are written.
   the fallback and health rules are written), audio capture and the Deepgram
   socket, screen capture, the global hotkeys, the screens of the interface
   and an installer.
+
+## The AI provider clients, the fallback chain and the hedge (milestone 2, in progress)
+
+The seven provider clients and the chain that asks them are written, on top
+of the rules that choose the order.
+
+- **The clients.** `cloakiq-core/src/provider.rs` is the port of the seven
+  classes in `src/lib/ai/`: Gemini, Groq, OpenAI, OpenRouter, Grok, NVIDIA
+  and Anthropic. Each builds the request its API takes (the URL, the headers
+  and the body, in the same key order), reads a streamed answer line by line
+  — keeping a line and a character that arrive in two pieces — or a whole
+  answer for the two providers that do not stream, and turns a refusal into
+  the message the app shows. The two that the Electron app calls through its
+  main process are called here like the others, with the address and headers
+  that proxy uses. Nothing in the file touches the network: a request goes
+  out and an answer comes back through the `Http` trait.
+- **The chain.** `chain.rs` is `streamWithFallback`: the chosen provider
+  first, then the next configured one when it cannot answer. Two things are
+  never retried elsewhere: a failure after text has been shown, and an answer
+  the user stopped.
+- **The hedge.** `hedge.rs` is `streamWithHedge`: a second, identical request
+  when the first has shown nothing after three seconds, to the next provider
+  that can take it (never one that cannot see a screenshot), or to the same
+  provider when nothing else qualifies. Whichever produces a token first is
+  shown; the other is stopped at that moment. A failure is not hedged. The
+  two requests run on two threads; 15 tests script both requests with gates
+  that are opened in a fixed order, so each race has one possible outcome.
+- **Checked against the TypeScript.**
+  `scripts/gen-ai-stream-fixture.mjs` lets the real `streamWithFallback` run
+  against a stubbed `fetch` and a stubbed Electron proxy and writes what was
+  sent, what came back and what the caller saw for 464 scenarios (80 Groq,
+  102 Gemini, 65 OpenRouter, 51 NVIDIA, 57 OpenAI, 52 Anthropic, 57 Grok):
+  every provider answering, with the conversation before the question, with
+  a model name that has spaces in it, with 21 kinds of refusal for the five
+  that stream (24 for OpenRouter) and 18 for the two that do not, with
+  nothing to show, with
+  every kind of network failure, with a connection that drops after two
+  pieces, and with five kinds of screenshot; Gemini's retry
+  without thinking and its daily and per-minute rate limits; Groq's reasoning
+  effort; OpenRouter's free-model list and key; and 26 scenarios of the chain
+  itself (a quota, a server error, a transport failure, a timeout, a missing
+  model, stand-ins, a rerouted screenshot, auto-switch off, remembered
+  failures, a stop). `tests/ai_stream_parity.rs` replays every one of them
+  through the Rust code and compares the requests, the attempts, the
+  switches, the text and the error.
+- **What the fixture caught.** The first run of the generator sent the two
+  providers that do not stream a streamed body, and threw a transport failure
+  for a response that was meant to fail later in the body; both were mistakes
+  in the script, not in the TypeScript. The first run of the Rust test then
+  failed 2 of 464 records, because the fixture wrote how long ago a provider
+  had failed instead of the instant; the script now writes the instant, and
+  all 464 match.
+- **Tried against altered data.** A `topK` of 41 instead of 40 in the Gemini
+  request made the test report 116 records with their line numbers, and one
+  changed piece of text in the fixture made it report that record with the
+  text it expected and the text it got.
+- **How it was checked here.** On the unprivileged copy in `/tmp`: format
+  clean, clippy clean, 148 core tests (7 for the clients, 15 for the hedge),
+  2 AI parity tests and 2 AI stream parity tests pass.
+- **Not done yet.** The network transport that speaks TLS, audio capture and
+  the Deepgram socket, screen capture, the global hotkeys, the screens of the
+  interface and an installer. The changelog is not touched: it describes what
+  a user of the Electron app sees, and the Rust app is not part of 4.1.0.

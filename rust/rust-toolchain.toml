@@ -1,3 +1,5 @@
+# The oldest release that builds the workspace is 1.88: cloakiq-core uses
+# slice::as_chunks and usize::is_multiple_of.
 [toolchain]
 channel = "stable"
 components = ["rustfmt", "clippy"]

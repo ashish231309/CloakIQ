@@ -451,27 +451,45 @@ impl Reader<'_> {
                         b't' => out.push('\t'),
                         b'u' => {
                             let first = self.hex4()?;
-                            let c = if (0xD800..0xDC00).contains(&first) {
-                                if self.peek() != Some(b'\\') {
-                                    return Err(self.error("unpaired surrogate"));
+                            if (0xD800..0xDC00).contains(&first) {
+                                // A high surrogate and the low one after it
+                                // are one character.
+                                let before_pair = self.pos;
+                                let second = if self.peek() == Some(b'\\')
+                                    && self.bytes.get(self.pos + 1) == Some(&b'u')
+                                {
+                                    self.pos += 2;
+                                    Some(self.hex4()?)
+                                } else {
+                                    None
+                                };
+                                match second {
+                                    Some(second) if (0xDC00..0xE000).contains(&second) => {
+                                        let combined =
+                                            0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00);
+                                        out.push(
+                                            char::from_u32(combined)
+                                                .ok_or_else(|| self.error("invalid escape"))?,
+                                        );
+                                    }
+                                    _ => {
+                                        // Half a pair. JavaScript keeps it;
+                                        // a Rust string cannot, so the
+                                        // replacement character takes its
+                                        // place. What follows is not the other
+                                        // half and is read again on its own.
+                                        out.push('\u{FFFD}');
+                                        self.pos = before_pair;
+                                    }
                                 }
-                                self.pos += 1;
-                                if self.peek() != Some(b'u') {
-                                    return Err(self.error("unpaired surrogate"));
-                                }
-                                self.pos += 1;
-                                let second = self.hex4()?;
-                                if !(0xDC00..0xE000).contains(&second) {
-                                    return Err(self.error("unpaired surrogate"));
-                                }
-                                let combined =
-                                    0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00);
-                                char::from_u32(combined)
-                                    .ok_or_else(|| self.error("invalid escape"))?
+                            } else if (0xDC00..0xE000).contains(&first) {
+                                out.push('\u{FFFD}');
                             } else {
-                                char::from_u32(first).ok_or_else(|| self.error("invalid escape"))?
-                            };
-                            out.push(c);
+                                out.push(
+                                    char::from_u32(first)
+                                        .ok_or_else(|| self.error("invalid escape"))?,
+                                );
+                            }
                         }
                         _ => return Err(self.error("invalid escape")),
                     }
@@ -557,6 +575,24 @@ mod tests {
     }
 
     #[test]
+    fn half_a_surrogate_pair_becomes_the_replacement_character() {
+        // JSON.parse accepts these; the string it returns cannot be held in
+        // a Rust string, so the replacement character takes the half's place.
+        for (text, expected) in [
+            (r#""\ud83d""#, "\u{FFFD}"),
+            (r#""\ude00""#, "\u{FFFD}"),
+            (r#""a\ud83db""#, "a\u{FFFD}b"),
+            (r#""\ud83d\u0041""#, "\u{FFFD}A"),
+            (r#""\ud83d\n""#, "\u{FFFD}\n"),
+            (r#""\ud83d\ud83d\ude00""#, "\u{FFFD}\u{1f600}"),
+            (r#""\ud83d\ude00\ude00""#, "\u{1f600}\u{FFFD}"),
+        ] {
+            assert_eq!(parse(text).unwrap().as_str().unwrap(), expected, "{text}");
+        }
+        assert!(parse(r#""\ud83d\x""#).is_err());
+    }
+
+    #[test]
     fn non_ascii_text_survives_a_round_trip() {
         let text = "¿cómo estás? — 日本語 🎯";
         let v = Value::from(text);
@@ -585,7 +621,6 @@ mod tests {
             "tru",
             "{} x",
             "[1 2]",
-            "\"\\ud800\"",
             "{\"a\" 1}",
             "-",
         ] {

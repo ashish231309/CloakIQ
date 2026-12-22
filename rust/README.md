@@ -9,7 +9,7 @@ Electron app.
 
 | Crate | What it is | State |
 | --- | --- | --- |
-| `cloakiq-core` | Everything with no interface and no platform: the question detector, the prompts, the settings store and its import of the Electron store, the notes, the transcript export, the model catalog, the shortcuts, the languages, JSON, audio framing and the timing of a live turn | Written and tested. No external dependency. |
+| `cloakiq-core` | Everything with no interface and no platform: the question detector, the prompts, the settings store and its import of the Electron store, the notes, the transcript export, the AI rules (the order providers are tried in, the stand-in model, the health memory, the measured speeds), the model catalog, the shortcuts, the languages, JSON, audio framing and the timing of a live turn | Written and tested. No external dependency. |
 | `cloakiq-audio` | The speech stream: its parameters and URL | Configuration only. Capture and the socket come with the native audio path. |
 | `cloakiq-win` | The Windows calls: capture exclusion and its read-back | The policy is written and tested against a fake. The real `user32.dll` calls are compiled on Windows only. |
 | `cloakiq-cli` | The headless build (`cloakiq`) | `info`, `version`, `detect` and `help`. |
@@ -30,7 +30,8 @@ cargo changes it.
     cargo fmt --all --check
 
 The toolchain is the one in `rust-toolchain.toml` (stable, with `rustfmt` and
-`clippy`); `rustup` installs it on first use.
+`clippy`); `rustup` installs it on first use. 1.88 is the oldest release
+that builds the workspace.
 
 ## Version
 
@@ -41,17 +42,19 @@ the `rust-check` CI job, before cargo does.
 
 ## Checked against the TypeScript
 
-Three parts of the core are ports of TypeScript that must not drift: the
+Four parts of the core are ports of TypeScript that must not drift: the
 question detector, the prompts (with the notes and the transcript export),
-and the reading of the Electron app's store. Each has a fixture that a script
-writes from the TypeScript, and a test that checks the Rust gives the same
-answer for every record in it.
+the reading of the Electron app's store, and the rules that choose which AI
+provider answers. Each has a fixture that a script writes from the
+TypeScript, and a test that checks the Rust gives the same answer for every
+record in it.
 
 | Fixture (in `crates/cloakiq-core/tests/fixtures/`) | Written by | Checked by |
 | --- | --- | --- |
 | `detector-parity.jsonl` | `node scripts/gen-detector-fixture.mjs` | `tests/detector_parity.rs` |
 | `prompts-parity.jsonl` | `node scripts/gen-prompts-fixture.mjs` | `tests/prompts_parity.rs` |
 | `electron-store.jsonl` | `node scripts/gen-store-fixture.mjs` | `tests/store_parity.rs` |
+| `ai-parity.jsonl` | `node scripts/gen-ai-fixture.mjs` | `tests/ai_parity.rs` |
 
 Each script takes `--check`, which fails when the fixture on disk is out of
 date. Run a script again after changing the TypeScript it covers, and again
@@ -68,7 +71,7 @@ prompts are the ones `src/lib/prompts.ts` builds, with their wording in
 | --- | --- |
 | 0 | The workspace, the crates and the CI that builds them. Done. |
 | 1 | The question detector in Rust, checked against the TypeScript one. Done. |
-| 2 | The engine without an interface: the settings store, the AI providers with their fallback and health rules, the prompts, audio capture and the Deepgram stream, screen capture, hotkeys and stealth. In progress: the store and its import, the prompts, the notes, the export, the model catalog, the shortcuts and the languages are written and checked. The provider clients, audio capture, screen capture and hotkeys are next. |
+| 2 | The engine without an interface: the settings store, the AI providers with their fallback and health rules, the prompts, audio capture and the Deepgram stream, screen capture, hotkeys and stealth. In progress: the store and its import, the prompts, the notes, the export, the AI rules, the model catalog, the shortcuts and the languages are written and checked. The provider clients, audio capture, screen capture and hotkeys are next. |
 | 3 | The interface in Slint: the overlay, the settings panels, notes, export, attachments and About. |
 | 4 | Parity: every feature of the Electron app has its Rust counterpart, both apps stand alone, and the Rust app imports the Electron store. |
 | 5 | Packaging: the `.exe` artifacts of both apps and the release. |
@@ -89,7 +92,8 @@ prompts are the ones `src/lib/prompts.ts` builds, with their wording in
 
 ## What is not here yet
 
-- **The AI provider clients** with their fallback and health rules, **audio
+- **The AI provider clients** — the requests they send and the answers they
+  read — on top of the fallback and health rules that are written, **audio
   capture and the Deepgram socket**, **screen capture** and the **global
   hotkeys**.
 - **The screens of the interface.**

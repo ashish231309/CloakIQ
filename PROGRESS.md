@@ -667,7 +667,18 @@ platform are written.
   (`shortcuts.rs`), the languages (`languages.rs`), a small regular-expression
   engine for the personal-question patterns (`regex.rs`) and JavaScript's
   string rules (`text.rs`). None of it has an external dependency.
-- **Checked against the TypeScript.** `scripts/gen-prompts-fixture.mjs` runs
+- **The AI rules.** `cloakiq-core/src/ai.rs` is the port of `src/lib/ai/`
+  (`index.ts`, `health.ts`, `speed.ts` and the constants of `measure.ts`):
+  the order providers are tried in, the model a stand-in answers with, the
+  memory of providers that failed with 401, 403 or 404, and the measured
+  speeds with their bands and labels. The network clients are not written
+  yet.
+- **Checked against the TypeScript.** `scripts/gen-ai-fixture.mjs` runs the
+  TypeScript over 30 scenarios of keys, measurements and remembered failures
+  for every provider, with and without a screenshot and with auto-switch on
+  and off, and writes 2,906 records to `tests/fixtures/ai-parity.jsonl`;
+  `tests/ai_parity.rs` compares every order, stand-in, band, label, grouping
+  and health step. `scripts/gen-prompts-fixture.mjs` runs
   `src/lib/prompts.ts`, `notes.ts` and `export.ts` over 15 sessions, 1,121
   questions and 12 transcripts and writes 1,666 records to
   `tests/fixtures/prompts-parity.jsonl`; `tests/prompts_parity.rs` compares
@@ -679,12 +690,19 @@ platform are written.
   line between the context and the question, and the notes prompt was missing
   four; a timestamp constant in the export tests was a month off (3 November,
   not 3 December). All fixed before the commit. The regular-expression engine
-  had not been consuming `{n,m}` quantifiers, which its own tests caught.
+  had not been consuming `{n,m}` quantifiers, which its own tests caught. The
+  AI fixture cut a message in the middle of an emoji, and the JSON reader
+  refused the half of a surrogate pair that JavaScript accepts; the reader
+  now puts the replacement character in its place. The rules themselves
+  matched on the first run of the fixture.
 - **How it was checked here.** On the unprivileged copy in `/tmp`: format
-  clean, clippy clean, 111 core tests, the detector parity test, 2 prompts
-  parity tests and 3 store parity tests pass. `cloakiq-core` is built with
+  clean, clippy clean, 126 core tests, the detector parity test, 2 prompts
+  parity tests, 3 store parity tests and 2 AI parity tests pass. The AI
+  parity test was tried against a fixture with three records altered and
+  reported each one with its line number. `cloakiq-core` is built with
   `opt-level = 1` in debug builds, so the hashing in the store test does not
   dominate the run (36 s down to 4 s).
-- **Not done yet.** The AI provider clients with their fallback and health
-  rules, audio capture and the Deepgram socket, screen capture, the global
-  hotkeys, the screens of the interface and an installer.
+- **Not done yet.** The AI provider clients (the requests and the answers;
+  the fallback and health rules are written), audio capture and the Deepgram
+  socket, screen capture, the global hotkeys, the screens of the interface
+  and an installer.

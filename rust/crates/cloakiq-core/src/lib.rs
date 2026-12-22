@@ -4,6 +4,7 @@
 //! live turn and the small JSON reader everything else shares. None of it
 //! has an external dependency.
 
+pub mod ai;
 pub mod catalog;
 pub mod crypto;
 pub mod detector;

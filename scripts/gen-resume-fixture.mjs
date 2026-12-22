@@ -1595,6 +1595,368 @@ fileCase(
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 );
 
+// --- The PDFs. -----------------------------------------------------------
+// Deterministic files: object bodies in order, a fixed xref, no dates. The
+// outcomes come from the reference extract, so pdf.js's text layer is what
+// the fixture records.
+
+function makePdf(parts, trailerExtra = "") {
+  let body = "%PDF-1.7\n";
+  const offsets = [];
+  for (const part of parts) {
+    offsets.push(Buffer.byteLength(body, "latin1"));
+    const n = offsets.length;
+    if (typeof part === "string") {
+      body += `${n} 0 obj ${part} endobj\n`;
+    } else {
+      const data = part.stream;
+      body += `${n} 0 obj << ${part.dict} /Length ${Buffer.byteLength(data, "latin1")} >> stream\n${data}\nendstream\nendobj\n`;
+    }
+  }
+  const start = Buffer.byteLength(body, "latin1");
+  let xref = `xref\n0 ${parts.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) xref += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  xref += `trailer << /Size ${parts.length + 1} /Root 1 0 R${trailerExtra} >>\nstartxref\n${start}\n%%EOF\n`;
+  return Buffer.from(body + xref, "latin1");
+}
+
+/** The page shell: catalog, pages, one page, the given font resources. */
+function pageParts(fontDicts, content, { resources = fontRes(fontDicts), pageExtra = "", contentsRef = 5 } = {}) {
+  const parts = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << ${resources} >> /Contents ${contentsRef} 0 R${pageExtra} >>`,
+    ...fontDicts,
+  ];
+  while (parts.length < contentsRef - 1) parts.push("<< >>");
+  parts.push({ dict: "", stream: content });
+  return parts;
+}
+
+const helvetica = (extra = "") =>
+  `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding ${extra} >>`;
+const fontRes = (dicts, names = dicts.map((_, i) => `F${i + 1}`)) =>
+  `/Font << ${dicts.map((_, i) => `/F${i + 1} ${4 + i} 0 R`).join(" ")} >>`;
+
+const pdfCase = (label, bytes, min) => fileCase(label, bytes, "resume.pdf", "application/pdf", min);
+
+// A page whose /Font resource is missing: pdf.js falls back to Helvetica,
+// and so does the port.
+pdfCase(
+  "pdfNoFontRes",
+  makePdf(
+    pageParts(
+      [helvetica()],
+      "BT /F1 12 Tf 72 720 Td (Fallback font words here) Tj ET",
+      { resources: "" },
+    ),
+  ),
+  5,
+);
+pdfCase(
+  "pdfHello",
+  makePdf(pageParts([helvetica()], "BT /F1 12 Tf 72 720 Td (Hello World) Tj ET")),
+  5,
+);
+pdfCase(
+  "pdfTwoLines",
+  makePdf(
+    pageParts(
+      [helvetica()],
+      "BT /F1 14 Tf 72 720 Td (First line) Tj 0 -20 Td (Second line) Tj ET",
+    ),
+  ),
+  5,
+);
+pdfCase(
+  "pdfParagraph",
+  makePdf(
+    pageParts(
+      [helvetica()],
+      "BT /F1 14 Tf 72 720 Td (Section one) Tj 0 -40 Td (Section two) Tj ET",
+    ),
+  ),
+  5,
+);
+pdfCase(
+  "pdfSpaces",
+  makePdf(
+    pageParts(
+      [helvetica()],
+      "BT /F1 12 Tf 72 720 Td (Hello  World  and goodbye) Tj ET",
+    ),
+  ),
+  5,
+);
+pdfCase(
+  "pdfColumn",
+  makePdf(
+    pageParts(
+      [helvetica()],
+      "BT /F1 12 Tf 72 720 Td (Left column) Tj 200 0 Td (Right column) Tj ET",
+    ),
+  ),
+  5,
+);
+pdfCase(
+  "pdfKern",
+  makePdf(pageParts([helvetica()], "BT /F1 12 Tf 72 720 Td [(HelloAB) -500 (CDWorld)] TJ ET")),
+  5,
+);
+pdfCase(
+  "pdfWinAnsi",
+  makePdf(pageParts([helvetica()], "BT /F1 12 Tf 72 720 Td <81A19192939495E9> ( and more words) Tj ET")),
+  5,
+);
+pdfCase(
+  "pdfEmptyBytes",
+  makePdf(pageParts([helvetica()], "BT /F1 12 Tf 72 720 Td <610109620A63> ( and more) Tj ET")),
+  5,
+);
+pdfCase(
+  "pdfTwoFonts",
+  makePdf(
+    pageParts(
+      [helvetica(), helvetica(" /BaseFont /Helvetica-Bold")],
+      "BT /F1 12 Tf 72 720 Td (Hello) Tj /F2 18 Tf (World) Tj ET",
+      {
+        resources: fontRes([helvetica(), helvetica(" /BaseFont /Helvetica-Bold")]),
+        contentsRef: 6,
+      },
+    ),
+  ),
+  5,
+);
+pdfCase(
+  "pdfQRestore",
+  makePdf(
+    pageParts(
+      [helvetica(), helvetica(" /BaseFont /Courier")],
+      "BT /F1 12 Tf 72 720 Td q /F2 12 Tf (inner) Tj Q (outer) Tj ET",
+      {
+        resources: fontRes([helvetica(), helvetica(" /BaseFont /Courier")]),
+        contentsRef: 6,
+      },
+    ),
+  ),
+  5,
+);
+pdfCase(
+  "pdfGStateFont",
+  makePdf(
+    pageParts(
+      [helvetica()],
+      "BT /F1 12 Tf 72 720 Td (first) Tj /G1 gs (second) Tj ET",
+      {
+        resources: `${fontRes([helvetica()])} /ExtGState << /G1 << /Font [4 0 R 14] >> >>`,
+        contentsRef: 6,
+      },
+    ),
+  ),
+  5,
+);
+pdfCase(
+  "pdfFormXobj",
+  (() => {
+    const parts = [
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> /XObject << /X1 5 0 R >> >> /Contents 6 0 R >>",
+      helvetica(),
+      {
+        dict: "/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >>",
+        stream: "BT /F1 10 Tf 72 600 Td (Text from a form) Tj ET",
+      },
+      { dict: "", stream: "BT /F1 12 Tf 72 720 Td (Before) Tj /X1 Do ET" },
+    ];
+    return makePdf(parts);
+  })(),
+  5,
+);
+pdfCase(
+  "pdfDifferences",
+  makePdf(
+    pageParts(
+      [
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [65 /bullet 66 /star] >> >>",
+      ],
+      "BT /F1 12 Tf 72 720 Td (Mixing Ay and By here) Tj ET",
+    ),
+  ),
+  5,
+);
+pdfCase(
+  "pdfSymbol",
+  makePdf(
+    pageParts(
+      ["<< /Type /Font /Subtype /Type1 /BaseFont /Symbol /Encoding /WinAnsiEncoding >>"],
+      "BT /F1 12 Tf 72 720 Td (abcdef) Tj ET",
+    ),
+  ),
+  5,
+);
+pdfCase(
+  "pdfCourier",
+  makePdf(
+    pageParts(
+      ["<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>"],
+      "BT /F1 12 Tf 72 720 Td (Courier words) Tj ET",
+    ),
+  ),
+  5,
+);
+pdfCase(
+  "pdfDescriptorWidths",
+  makePdf(
+    pageParts(
+      [
+        helvetica(" /FontDescriptor 5 0 R /FirstChar 32 /LastChar 121 /Widths [278 355 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 500]"),
+        "<< /Type /FontDescriptor /FontName /Helvetica /Flags 32 /FontBBox [-166 -225 1000 931] /ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 718 /StemV 88 /MissingWidth 278 >>",
+      ],
+      "BT /F1 12 Tf 72 720 Td (Widths array here) Tj ET",
+      { contentsRef: 6 },
+    ),
+  ),
+  5,
+);
+pdfCase(
+  "pdfType0",
+  (() => {
+    const toUnicode =
+      "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n3 beginbfchar\n<0001> <0041>\n<0002> <0042>\n<0003> <0043>\nendbfchar\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend";
+    const parts = [
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 6 0 R >>",
+      "<< /Type /Font /Subtype /Type0 /BaseFont /Fixture /Encoding /Identity-H /DescendantFonts [5 0 R] /ToUnicode 7 0 R >>",
+      "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Fixture /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 600 /W [1 [500 600 700]] >>",
+      { dict: "", stream: "BT /F1 12 Tf 72 720 Td <00010002000300010002> Tj ET" },
+      { dict: "", stream: toUnicode },
+    ];
+    return makePdf(parts);
+  })(),
+  5,
+);
+pdfCase(
+  "pdfToUnicode",
+  makePdf([
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 6 0 R >>",
+    helvetica(" /ToUnicode 7 0 R"),
+    "<< >>",
+    { dict: "", stream: "BT /F1 12 Tf 72 720 Td (ABCDEF) Tj ET" },
+    {
+      dict: "",
+      stream:
+        "/CIDInit /ProcSet findresource begin 12 dict begin begincmap 3 beginbfchar <41> <005A> <42> <0059> <43> <0058> endbfchar endcmap CMapName currentdict /CMap defineresource pop end end",
+    },
+  ]),
+  5,
+);
+pdfCase(
+  "pdfMarkedContent",
+  makePdf(
+    pageParts(
+      [helvetica()],
+      "BT /F1 12 Tf 72 720 Td /Span BMC (Marked text here) Tj EMC ET",
+    ),
+  ),
+  5,
+);
+pdfCase(
+  "pdfTStar",
+  makePdf(
+    pageParts([helvetica()], "BT /F1 12 Tf 20 TL 72 720 Td (one) Tj T* (two) Tj ET"),
+  ),
+  5,
+);
+pdfCase(
+  "pdfQuote",
+  makePdf(pageParts([helvetica()], "BT /F1 12 Tf 18 TL 72 720 Td (First quote) ' (Second quote) ET")),
+  5,
+);
+pdfCase(
+  "pdfDoubleQuote",
+  makePdf(pageParts([helvetica()], 'BT /F1 12 Tf 72 720 Td 10 20 (After double quote) " ET')),
+  5,
+);
+pdfCase(
+  "pdfContentsArray",
+  makePdf([
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents [5 0 R 6 0 R] >>",
+    helvetica(),
+    { dict: "", stream: "BT /F1 12 Tf 72 720 Td (Stream one) Tj ET" },
+    { dict: "", stream: "BT /F1 12 Tf 72 700 Td (Stream two) Tj ET" },
+  ]),
+  5,
+);
+// A resume-shaped page: the default minimum, a few lines, real spacing.
+pdfCase(
+  "pdfResumePage",
+  makePdf(
+    pageParts(
+      [helvetica(), helvetica(" /BaseFont /Helvetica-Bold")],
+      [
+        "BT /F2 24 Tf 72 730 Td (Priya Sharma) Tj ET",
+        "BT /F1 12 Tf 72 710 Td (Senior software engineer with eight years of experience) Tj ET",
+        "BT /F1 12 Tf 72 694 Td (building developer tools and distributed systems in Lucknow.) Tj ET",
+        "BT /F2 14 Tf 72 664 Td (EXPERIENCE) Tj ET",
+        "BT /F1 12 Tf 72 644 Td (Built a resume parser that reads PDFs, Word files and plain) Tj ET",
+        "BT /F1 12 Tf 72 628 Td (text on the device, with no upload and no server round trip.) Tj ET",
+      ].join("\n"),
+      {
+        resources: fontRes([helvetica(), helvetica(" /BaseFont /Helvetica-Bold")]),
+        contentsRef: 6,
+      },
+    ),
+  ),
+);
+// Eleven pages: only the first ten are read, and the result says so.
+pdfCase(
+  "pdfElevenPages",
+  (() => {
+    const kids = [];
+    const parts = ["<< /Type /Catalog /Pages 2 0 R >>"];
+    for (let i = 0; i < 11; i++) kids.push(`${3 + i * 2} 0 R`);
+    parts.push(`<< /Type /Pages /Kids [${kids.join(" ")}] /Count 11 >>`);
+    for (let i = 0; i < 11; i++) {
+      parts.push(
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${4 + i * 2} 0 R >> >> /Contents ${5 + i * 2} 0 R >>`,
+      );
+      parts.push(helvetica());
+      parts.push({
+        dict: "",
+        stream: `BT /F1 12 Tf 72 720 Td (Page ${i + 1} of the file with enough words to read.) Tj ET`,
+      });
+    }
+    return makePdf(parts);
+  })(),
+);
+pdfCase(
+  "pdfEncrypted",
+  makePdf(
+    [
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+      helvetica(),
+      { dict: "", stream: "BT /F1 12 Tf 72 720 Td (Secret words behind a password.) Tj ET" },
+      "<< /Filter /Standard /V 1 /R 2 /P -4 /O <0123456789abcdef0123456789abcdef> /U <fedcba9876543210fedcba9876543210> >>",
+    ],
+    " /Encrypt 6 0 R",
+  ),
+);
+fileCase(
+  "pdfGarbage",
+  Buffer.from("%PDF-1.7\n%not really a pdf at all, just the header\n\u0000\u0001\u0002broken", "latin1"),
+  "resume.pdf",
+  "application/pdf",
+  5,
+);
+
 for (const { label, bytes, name, mime, min } of FILE) {
   const file = new File([bytes], name, { type: mime });
   let o;

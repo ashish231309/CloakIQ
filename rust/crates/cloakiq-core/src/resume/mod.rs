@@ -19,6 +19,10 @@ mod docx_zip;
 pub mod entry;
 pub mod parse;
 pub mod pdf;
+mod pdf_content;
+mod pdf_font;
+mod pdf_read;
+mod pdf_tables;
 pub mod prompt;
 pub mod text;
 
@@ -96,6 +100,10 @@ pub const AI_TIMEOUT: Duration = Duration::from_millis(45_000);
 pub const EXTRACT_TIMEOUT: Duration = Duration::from_millis(40_000);
 
 /// "No readable text" is said the same way by every reader.
+pub(crate) const BAD_PDF: &str =
+    "We couldn't open that PDF — it looks damaged or isn't a real PDF. Try exporting it again from your editor.";
+pub(crate) const MSG_PASSWORD: &str =
+    "This PDF is password-protected. Save an unprotected copy (or remove the password) and upload it again.";
 pub(crate) const NO_TEXT: &str =
     "We couldn't find any readable text in that file. If it's a scan, upload it as a PDF or image instead.";
 

@@ -959,6 +959,10 @@ and are tested here, and two that call Windows.
   server (4), and closing without waiting for the reader (1). The stand-in
   ends the process if a handle is ever closed while a call is in progress;
   it never did.
+- **The Windows run.** After the compile errors above were fixed, the run
+  on Windows is green: format, clippy and 52 tests in `cloakiq-win`. All 15
+  socket tests pass against the real `winhttp.dll`, the loopback capture
+  opens or reports that the machine has no playback device, and the five
+  DPAPI tests run against the real Data Protection API.
 - **Not done yet.** Screen capture, the global hotkeys, the screens of the
-  interface and an installer. The capture and the socket have not run on
-  Windows yet: that is the next CI run.
+  interface and an installer.

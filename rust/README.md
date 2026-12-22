@@ -11,7 +11,7 @@ Electron app.
 | --- | --- | --- |
 | `cloakiq-core` | Everything with no interface and no platform: the question detector, the prompts, the settings store and its import of the Electron store, the notes, the transcript export, the AI rules (the order providers are tried in, the stand-in model, the health memory, the measured speeds), the seven provider clients (what each is sent and how its answer is read), the fallback chain and the hedge, the model catalog, the shortcuts, the languages, JSON, audio framing and the timing of a live turn | Written and tested. No external dependency. |
 | `cloakiq-audio` | The speech stream: its parameters and URL | Configuration only. Capture and the socket come with the native audio path. |
-| `cloakiq-win` | The Windows calls: capture exclusion and its read-back, and the HTTP transport | The capture policy is written and tested against a fake. HTTP (`http.rs`) is written on `winhttp.dll` and tested against a local server. Both are compiled on Windows only. |
+| `cloakiq-win` | The Windows calls: capture exclusion and its read-back, the HTTP transport and the seal of the store | The capture policy is written and tested against a fake. HTTP (`http.rs`) is written on `winhttp.dll` and tested against a local server. The store's protector (`dpapi.rs`) is the Data Protection API behind a trait. The Windows calls are compiled on Windows only. |
 | `cloakiq-cli` | The headless build (`cloakiq`) | `info`, `version`, `detect` and `help`. |
 | `cloakiq-app` | The interface, in Slint | A window with a status line, the About notice and a tray icon. `--selftest` applies capture exclusion to the real window and reads it back. The screens come with Milestone 3. |
 
@@ -81,7 +81,7 @@ workspace keeps its promise of no third-party dependency.
 | --- | --- |
 | 0 | The workspace, the crates and the CI that builds them. Done. |
 | 1 | The question detector in Rust, checked against the TypeScript one. Done. |
-| 2 | The engine without an interface: the settings store, the AI providers with their fallback and health rules, the prompts, audio capture and the Deepgram stream, screen capture, hotkeys and stealth. In progress: the store and its import, the prompts, the notes, the export, the AI rules, the provider clients with the fallback chain and the hedge, the model catalog, the shortcuts, the languages and the network transport are written and checked. Audio capture, screen capture and hotkeys are next. |
+| 2 | The engine without an interface: the settings store, the AI providers with their fallback and health rules, the prompts, audio capture and the Deepgram stream, screen capture, hotkeys and stealth. In progress: the store and its import, the prompts, the notes, the export, the AI rules, the provider clients with the fallback chain and the hedge, the model catalog, the shortcuts, the languages, the network transport and the store's seal are written and checked. Audio capture, screen capture and hotkeys are next. |
 | 3 | The interface in Slint: the overlay, the settings panels, notes, export, attachments and About. |
 | 4 | Parity: every feature of the Electron app has its Rust counterpart, both apps stand alone, and the Rust app imports the Electron store. |
 | 5 | Packaging: the `.exe` artifacts of both apps and the release. |
@@ -94,6 +94,12 @@ workspace keeps its promise of no third-party dependency.
   the Electron app's store if it is there, and Settings has an *Import from the
   Electron app* action for later changes. The two apps never write the same
   file, so neither can damage the other's data.
+- **The store is sealed by Windows, not by a key of the app's own.** The
+  Data Protection API opens what it sealed for the same signed-in user on
+  the same machine and for nobody else, so there is no key to type in, to
+  lose or to back up. A fixed extra value is mixed in, so a blob copied out
+  of the store is not opened by another program that merely calls the same
+  API for the same user.
 - **The interface is Slint** (version 1.19.1), with the AboutSlint notice in
   the About screen. Slint is free for desktop applications under its
   royalty-free licence when that notice is shown; the application's own files
@@ -111,7 +117,9 @@ workspace keeps its promise of no third-party dependency.
   piece and gives up the moment the request is stopped or its time is up.
   Closing a handle from another thread while Windows is using it is not
   safe, so a request that was given up on is left to end on its own (the
-  per-step limits see to that) and then closes itself.
+  per-step limits see to that) and then closes itself. Each read asks for
+  exactly what Windows says is there: a read that asks for more waits until
+  the buffer is full or the answer is over, which is the end of streaming.
 - **The hedge runs its two requests on two threads.** The first is the
   normal chain, the second is one provider with no fallback, and the thread
   that asked for the answer decides which of them is shown. Neither request

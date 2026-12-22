@@ -804,16 +804,58 @@ The provider clients now have something to send their requests over:
   a server that is not there, a header with a line break, the address parser,
   and the hedge itself: its first request goes to a server that says nothing
   and its second answers, and the first is stopped rather than waited for.
+- **What the first Windows run caught.** The real calls compiled and
+  clippy was clean on Windows, and 16 of the 19 tests passed. Three failed,
+  all of them tests that read an answer the server is still writing: the
+  first piece never arrived. The cause is a WinHTTP behaviour the stand-in
+  did not have. A read that asks for more than Windows has waits until the
+  buffer is full or the answer is over, and the read asked for the whole
+  16 KB buffer every time. Each read now asks for exactly what Windows says
+  is there (one byte when Windows says there is nothing, so that a read of
+  zero bytes still marks the end and a read that fails still reports an
+  answer that was cut short). The stand-in was made to wait the way Windows
+  does: it reproduces the three failures without the fix and passes with it.
 - **How it was checked here.** This machine is not Windows, so the tests
   cannot run against `winhttp.dll`. They were run on the unprivileged copy in
-  `/tmp` against a stand-in for the eleven WinHTTP calls that blocks the way
-  WinHTTP does (it is not part of the repository): 19 tests pass, 7 of them
-  the capture-exclusion tests that were already there. Three deliberate
-  mistakes were each caught by the test that covers them: a wait that ignores
-  the stop flag (3 tests fail), a wait that ignores the deadline (1), and a
-  read that goes on after the caller has had enough (1). Format and clippy
-  are clean with the Windows calls in place; the first CI run on Windows is
-  the first time the real calls are compiled and linked.
+  `/tmp` against a stand-in for the eleven WinHTTP calls (it is not part of
+  the repository): 19 tests pass, 7 of them the capture-exclusion tests that
+  were already there. Four deliberate mistakes were each caught by the tests
+  that cover them: a wait that ignores the stop flag (3 tests fail), a wait
+  that ignores the deadline (1), a read that goes on after the caller has had
+  enough (1), and a read that asks for the whole buffer (the 3 that failed on
+  Windows). Format and clippy are clean with the Windows calls in place.
 - **Not done yet.** Audio capture and the Deepgram socket, screen capture,
   the global hotkeys, the DPAPI protector of the store, the screens of the
   interface and an installer.
+
+## The seal of the store
+
+The settings store had a `Protector` trait and a stand-in for it; it now has
+the real one, `cloakiq-win/src/dpapi.rs`.
+
+- **What it is.** `Dpapi` implements `Protector` on the two Data Protection
+  API calls: what is sealed can be opened by the same signed-in user on the
+  same machine and by nobody else. No dialog is ever shown, and no key of
+  the app's own is involved, so there is nothing to type in or back up.
+- **The extra value.** Every blob is sealed with one fixed extra value, and
+  opened with the same one. It is not a secret: it is there so that a blob
+  copied out of the store is not opened by another program that merely calls
+  the same API for the same user.
+- **The wording.** A refusal is shown as a sentence with the Windows code
+  at the end, for the errors a user can act on (no key for this user on this
+  machine, the user's key could not be used, the data was not sealed by this
+  app for this user, out of memory) and as the code alone for the rest.
+- **Tests.** Five tests run everywhere: what is sealed is opened again, the
+  same extra value goes out both ways, a blob sealed with another value is
+  not opened, nothing is asked of Windows for nothing, and a refusal is
+  shown in words with its code. Five more run on Windows against the real
+  calls: the round trip (the text is not in the blob), two blobs of the same
+  text differing, a blob that was changed, a blob sealed with another value,
+  and the store itself saved and loaded through Windows.
+- **How it was checked here.** On the unprivileged copy in `/tmp`: format
+  and clippy clean with the Windows calls compiled in, and the five tests
+  that run anywhere pass (24 in the crate with the HTTP tests, against the
+  stand-in for WinHTTP). The five that need Windows are for the first CI run
+  on Windows.
+- **Not done yet.** Audio capture and the Deepgram socket, screen capture,
+  the global hotkeys, the screens of the interface and an installer.

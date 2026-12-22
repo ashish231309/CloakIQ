@@ -8,9 +8,14 @@
 //! any machine.
 //!
 //! It is also HTTP, in the `http` module: the transport the AI providers of
-//! `cloakiq-core` send their requests over, on `winhttp.dll`.
+//! `cloakiq-core` send their requests over, on `winhttp.dll`. And it is the
+//! seal of the settings store, in the `dpapi` module: the Data Protection
+//! API, behind a trait, so what is added around the two calls can be tested
+//! on any machine.
 
 use std::collections::{HashMap, HashSet};
+
+pub mod dpapi;
 
 #[cfg(windows)]
 pub mod http;

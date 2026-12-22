@@ -23,6 +23,11 @@
 //! up on finishes the Windows call it is in (the per-step limits end it),
 //! finds nobody listening and closes its handles.
 //!
+//! One WinHTTP behaviour shapes the worker: a read that asks for more than
+//! Windows has waits until the buffer is full or the answer is over. An
+//! answer that is still being written would then never be handed over, so
+//! each read asks for exactly what Windows says is there.
+//!
 //! The calls are compiled on Windows only.
 
 use std::ffi::c_void;
@@ -52,6 +57,7 @@ const ERROR_WINHTTP_NAME_NOT_RESOLVED: u32 = 12_007;
 const ERROR_WINHTTP_OPERATION_CANCELLED: u32 = 12_017;
 const ERROR_WINHTTP_CANNOT_CONNECT: u32 = 12_029;
 const ERROR_WINHTTP_CONNECTION_ERROR: u32 = 12_030;
+const ERROR_WINHTTP_INVALID_SERVER_RESPONSE: u32 = 12_152;
 const ERROR_WINHTTP_SECURE_FAILURE: u32 = 12_175;
 
 /// How often the waiting side looks at the stop flag and at the clock.
@@ -382,17 +388,25 @@ fn work(session: &Mutex<Session>, plan: &Plan, commands: &Receiver<()>, replies:
             let _ = replies.send(Reply::Failed(last_error()));
             break;
         }
-        if available == 0 {
-            let _ = replies.send(Reply::End);
-            break;
-        }
+        // Ask for what Windows says is there. Asking for more makes
+        // Windows wait until the buffer is full or the answer is over, and
+        // an answer that is still being written would never arrive. When
+        // Windows says there is nothing, one byte is asked for: a read of
+        // zero bytes is the end of the answer, and a read that fails says
+        // the answer was cut short.
+        let wanted = if available == 0 {
+            1
+        } else {
+            available.min(buffer.len() as u32)
+        };
         let mut read: u32 = 0;
-        // SAFETY: the buffer holds `READ_BUFFER` bytes.
+        // SAFETY: the buffer holds `READ_BUFFER` bytes, and `wanted` is at
+        // least 1 and at most that.
         if unsafe {
             WinHttpReadData(
                 opened,
                 buffer.as_mut_ptr() as *mut c_void,
-                buffer.len() as u32,
+                wanted,
                 &mut read,
             )
         } == 0
@@ -503,6 +517,7 @@ fn describe(code: u32) -> String {
         ERROR_WINHTTP_NAME_NOT_RESOLVED => "the host name could not be resolved",
         ERROR_WINHTTP_CANNOT_CONNECT => "the connection to the server failed",
         ERROR_WINHTTP_CONNECTION_ERROR => "the connection to the server was lost",
+        ERROR_WINHTTP_INVALID_SERVER_RESPONSE => "the answer was cut short or could not be read",
         ERROR_WINHTTP_SECURE_FAILURE => "the secure connection could not be made",
         ERROR_WINHTTP_TIMEOUT => "the request timed out",
         ERROR_INVALID_HANDLE => "the request was closed",
@@ -1020,7 +1035,10 @@ mod tests {
             false
         });
         assert!(result.is_ok(), "{result:?}");
-        assert_eq!(seen, ["one"]);
+        // The first piece was handed over, and nothing was asked for after
+        // the caller had said it had had enough.
+        assert_eq!(seen.len(), 1);
+        assert!("onetwo".starts_with(&seen[0]), "{seen:?}");
         assert!(started.elapsed() < HOLD, "took {:?}", started.elapsed());
     }
 

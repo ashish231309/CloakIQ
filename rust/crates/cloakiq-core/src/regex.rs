@@ -16,7 +16,7 @@
 //! `\w`, `\d` and `\b` are ASCII, as they are in JavaScript without the `u`
 //! flag, and so is case folding. A match is looked for at every position, so
 //! [`Regex::is_match`] answers what `RegExp.prototype.test` answers. Nothing
-//! is captured.
+//! is captured, unless asked for with [`Regex::captures`].
 
 use std::fmt;
 
@@ -36,11 +36,17 @@ impl fmt::Display for SyntaxError {
 
 impl std::error::Error for SyntaxError {}
 
+/// Where each capture group of a match starts and ends, in characters.
+/// Group 0 is the whole match.
+pub type Captures = [Option<(usize, usize)>];
+
 /// A compiled pattern.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Regex {
     node: Node,
     ignore_case: bool,
+    /// How many capture groups the pattern has.
+    groups: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +66,11 @@ enum Node {
     WordBoundary,
     Start,
     End,
+    /// A capture group; `index` counts from 1, as JavaScript counts them.
+    Group {
+        index: usize,
+        node: Box<Node>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -87,51 +98,128 @@ impl Regex {
         let mut parser = Parser {
             chars: pattern.chars().collect(),
             pos: 0,
+            groups: 0,
         };
         let node = parser.alternation()?;
         if parser.pos != parser.chars.len() {
             return Err(parser.error("a ) without a ("));
         }
-        Ok(Regex { node, ignore_case })
+        Ok(Regex {
+            node,
+            ignore_case,
+            groups: parser.groups,
+        })
     }
 
     /// Whether the pattern matches anywhere in `text`.
     pub fn is_match(&self, text: &str) -> bool {
         let chars: Vec<char> = text.chars().collect();
+        let mut groups: Vec<Option<(usize, usize)>> = vec![None; self.groups + 1];
         (0..=chars.len()).any(|start| {
             self.node
-                .matches(&chars, start, self.ignore_case, &mut |_| true)
+                .matches(&chars, start, self.ignore_case, &mut groups, &mut |_, _| {
+                    true
+                })
         })
     }
+
+    /// Where the leftmost match of the pattern in `text` starts and ends,
+    /// in characters. It is the match JavaScript's `exec` returns: the
+    /// leftmost one, and of those the one a greedy pattern reaches first.
+    pub fn find(&self, text: &str) -> Option<(usize, usize)> {
+        self.captures(text)
+            .and_then(|groups| groups.first().copied().flatten())
+    }
+
+    /// The leftmost match with its capture groups: where each group starts
+    /// and ends in characters, group 0 being the whole match. A group that
+    /// took no part in the match is `None`.
+    pub fn captures(&self, text: &str) -> Option<Vec<Option<(usize, usize)>>> {
+        let chars: Vec<char> = text.chars().collect();
+        for start in 0..=chars.len() {
+            let mut groups: Vec<Option<(usize, usize)>> = vec![None; self.groups + 1];
+            let matched = self.node.matches(
+                &chars,
+                start,
+                self.ignore_case,
+                &mut groups,
+                &mut |end, groups| {
+                    groups[0] = Some((start, end));
+                    true
+                },
+            );
+            if matched {
+                return Some(groups);
+            }
+        }
+        None
+    }
+}
+
+/// The text between two character offsets of `text`, as [`Regex::find`]
+/// and [`Regex::captures`] give them.
+pub fn slice(text: &str, span: (usize, usize)) -> &str {
+    let mut offsets = text.char_indices().map(|(at, _)| at);
+    let start = offsets.nth(span.0).unwrap_or(text.len());
+    let end = if span.1 <= span.0 {
+        start
+    } else {
+        offsets.nth(span.1 - span.0 - 1).unwrap_or(text.len())
+    };
+    &text[start..end]
 }
 
 impl Node {
     /// Whether the node matches at `pos` and the rest of the pattern, given
-    /// as the continuation `k`, matches after it.
+    /// as the continuation `k`, matches after it. `groups` holds the
+    /// captures so far and is handed on with every step of the match.
     fn matches(
         &self,
         text: &[char],
         pos: usize,
         ignore_case: bool,
-        k: &mut dyn FnMut(usize) -> bool,
+        groups: &mut Captures,
+        k: &mut dyn FnMut(usize, &mut Captures) -> bool,
     ) -> bool {
         match self {
-            Node::Empty => k(pos),
+            Node::Empty => k(pos, groups),
             Node::Char(expected) => {
-                pos < text.len() && same_char(*expected, text[pos], ignore_case) && k(pos + 1)
+                pos < text.len()
+                    && same_char(*expected, text[pos], ignore_case)
+                    && k(pos + 1, groups)
             }
-            Node::Any => pos < text.len() && text[pos] != '\n' && k(pos + 1),
+            Node::Any => pos < text.len() && text[pos] != '\n' && k(pos + 1, groups),
             Node::Class(class) => {
-                pos < text.len() && class.contains(text[pos], ignore_case) && k(pos + 1)
+                pos < text.len() && class.contains(text[pos], ignore_case) && k(pos + 1, groups)
             }
-            Node::Concat(items) => concat(items, text, pos, ignore_case, k),
+            Node::Concat(items) => concat(items, text, pos, ignore_case, groups, k),
             Node::Alt(options) => options
                 .iter()
-                .any(|option| option.matches(text, pos, ignore_case, k)),
-            Node::Repeat { .. } => repeat(self, 0, text, pos, ignore_case, k),
-            Node::WordBoundary => is_word_boundary(text, pos) && k(pos),
-            Node::Start => pos == 0 && k(pos),
-            Node::End => pos == text.len() && k(pos),
+                .any(|option| option.matches(text, pos, ignore_case, groups, k)),
+            Node::Repeat { .. } => repeat(self, 0, text, pos, ignore_case, groups, k),
+            Node::WordBoundary => is_word_boundary(text, pos) && k(pos, groups),
+            Node::Start => pos == 0 && k(pos, groups),
+            Node::End => pos == text.len() && k(pos, groups),
+            Node::Group { index, node } => {
+                let before = groups[*index];
+                let matched = node.matches(text, pos, ignore_case, groups, &mut |end, groups| {
+                    let previous = groups[*index];
+                    groups[*index] = Some((pos, end));
+                    // What follows the group may fail, and then another
+                    // way through the group is tried: the capture of the
+                    // way that failed is put back.
+                    if k(end, groups) {
+                        true
+                    } else {
+                        groups[*index] = previous;
+                        false
+                    }
+                });
+                if !matched {
+                    groups[*index] = before;
+                }
+                matched
+            }
         }
     }
 }
@@ -141,12 +229,13 @@ fn concat(
     text: &[char],
     pos: usize,
     ignore_case: bool,
-    k: &mut dyn FnMut(usize) -> bool,
+    groups: &mut Captures,
+    k: &mut dyn FnMut(usize, &mut Captures) -> bool,
 ) -> bool {
     match items.split_first() {
-        None => k(pos),
-        Some((head, rest)) => head.matches(text, pos, ignore_case, &mut |next| {
-            concat(rest, text, next, ignore_case, k)
+        None => k(pos, groups),
+        Some((head, rest)) => head.matches(text, pos, ignore_case, groups, &mut |next, groups| {
+            concat(rest, text, next, ignore_case, groups, k)
         }),
     }
 }
@@ -158,7 +247,8 @@ fn repeat(
     text: &[char],
     pos: usize,
     ignore_case: bool,
-    k: &mut dyn FnMut(usize) -> bool,
+    groups: &mut Captures,
+    k: &mut dyn FnMut(usize, &mut Captures) -> bool,
 ) -> bool {
     let Node::Repeat {
         node: inner,
@@ -167,22 +257,22 @@ fn repeat(
         greedy,
     } = node
     else {
-        return k(pos);
+        return k(pos, groups);
     };
     let can_take = max.is_none_or(|max| count < max);
-    let take = |k: &mut dyn FnMut(usize) -> bool| -> bool {
+    let take = |groups: &mut Captures, k: &mut dyn FnMut(usize, &mut Captures) -> bool| -> bool {
         can_take
-            && inner.matches(text, pos, ignore_case, &mut |next| {
+            && inner.matches(text, pos, ignore_case, groups, &mut |next, groups| {
                 // An iteration that consumed nothing ends the repetition, as
                 // it does in JavaScript, so `(?:a*)*` cannot go round forever.
-                next != pos && repeat(node, count + 1, text, next, ignore_case, k)
+                next != pos && repeat(node, count + 1, text, next, ignore_case, groups, k)
             })
     };
     // The order of the two tries is what makes a quantifier greedy or lazy.
     match (count < *min, *greedy) {
-        (true, _) => take(k),
-        (false, true) => take(k) || k(pos),
-        (false, false) => k(pos) || take(k),
+        (true, _) => take(groups, k),
+        (false, true) => take(groups, k) || k(pos, groups),
+        (false, false) => k(pos, groups) || take(groups, k),
     }
 }
 
@@ -254,6 +344,8 @@ fn is_word_boundary(text: &[char], pos: usize) -> bool {
 struct Parser {
     chars: Vec<char>,
     pos: usize,
+    /// How many capture groups have been opened so far.
+    groups: usize,
 }
 
 /// What an escape sequence in a pattern stands for.
@@ -323,19 +415,27 @@ impl Parser {
         };
         match c {
             '(' => {
-                // Both capturing and non-capturing groups read the same way:
-                // nothing is captured.
-                if self.peek() == Some('?') {
+                let index = if self.peek() == Some('?') {
                     if self.chars.get(self.pos + 1) != Some(&':') {
                         return Err(self.error("only (?: ...) groups are supported"));
                     }
                     self.pos += 2;
-                }
+                    None
+                } else {
+                    self.groups += 1;
+                    Some(self.groups)
+                };
                 let node = self.alternation()?;
                 if self.next() != Some(')') {
                     return Err(self.error("a ( without a )"));
                 }
-                Ok(node)
+                Ok(match index {
+                    Some(index) => Node::Group {
+                        index,
+                        node: Box::new(node),
+                    },
+                    None => node,
+                })
             }
             '[' => Ok(Node::Class(self.class()?)),
             '.' => Ok(Node::Any),
@@ -655,6 +755,69 @@ mod tests {
         for pattern in crate::prompts_data::PERSONAL_PATTERNS {
             assert!(Regex::new(pattern, true).is_ok(), "{pattern}");
         }
+    }
+
+    fn find(pattern: &str, text: &str) -> Option<(usize, usize)> {
+        Regex::new(pattern, false)
+            .unwrap_or_else(|err| panic!("{pattern}: {err}"))
+            .find(text)
+    }
+
+    fn group(pattern: &str, text: &str, index: usize) -> Option<String> {
+        let regex = Regex::new(pattern, false).unwrap_or_else(|err| panic!("{pattern}: {err}"));
+        let groups = regex.captures(text)?;
+        groups
+            .get(index)
+            .copied()
+            .flatten()
+            .map(|span| slice(text, span).to_string())
+    }
+
+    #[test]
+    fn the_leftmost_match_is_found() {
+        assert_eq!(find("cat", "a cat sat"), Some((2, 5)));
+        assert_eq!(find("cat", "a dog sat"), None);
+        assert_eq!(find("", "abc"), Some((0, 0)));
+        assert_eq!(find("^a+", "baaa"), None);
+        assert_eq!(find("a+", "baaa"), Some((1, 4)));
+        // Greedy first, then whatever lets the rest of the pattern match.
+        assert_eq!(find("a+b", "aaab"), Some((0, 4)));
+        assert_eq!(find("a+?b", "aaab"), Some((0, 4)));
+        assert_eq!(find("a{2,3}b", "aaaab"), Some((1, 5)));
+        // Offsets count characters, not bytes.
+        assert_eq!(find("b", "é b"), Some((2, 3)));
+        assert_eq!(slice("é b", (2, 3)), "b");
+        assert_eq!(slice("abc", (3, 3)), "");
+        assert_eq!(slice("abc", (0, 9)), "abc");
+    }
+
+    #[test]
+    fn groups_are_captured() {
+        assert_eq!(
+            group("(\\w+)@(\\w+)", "mail ada@example now", 0).as_deref(),
+            Some("ada@example")
+        );
+        assert_eq!(
+            group("(\\w+)@(\\w+)", "mail ada@example now", 1).as_deref(),
+            Some("ada")
+        );
+        assert_eq!(
+            group("(\\w+)@(\\w+)", "mail ada@example now", 2).as_deref(),
+            Some("example")
+        );
+        assert_eq!(group("(\\w+)@(\\w+)", "mail ada@example now", 3), None);
+        assert_eq!(group("(a)|(b)", "b", 1), None);
+        assert_eq!(group("(a)|(b)", "b", 2).as_deref(), Some("b"));
+        // A group that is given back when what follows it fails keeps the
+        // capture of the way that worked.
+        assert_eq!(group("(?:(a)b|(a)c)", "ac", 1), None);
+        assert_eq!(group("(?:(a)b|(a)c)", "ac", 2).as_deref(), Some("a"));
+        // The last turn of a repetition is what is captured.
+        assert_eq!(group("(?:(\\w)\\s)+", "a b c ", 1).as_deref(), Some("c"));
+        assert_eq!(group("(\\d+)", "x42", 1).as_deref(), Some("42"));
+        // A non-capturing group is not numbered.
+        assert_eq!(group("(?:a)(b)", "ab", 1).as_deref(), Some("b"));
+        assert_eq!(group("x(y)?z", "xz", 1), None);
     }
 
     #[test]

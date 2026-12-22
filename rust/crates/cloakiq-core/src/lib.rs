@@ -27,6 +27,8 @@ pub mod shortcuts;
 pub mod store;
 pub mod text;
 pub mod turn;
+pub mod unicode;
+pub mod unicode_data;
 pub mod version;
 
 pub use version::VERSION;

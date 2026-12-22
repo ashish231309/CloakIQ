@@ -31,6 +31,7 @@
 //   {"k":"attachmentBlock","a":<attachment>,"o":"<block>"}
 //   {"k":"attachmentPrompt","q":"<question>","list":[<attachment>],"o":"<prompt>"}
 //   {"k":"firstImage","list":[<attachment>],"o":"<data url>"|null}
+//   {"k":"docx","label":"<case>","b":"<hex>","name":"<file name>","o":{"r":<typed>}|{"e":{"code","message","retryable"}}}
 //
 // A typed value is ["z"] (null), ["b",<bool>], ["n",<number>], ["s",<string>],
 // ["a",[<typed>]] or ["o",[[<key>,<typed>]]], so that the reader's own
@@ -45,8 +46,9 @@
 //   node scripts/gen-resume-fixture.mjs            write the fixture
 //   node scripts/gen-resume-fixture.mjs --check    fail if it is out of date
 import { build } from "esbuild";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import jsdom from "jsdom";
+import JSZip from "jszip";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -90,7 +92,13 @@ class TextDecoder extends __TextDecoder {
   }
 }
 `;
-const outDir = mkdtempSync(join(tmpdir(), "cloakiq-fixture-"));
+// Inside the project rather than the system temp directory: the bundle
+// keeps mammoth, jszip and pdfjs-dist external, and Node resolves them by
+// walking up from the bundle's own directory. A fixed path also keeps any
+// message that quotes it the same on every run.
+const outDir = join(root, "node_modules", ".cloakiq-fixture");
+rmSync(outDir, { recursive: true, force: true });
+mkdirSync(outDir, { recursive: true });
 const exportPrivates = {
   name: "export-the-private-helpers",
   setup(b) {
@@ -118,6 +126,9 @@ await build({
   logLevel: "warning",
   plugins: [exportPrivates],
 });
+// htmlToText and docxSideText walk the document with DOMParser, as they do
+// in Chromium; jsdom's is the same interface under Node.
+globalThis.DOMParser = new jsdom.JSDOM("").window.DOMParser;
 const parse = await import(pathToFileURL(join(outDir, "parse.mjs")).href);
 const prompt = await import(pathToFileURL(join(outDir, "prompt.mjs")).href);
 const extract = await import(pathToFileURL(join(outDir, "extract.mjs")).href);
@@ -1168,6 +1179,309 @@ for (const q of QUESTIONS) {
 }
 for (const list of LISTS) {
   push({ k: "firstImage", list, o: attachments.firstAttachmentImage(list) ?? null });
+}
+
+// --- Word files. -----------------------------------------------------------
+// Every case is a small zip, so extractResume reaches extractDocx, and the
+// recorded answer is what the Electron app gives for those bytes. The bytes
+// are stored too: the Rust side reads them with its own ZIP, XML and mammoth
+// port. Zips are stored (not deflated) with a fixed date so the same files
+// make the same bytes on every Node.
+const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+const RNS = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+const MCNS = 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"';
+const DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+const doc = (body, rootAttrs = W) => `${DECL}<w:document ${rootAttrs}><w:body>${body}</w:body></w:document>`;
+const para = (text, props = "") => `<w:p>${props}<w:r><w:t>${text}</w:t></w:r></w:p>`;
+const tc = (inner) => `<w:tc><w:tcPr/>${inner}</w:tc>`;
+const tr = (cells) => `<w:tr>${cells.join("")}</w:tr>`;
+const tbl = (rows) => `<w:tbl>${rows.join("")}</w:tbl>`;
+const pPr = (inner) => `<w:pPr>${inner}</w:pPr>`;
+const rPr = (inner) => `<w:rPr>${inner}</w:rPr>`;
+const style = (id, name, type = "paragraph") =>
+  `<w:style w:type="${type}" w:styleId="${id}"><w:name w:val="${name}"/></w:style>`;
+
+const DOCX = [];
+const docxCase = (label, files, name = "resume.docx") => DOCX.push({ label, files, name });
+
+async function docxZip(files) {
+  const zip = new JSZip();
+  for (const [path, content] of Object.entries(files)) {
+    zip.file(path, content, { date: new Date(1262304000000), createFolders: false });
+  }
+  return zip.generateAsync({ type: "nodebuffer", compression: "STORE" });
+}
+
+// Plain text and the ways a document can be too small or too big.
+docxCase("plain", { "word/document.xml": doc(para("Hello world, this is a plain document.")) });
+docxCase("shortText", { "word/document.xml": doc(para("Hi")) });
+docxCase("emptyParagraphs", {
+  "word/document.xml": doc(`<w:p/><w:p><w:r><w:t>After two empty paragraphs, this line has words.</w:t></w:r></w:p><w:p>${pPr('<w:pStyle w:val="Heading1"/>')}</w:p>`),
+});
+docxCase("bigText", {
+  "word/document.xml": doc(para("A very long resume line that keeps going. ".repeat(1100))),
+});
+docxCase("badControlChar", {
+  "word/document.xml": doc(para("Hel\u0001lo, this line has a control character inside it.")),
+});
+
+// Character references, predefined entities, CDATA, comments, siblings.
+docxCase("charRefs", { "word/document.xml": doc(para("A&#65;&#x42;&#x1F600; and numeric references end here.")) });
+docxCase("predefined", { "word/document.xml": doc(para("&lt;&gt;&amp;&quot;&apos; are the five predefined entities.")) });
+docxCase("cdataInText", {
+  "word/document.xml": doc("<w:document " + W + "><w:body><w:p><w:r><w:t>ab<![CDATA[cd]]>ef</w:t></w:r></w:p></w:body></w:document>".slice(0, 0) || doc("<w:p><w:r><w:t>ab<![CDATA[cd]]>ef</w:t></w:r></w:p>")),
+});
+docxCase("commentInText", { "word/document.xml": doc("<w:p><w:r><w:t>ab<!-- c -->cd</w:t></w:r></w:p>") });
+docxCase("siblingTextRuns", { "word/document.xml": doc("<w:p><w:r><w:t>ab</w:t></w:r><w:r><w:t>cd</w:t></w:r></w:p>") });
+docxCase("textWithChildElement", { "word/document.xml": doc("<w:p><w:r><w:t>ab<w:x/>cd</w:t></w:r></w:p>") });
+docxCase("emptyText", { "word/document.xml": doc("<w:p><w:r><w:t/></w:r></w:p><w:p><w:r><w:t>A second paragraph with words.</w:t></w:r></w:p>") });
+
+// An invalid UTF-8 byte in the XML: both readers replace it.
+{
+  const xml = Buffer.from(
+    `${DECL}<w:document ${W}><w:body><w:p><w:r><w:t>bad byte ÿ here in this sentence</w:t></w:r></w:p></w:body></w:document>`,
+    "utf8",
+  );
+  docxCase("invalidUtf8Byte", { "word/document.xml": xml });
+}
+
+// XML that the parser refuses (all corrupt), and XML it tolerates.
+docxCase("undefinedEntity", { "word/document.xml": doc(para("Hello&nbsp;world, an entity the parser does not know.")) });
+docxCase("unquotedAttribute", { "word/document.xml": doc("<w:p><w:r><w:t xml:space=preserve>Unquoted attribute value right here.</w:t></w:r></w:p>") });
+docxCase("attributeWithoutValue", { "word/document.xml": doc("<w:p><w:r><w:t xml:space preserve>Attribute with no value at all.</w:t></w:r></w:p>") });
+docxCase("equalsWhereNameExpected", { "word/document.xml": doc(`<w:p><w:r><w:t ="1">An equals sign where a name belongs.</w:t></w:r></w:p>`) });
+docxCase("duplicateAttribute", {
+  "word/document.xml": `${DECL}<w:document ${W} ${W}><w:body>${para("Duplicate attribute on the root element.")}</w:body></w:document>`,
+});
+docxCase("lessThanInText", { "word/document.xml": doc("<w:p><w:r><w:t>A < B is a less-than sign in this text.</w:t></w:r></w:p>") });
+docxCase("twoRoots", { "word/document.xml": doc(para("Second root element after a complete document.")) + "<x/>" });
+docxCase("unclosedElement", { "word/document.xml": `${DECL}<w:document ${W}><w:body>${para("The document element never closes.")}` });
+docxCase("ancestorEndTag", {
+  "word/document.xml": `${DECL}<w:document ${W}><w:body><w:p><w:r><w:t>An end tag that closes an ancestor.</w:t></w:r></w:body></w:document>`,
+});
+docxCase("emptyFile", { "word/document.xml": "" });
+docxCase("whitespaceOnlyFile", { "word/document.xml": "   " });
+docxCase("noBodyElement", { "word/document.xml": `${DECL}<w:document ${W}><w:settings/></w:document>` });
+docxCase("missingDocumentPart", { "word/styles.xml": `${DECL}<w:styles/>` });
+docxCase("missingImageRelationship", {
+  "word/document.xml": `<w:document ${W} ${RNS} xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body><w:p><w:r><w:t>A</w:t></w:r><w:r><w:drawing><wp:inline><a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed="rId5"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r><w:r><w:t>B</w:t></w:r></w:p></w:body></w:document>`,
+});
+
+// Junk around the root: tolerated, and dropped.
+docxCase("junkAfterRoot", { "word/document.xml": doc(para("Complete document followed by junk.")) + "junk" });
+docxCase("textBeforeRoot", { "word/document.xml": "junk" + doc(para("Complete document preceded by junk.")) });
+docxCase("spaceBeforeRoot", { "word/document.xml": " \n" + doc(para("Complete document preceded by whitespace.")) });
+docxCase("mismatchedEndTag", { "word/document.xml": doc(para("Hello from a mismatched end tag.")) + "" .slice(0, 0) || `${DECL}<w:document ${W}><w:body>${para("Hello from a mismatched end tag.")}</w:body></w:documentx>` });
+docxCase("bomBeforeRoot", { "word/document.xml": "\uFEFF" + doc(para("A byte order mark sits before the root.")) });
+docxCase("declarationBeforeRoot", {
+  "word/document.xml": `${DECL}<?xml version="1.0"?><w:document ${W}><w:body>${para("A second declaration before the root.")}</w:body></w:document>`,
+});
+docxCase("crlfLineEndings", {
+  "word/document.xml": `${DECL}<w:document ${W}><w:body><w:p><w:r><w:t>First line.</w:t></w:r></w:p>\r\n<w:p><w:r><w:t>Second line.</w:t></w:r></w:p></w:body></w:document>`,
+});
+docxCase("attributeWithLessThan", {
+  "word/document.xml": doc(`<w:p><w:r><w:t xml:space="a<b">An attribute value holding a less-than sign.</w:t></w:r></w:p>`),
+});
+docxCase("doctypeWithEntity", {
+  "word/document.xml": `<!DOCTYPE w:document [<!ENTITY who "world">]>${DECL}<w:document ${W}><w:body>${para("Hello &who; from a doctype entity.")}</w:body></w:document>`,
+});
+docxCase("unboundPrefix", {
+  "word/document.xml": doc("<w:p><w:r><w:t>Hello from an unbound prefix.</w:t></w:r><z:x/></w:p>"),
+});
+docxCase("otherPrefixSameNamespace", {
+  "word/document.xml": `${DECL}<x:document xmlns:x="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><x:body><x:p><x:r><x:t>Hello from another prefix, same namespace.</x:t></x:r></x:p></x:body></x:document>`,
+});
+docxCase("strictOoxmlNamespace", {
+  "word/document.xml": `${DECL}<w:document xmlns:w="http://purl.oclc.org/ooxml/wordprocessingml/main"><w:body><w:p><w:r><w:t>Hello from the strict OOXML namespace.</w:t></w:r></w:p></w:body></w:document>`,
+});
+docxCase("noNamespacesAtAll", {
+  "word/document.xml": "<document><body><p><r><t>Hello from an element with no namespace.</t></r></p></body></document>",
+});
+docxCase("bodyNestedInOtherElement", {
+  "word/document.xml": `${DECL}<w:document ${W}><w:x><w:body>${para("Body nested inside another element.")}</w:body></w:x></w:document>`,
+});
+
+// Run-level pieces: symbols, breaks, hyphens, tabs, fields, bookmarks.
+docxCase("symbolsAndBreaks", {
+  "word/document.xml": doc(
+    `<w:p><w:r><w:t>Before</w:t><w:sym w:font="Wingdings" w:char="F0B7"/><w:cr/><w:tab/><w:t>mid</w:t><w:noBreakHyphen/><w:softHyphen/><w:t>after</w:t></w:r></w:p>` +
+    `<w:p><w:r><w:t>A page break follows this sentence.</w:t></w:r><w:r><w:br w:type="page"/></w:r><w:r><w:t>Next page text.</w:t></w:r></w:p>`,
+  ),
+});
+docxCase("symbolUnknownFont", {
+  "word/document.xml": doc(`<w:p><w:r><w:t>Symbol with no font behind it: </w:t><w:sym w:font="NoSuchFont" w:char="F041"/><w:t> end.</w:t></w:r></w:p>`),
+});
+docxCase("complexFieldHyperlink", {
+  "word/document.xml": doc(
+    `<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> HYPERLINK "https://example.com" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Visible link text stays in the field.</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`,
+  ),
+});
+docxCase("fieldSimple", {
+  "word/document.xml": doc(
+    `<w:p><w:r><w:t>Page marker </w:t></w:r><w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple><w:r><w:t> of the document.</w:t></w:r></w:p>`,
+  ),
+});
+docxCase("bookmarksAndComments", {
+  "word/document.xml": doc(
+    `<w:p><w:bookmarkStart w:id="0" w:name="_GoBack"/><w:r><w:t>Bookmarked text with a comment reference.</w:t></w:r><w:r><w:commentReference w:id="1"/></w:r><w:bookmarkEnd w:id="0"/></w:p>`,
+  ),
+});
+
+// Hyperlinks keep their text; the relationship resolves but is never read.
+docxCase("hyperlinkWithRelationship", {
+  "word/document.xml": `<w:document ${W} ${RNS}><w:body><w:p><w:r><w:t>My site: </w:t></w:r><w:hyperlink r:id="rId1"><w:r><w:t>https://example.com/profile</w:t></w:r></w:hyperlink></w:p></w:body></w:document>`,
+  "word/_rels/document.xml.rels":
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/profile" TargetMode="External"/></Relationships>',
+});
+
+// Styles and numbering.
+docxCase("styleIdHeading", {
+  "word/document.xml": doc(
+    para("Heading by style id", pPr('<w:pStyle w:val="Heading1"/>')) +
+      para("Body paragraph under the heading.") +
+      para("Heading by name", pPr('<w:pStyle w:val="Title1"/>')),
+  ),
+  "word/styles.xml": `${DECL}<w:styles ${W}>${style("Heading1", "heading 1")}${style("Title1", "Heading 2")}${style("AppleStyle", "Heading")}${style("FootStyle", "footnote text")}</w:styles>`,
+});
+docxCase("styleIdVersusName", {
+  "word/document.xml": doc(
+    para("The name wins over the id", pPr('<w:pStyle w:val="Heading"/>')) +
+      para("An Apple-style id alone", pPr('<w:pStyle w:val="AppleOnly"/>')) +
+      para("A footnote-style paragraph is plain", pPr('<w:pStyle w:val="FootStyle"/>')),
+  ),
+  "word/styles.xml": `${DECL}<w:styles ${W}>${style("Heading", "Heading 3")}${style("AppleOnly", "Normal")}${style("FootStyle", "Footnote Text")}</w:styles>`,
+});
+docxCase("numberingLevels", {
+  "word/document.xml": doc(
+    para("Bullet one", pPr(`<w:numPr><w:ilvl w:val="0"/><w:numId w:val="7"/></w:numPr>`)) +
+      para("Bullet nested", pPr(`<w:numPr><w:ilvl w:val="1"/><w:numId w:val="7"/></w:numPr>`)) +
+      para("Numbered item", pPr(`<w:numPr><w:ilvl w:val="0"/><w:numId w:val="8"/></w:numPr>`)) +
+      para("Level six is past the rules", pPr(`<w:numPr><w:ilvl w:val="5"/><w:numId w:val="7"/></w:numPr>`)) +
+      para("A numbered style's paragraph", pPr('<w:pStyle w:val="ListStyle"/>')),
+  ),
+  "word/styles.xml": `${DECL}<w:styles ${W}>${style("ListStyle", "List Paragraph")}</w:styles>`,
+  "word/numbering.xml": `${DECL}<w:numbering ${W}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl><w:lvl w:ilvl="1"><w:numFmt w:val="bullet"/><w:lvlText w:val="◦"/></w:lvl><w:lvl w:ilvl="5"><w:numFmt w:val="bullet"/><w:lvlText w:val="▪"/></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="7"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="8"><w:abstractNumId w:val="1"/></w:num></w:numbering>`,
+});
+
+// Tables: header rows, layout tables, nested tables, merges.
+docxCase("tableWithHeaderRow", {
+  "word/document.xml": doc(
+    para("Contact details follow in a table.") +
+      tbl([
+        tr([tc(para("Name")), tc(para("Email"))]),
+        tr([tc(para("Jane Doe")), tc(para("jane@example.com"))]),
+      ]),
+  ),
+});
+docxCase("layoutTableTwoParagraphs", {
+  "word/document.xml": doc(
+    tbl([
+      tr([
+        tc(para("Left column first paragraph.") + para("Left column second paragraph.")),
+        tc(para("Right column single paragraph.")),
+      ]),
+    ]),
+  ),
+});
+docxCase("tableWithNestedTable", {
+  "word/document.xml": doc(
+    tbl([
+      tr([
+        tc(para("Outer cell text.") + tbl([tr([tc(para("Inner cell text."))])])),
+        tc(para("Sibling cell text.")),
+      ]),
+    ]),
+  ),
+});
+docxCase("rowSpanAndColumnSpan", {
+  "word/document.xml": doc(
+    tbl([
+      tr([tc(`<w:p><w:pPr><w:tcPr><w:vMerge/></w:tcPr></w:pPr><w:r><w:t>Spanning cell.</w:t></w:r></w:p>`), tc(para("Right one."))]),
+      tr([
+        tc(`<w:p><w:pPr><w:tcPr><w:vMerge w:val="continue"/></w:tcPr></w:pPr><w:r><w:t>Continuation text that the HTML view drops.</w:t></w:r></w:p>`),
+        tc(para("Right two.")),
+      ]),
+      tr([tc(`<w:p><w:pPr><w:tcPr><w:gridSpan w:val="2"/></w:tcPr></w:pPr><w:r><w:t>Two columns wide.</w:t></w:r></w:p>`)]),
+    ]),
+  ),
+});
+docxCase("rawTextFallbackThroughMergedCell", {
+  // The HTML view drops the continuation cell, leaving too little text, so
+  // the raw view (which keeps it) is what the answer comes from.
+  "word/document.xml": doc(
+    para("Hi") +
+      tbl([
+        tr([tc(`<w:p><w:pPr><w:tcPr><w:vMerge w:val="continue"/></w:tcPr></w:pPr><w:r><w:t>Only the raw view holds this long continuation text.</w:t></w:r></w:p>`)]),
+      ]),
+  ),
+});
+
+// Headers, footers and text boxes: the side text mammoth never returns.
+docxCase("headersFootersAndTextBoxes", {
+  "word/document.xml": doc(
+    para("The body of the document with enough words to stand on its own.") +
+      `<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1" cy="1"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r><w:pPr/></w:p>` +
+      `<w:p><w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml"><v:shape><v:textbox><w:txbxContent>${para("Text box line with a name inside it.")}${para("A second text box line.")}</w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>`,
+  ),
+  "word/header1.xml": `${DECL}<w:hdr ${W}><w:p><w:r><w:t>ACME Staffing</w:t></w:r><w:instrText> PAGE </w:instrText></w:p><w:p><w:r><w:t>Outer header line</w:t></w:r><w:p><w:r><w:t>Nested header line</w:t></w:r></w:p></w:p><w:p><w:r><w:t>ACME Staffing</w:t></w:r></w:p></w:hdr>`,
+  "word/footer1.xml": `${DECL}<w:ftr ${W}><w:p><w:r><w:t>Page 1 of 3</w:t></w:r></w:p><w:p><w:r><w:t>12</w:t></w:r></w:p><w:p><w:r><w:t>footer@example.com</w:t></w:r></w:p></w:ftr>`,
+});
+docxCase("sideTextAlreadyInBody", {
+  "word/document.xml": doc(para("ACME Staffing is mentioned in the body, so the header repeats it.")),
+  "word/header2.xml": `${DECL}<w:hdr ${W}><w:p><w:r><w:t>ACME Staffing</w:t></w:r></w:p></w:hdr>`,
+});
+
+// Footnotes: resolved ones append, unresolved ones fall back to raw text.
+docxCase("footnoteResolved", {
+  "word/document.xml": doc(
+    `<w:p><w:r><w:t>The merger closed in March according to the filing.</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:t> The source is named below.</w:t></w:r></w:p>`,
+  ),
+  "word/footnotes.xml": `${DECL}<w:footnotes ${W}><w:footnote w:type="separator" w:id="-1"><w:p/></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p/></w:footnote><w:footnote w:id="1"><w:p><w:r><w:t>Annual report, page 12.</w:t></w:r></w:p></w:footnote></w:footnotes>`,
+});
+docxCase("footnoteMissing", {
+  "word/document.xml": doc(`<w:p><w:r><w:t>AB</w:t></w:r><w:r><w:footnoteReference w:id="3"/></w:r></w:p>`),
+});
+
+// Deleted paragraphs, content controls, AlternateContent.
+docxCase("deletedParagraph", {
+  "word/document.xml": doc(
+    `<w:p>${pPr(`<w:rPr><w:del w:id="1" w:author="A" w:date="2020-01-01T00:00:00Z"/></w:rPr>`)}<w:r><w:delText>Deleted words that should not appear.</w:delText></w:r></w:p>` +
+      para("The paragraph that follows the deletion.") +
+      `<w:p>${pPr(`<w:rPr><w:del w:id="2" w:author="A" w:date="2020-01-01T00:00:00Z"/></w:rPr>`)}<w:r><w:delText>Second deleted sentence here.</w:delText></w:r></w:p>` +
+      para("Another kept paragraph with words."),
+  ),
+});
+docxCase("sdtCheckbox", {
+  "word/document.xml": doc(
+    `<w:sdt><w:sdtPr xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w14:checkbox><w14:checked w14:val="1"/><w14:checkedState w14:val="2612" w14:font="MS Gothic"/><w14:uncheckedState w14:val="2610" w14:font="MS Gothic"/></w14:checkbox></w:sdtPr><w:sdtContent>${para("Click this checkbox option.")}${para("Second line of the control.")}</w:sdtContent></w:sdt>` +
+      para("A paragraph after the control."),
+  ),
+});
+docxCase("alternateContentFallback", {
+  "word/document.xml": `<w:document ${W} ${MCNS} xmlns:v="urn:schemas-microsoft-com:vml"><w:body><w:p><w:r><w:t>Text before the alternate content. </w:t></w:r><w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><w:t>Choice text</w:t></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape><v:textbox><w:txbxContent>${para("Fallback text from the textbox.")}</w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r><w:r><w:t> Text after it with words.</w:t></w:r></w:p></w:body></w:document>`,
+});
+docxCase("alternateContentNoFallback", {
+  "word/document.xml": `<w:document ${W} ${MCNS}><w:body><w:p><w:r><w:t>Text before the choice only. </w:t></w:r><w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><w:t>Choice text</w:t></w:drawing></mc:Choice></mc:AlternateContent></w:r><w:r><w:t> Text after it with words.</w:t></w:r></w:p></w:body></w:document>`,
+});
+docxCase("alternateContentAsRoot", {
+  "word/document.xml": `${DECL}<mc:AlternateContent ${MCNS}><mc:Fallback>${doc(para("The whole document inside the fallback."))}</mc:Fallback></mc:AlternateContent>`,
+});
+
+// Read every case through the whole entry point, exactly as a dropped file
+// would be read.
+for (const { label, files, name } of DOCX) {
+  const bytes = await docxZip(files);
+  const file = new File([bytes], name, {
+    type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  });
+  let o;
+  try {
+    const r = await extract.extractResume(file);
+    o = { r: typed(r) };
+  } catch (err) {
+    o = { e: { code: err.code, message: err.message, retryable: err.retryable } };
+  }
+  push({ k: "docx", label, b: hex(bytes), name, o });
 }
 
 // --- The file. -------------------------------------------------------------

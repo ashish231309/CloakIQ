@@ -10,6 +10,12 @@ use std::fmt;
 use std::time::Duration;
 
 pub mod analyze;
+pub mod docx;
+mod docx_dingbat;
+mod docx_inflate;
+mod docx_read;
+mod docx_xml;
+mod docx_zip;
 pub mod parse;
 pub mod prompt;
 pub mod text;

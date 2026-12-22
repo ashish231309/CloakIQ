@@ -8,8 +8,9 @@
 use cloakiq_core::attachments::{self, Attachment, AttachmentSource};
 use cloakiq_core::crypto::hex_decode;
 use cloakiq_core::json::{self, Value};
+use cloakiq_core::resume::docx;
 use cloakiq_core::resume::parse::{self, Loose, UrlKind};
-use cloakiq_core::resume::{prompt, text, PROFILE_KEYS};
+use cloakiq_core::resume::{prompt, text, Extracted, PROFILE_KEYS};
 use cloakiq_core::store::CandidateProfile;
 
 const FIXTURE: &str = include_str!("fixtures/resume-parity.jsonl");
@@ -198,6 +199,53 @@ fn files_are_sniffed_and_decoded_the_same() {
     for (record, shown) in cases {
         let bytes = bytes_of(record, "b");
         assert_eq!(text::decode_text(&bytes), record.str_at("o"), "{shown}");
+    }
+}
+
+#[test]
+fn word_files_read_the_same() {
+    let records = records();
+    let cases = of_kind(&records, "docx");
+    assert!(cases.len() >= 50);
+    for (record, shown) in cases {
+        let bytes = bytes_of(record, "b");
+        let expected = record.at("o");
+        match expected.get("r") {
+            Some(want) => {
+                let got = match docx::extract(&bytes) {
+                    Ok(extracted) => extracted,
+                    Err(error) => panic!("{shown}: unexpected {error:?}"),
+                };
+                let (text, source, truncated) = match got {
+                    Extracted::Text {
+                        text,
+                        source,
+                        truncated,
+                    } => (text, source.as_str().to_string(), truncated),
+                    other => panic!("{shown}: not text: {other:?}"),
+                };
+                let loose = Loose::Object(vec![
+                    ("kind".to_string(), Loose::Str("text".to_string())),
+                    ("text".to_string(), Loose::Str(text)),
+                    ("source".to_string(), Loose::Str(source)),
+                    ("truncated".to_string(), Loose::Bool(truncated)),
+                ]);
+                assert!(
+                    typed_matches(&loose, want),
+                    "{shown}\n  got:  {loose:?}\n  want: {want:?}"
+                );
+            }
+            None => {
+                let error = match docx::extract(&bytes) {
+                    Ok(extracted) => panic!("{shown}: expected an error, got {extracted:?}"),
+                    Err(error) => error,
+                };
+                let want = expected.at("e");
+                assert_eq!(error.code.as_str(), want.str_at("code"), "{shown}");
+                assert_eq!(error.message, want.str_at("message"), "{shown}");
+                assert_eq!(error.retryable, want.bool_at("retryable", false), "{shown}");
+            }
+        }
     }
 }
 

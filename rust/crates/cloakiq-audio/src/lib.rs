@@ -1,8 +1,19 @@
-//! The speech stream: how captured audio is framed and where it is sent.
+//! The speech stream: how captured audio is framed, where it is sent, and
+//! what comes back.
 //!
-//! Milestone 0 has the stream's configuration and its URL - the parameters
-//! `src/hooks/useInterviewAudio.ts` opens the Deepgram socket with. Capturing
-//! the audio and the WebSocket itself come with the native audio path.
+//! `StreamConfig` is the stream's configuration and its URL - the parameters
+//! `src/hooks/useInterviewAudio.ts` opens the Deepgram socket with.
+//! `transcript` reads the engine's messages, and `session` is the
+//! conversation itself, written against the `socket` traits so it is tested
+//! with no network. `pump` is the audio graph between a capture and a
+//! session. Capturing the audio and the WebSocket are in `cloakiq-win`.
+
+pub mod pump;
+pub mod session;
+pub mod socket;
+pub mod transcript;
+
+pub use session::{Options, Shared, Speech};
 
 use cloakiq_core::pcm;
 

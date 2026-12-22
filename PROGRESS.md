@@ -859,3 +859,92 @@ the real one, `cloakiq-win/src/dpapi.rs`.
   on Windows.
 - **Not done yet.** Audio capture and the Deepgram socket, screen capture,
   the global hotkeys, the screens of the interface and an installer.
+
+## The speech stream
+
+The interview audio now has a path of its own, from what the computer is
+playing to the words on screen. It is in four pieces: two that run anywhere
+and are tested here, and two that call Windows.
+
+- **The audio graph** (`cloakiq-core/src/pcm.rs`, `cloakiq-audio/src/pump.rs`).
+  `Level` is the gain of 2.6 and the compressor of the Electron app's audio
+  graph, with the settings of the Web Audio node: threshold -42 dB, knee
+  28 dB, ratio 8, attack 3 ms, release 180 ms, and the make-up gain the node
+  applies by itself. It is a simpler circuit (no look-ahead, a peak envelope),
+  so it gives the same shape and not the same samples. `Resampler` takes the
+  place of the browser resampling the capture to 16 kHz: each output sample
+  is the average of the input over the window it covers, so nothing above
+  the new Nyquist frequency is folded back into the speech band. `Pump` is
+  the three in a row, and its loop reads a capture, sends every frame to a
+  session, and ends when it is told to stop, when the capture fails or when
+  the session is gone.
+- **The session** (`cloakiq-audio`). `transcript` reads the engine's messages
+  into segments, partial words and an end-of-speech count, with the limits of
+  the hook (400 segments; tags and control characters stripped). `session` is
+  the conversation: the frames and the keepalives, the Finalize message and
+  its 500 ms, the language change that reopens the stream without resetting
+  the transcript, the reconnect with its backoff (3 s doubling to 30 s, six
+  attempts), the 12 s silence warning, and audio that is dropped while there
+  is no connection and held while one is being opened. It is written against
+  two traits (`Connector`, `Socket`), so all of it is tested with a scripted
+  socket and no network.
+- **The capture** (`cloakiq-win/src/audio.rs`). `Loopback::open` captures the
+  default playback device with WASAPI loopback, which is what
+  `getDisplayMedia` gives the Electron app. The format is read from the
+  device's own description and its mix is taken as it is: 32-bit float or
+  16/32-bit PCM, at any rate and with any number of channels, mixed to mono.
+  A packet the device marks as silent is silence whatever its bytes hold.
+  The device is asked to signal when audio is there, and polled when it does
+  not. The calls are compiled on Windows only; reading a format is plain data
+  and is tested anywhere.
+- **The socket** (`cloakiq-win/src/socket.rs`). `WinHttpConnector` opens the
+  stream on `winhttp.dll` and passes the key the way the Electron app does,
+  as the sub-protocol `token, <key>`: a browser cannot set headers on a
+  WebSocket. `WinHttpSocket` is the `Socket` the session talks through.
+- **Why the socket has two threads.** WinHTTP's WebSocket has no receive
+  timeout. A receive waits for the server for as long as it is silent, which
+  is most of the time, and a send waits when the connection has stalled. A
+  reader thread and a writer thread do all the talking to Windows; the
+  session thread hands messages over and waits for them with the timeout it
+  was given, so a stalled connection cannot hold up the app. A message that
+  arrives in pieces is put together until its last part comes.
+- **How closing works.** Windows allows one send and one receive at the same
+  time on a socket, but a handle may not be closed while either is in
+  progress, and a receive that is waiting cannot be cancelled. Closing
+  therefore sends a close frame (on the send side, which is allowed during a
+  receive), and the server's answer ends the receive that was waiting. Only
+  then is the handle closed. A server that does not answer is given up on
+  after three seconds: whoever is still in a Windows call keeps the handles
+  and closes them when that call returns. What has not gone out by then is
+  not sent.
+- **What is refused.** An address that is not `ws` or `wss`; a key that is
+  not a token a browser would accept; a server that answers the upgrade with
+  anything but 101. A send that would leave more than a megabyte waiting
+  (about half a minute of audio) fails rather than growing: the session
+  treats that as a lost connection and reconnects.
+- **Tests.** 34 tests in `cloakiq-audio` (the URL, the transcript, the
+  session, the pump) and 17 in `pcm`. 15 more in `cloakiq-win` run against a
+  small WebSocket server on the loopback address, which does its own SHA-1
+  and framing: the handshake and what Windows sends in it, text and binary
+  both ways, a message in several frames, a message larger than one read, the
+  server closing, closing while a receive is waiting, a server that does not
+  answer the close, a server that refuses the upgrade, one that never
+  answers, no server at all, sending to a server that reads nothing, and the
+  speech session itself running on the socket. Seven more check the capture's
+  formats, and one runs on Windows against the real device when the machine
+  has one.
+- **A mistake found on the way.** `WinHttpOpenRequest` was being called with
+  seven arguments; it takes eight, the last being the context value. The
+  tests could not show it, because the stand-in for WinHTTP had the same
+  signature. It is fixed, and the stand-in now takes the eighth argument too.
+- **How it was checked here.** On the unprivileged copy in `/tmp`: format
+  clean, clippy clean with the Windows calls compiled in, 220 tests in the
+  workspace, and 46 in `cloakiq-win` with the stand-in for WinHTTP. Three
+  deliberate mistakes were each caught by the tests that cover them: pieces
+  of a message not put together (2 tests fail), closing without telling the
+  server (4), and closing without waiting for the reader (1). The stand-in
+  ends the process if a handle is ever closed while a call is in progress;
+  it never did.
+- **Not done yet.** Screen capture, the global hotkeys, the screens of the
+  interface and an installer. The capture and the socket have not run on
+  Windows yet: that is the next CI run.

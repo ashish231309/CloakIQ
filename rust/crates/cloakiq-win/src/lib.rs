@@ -12,13 +12,22 @@
 //! seal of the settings store, in the `dpapi` module: the Data Protection
 //! API, behind a trait, so what is added around the two calls can be tested
 //! on any machine.
+//!
+//! Two more are for the speech stream: `audio` captures what the computer is
+//! playing (WASAPI loopback), and `socket` is the WebSocket the stream runs
+//! on. Their Windows calls are compiled on Windows only; what can be tested
+//! on any machine is.
 
 use std::collections::{HashMap, HashSet};
 
+pub mod audio;
 pub mod dpapi;
 
 #[cfg(windows)]
 pub mod http;
+
+#[cfg(windows)]
+pub mod socket;
 
 /// No exclusion.
 pub const WDA_NONE: u32 = 0x0000_0000;

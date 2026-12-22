@@ -87,6 +87,7 @@ extern "system" {
         referrer: *const u16,
         accept_types: *const *const u16,
         flags: u32,
+        context: usize,
     ) -> Handle;
     fn WinHttpSendRequest(
         request: Handle,
@@ -223,7 +224,7 @@ impl Http for WinHttp {
             .map_err(|_| TransportError::Failed("the request is too large to send".to_string()))?;
         let plan = Plan {
             secure: url.secure,
-            host: wide(url.host),
+            host: wide(&url.host),
             port: url.port,
             target: wide(&url.target),
             method: wide(request.method),
@@ -317,6 +318,7 @@ fn work(session: &Mutex<Session>, plan: &Plan, commands: &Receiver<()>, replies:
             null(),
             null(),
             if plan.secure { WINHTTP_FLAG_SECURE } else { 0 },
+            0,
         )
     };
     if opened.is_null() {
@@ -526,30 +528,30 @@ fn describe(code: u32) -> String {
     text.to_string()
 }
 
-fn last_error() -> u32 {
+pub(crate) fn last_error() -> u32 {
     // SAFETY: no arguments, no state.
     unsafe { GetLastError() }
 }
 
-fn ms(duration: Duration) -> i32 {
+pub(crate) fn ms(duration: Duration) -> i32 {
     duration.as_millis().min(i32::MAX as u128) as i32
 }
 
 /// A string as Windows wants it: UTF-16 with a null at the end.
-fn wide(text: &str) -> Vec<u16> {
+pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 /// The parts of an address WinHTTP is given.
-struct Url<'a> {
-    secure: bool,
-    host: &'a str,
-    port: u16,
+pub(crate) struct Url {
+    pub(crate) secure: bool,
+    pub(crate) host: String,
+    pub(crate) port: u16,
     /// The path and the query, always starting with `/`.
-    target: String,
+    pub(crate) target: String,
 }
 
-fn parse_url(url: &str) -> Option<Url<'_>> {
+pub(crate) fn parse_url(url: &str) -> Option<Url> {
     let (scheme, rest) = url.split_once("://")?;
     let secure = match scheme.to_ascii_lowercase().as_str() {
         "https" => true,
@@ -588,7 +590,7 @@ fn parse_url(url: &str) -> Option<Url<'_>> {
     let path = path.split('#').next().unwrap_or("");
     Some(Url {
         secure,
-        host,
+        host: host.to_string(),
         port: port.unwrap_or(if secure { 443 } else { 80 }),
         target: if path.is_empty() || path.starts_with('?') {
             format!("/{path}")
@@ -617,7 +619,7 @@ fn header_block(headers: &[(String, String)]) -> Result<Vec<u16>, TransportError
     Ok(wide(&block))
 }
 
-fn query_status(handle: Handle) -> Option<u16> {
+pub(crate) fn query_status(handle: Handle) -> Option<u16> {
     let mut code: u32 = 0;
     let mut size: u32 = 4;
     // SAFETY: a number is written through the pointer, and the size says

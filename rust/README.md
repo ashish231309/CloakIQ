@@ -10,8 +10,8 @@ Electron app.
 | Crate | What it is | State |
 | --- | --- | --- |
 | `cloakiq-core` | Everything with no interface and no platform: the question detector, the prompts, the settings store and its import of the Electron store, the notes, the transcript export, the AI rules (the order providers are tried in, the stand-in model, the health memory, the measured speeds), the seven provider clients (what each is sent and how its answer is read), the fallback chain and the hedge, the model catalog, the shortcuts, the languages, JSON, audio framing and the timing of a live turn | Written and tested. No external dependency. |
-| `cloakiq-audio` | The speech stream: its parameters and URL | Configuration only. Capture and the socket come with the native audio path. |
-| `cloakiq-win` | The Windows calls: capture exclusion and its read-back, the HTTP transport and the seal of the store | The capture policy is written and tested against a fake. HTTP (`http.rs`) is written on `winhttp.dll` and tested against a local server. The store's protector (`dpapi.rs`) is the Data Protection API behind a trait. The Windows calls are compiled on Windows only. |
+| `cloakiq-audio` | The speech stream: its parameters and URL, the reading of the engine's messages, the session itself and the audio graph between a capture and the session | Written and tested against a scripted socket. No external dependency. |
+| `cloakiq-win` | The Windows calls: capture exclusion and its read-back, the HTTP transport, the seal of the store, the capture of what the computer is playing and the WebSocket the speech stream runs on | The capture policy is written and tested against a fake. HTTP (`http.rs`) and the WebSocket (`socket.rs`) are written on `winhttp.dll` and tested against local servers. The store's protector (`dpapi.rs`) is the Data Protection API behind a trait. The audio capture (`audio.rs`) is WASAPI loopback. The Windows calls are compiled on Windows only. |
 | `cloakiq-cli` | The headless build (`cloakiq`) | `info`, `version`, `detect` and `help`. |
 | `cloakiq-app` | The interface, in Slint | A window with a status line, the About notice and a tray icon. `--selftest` applies capture exclusion to the real window and reads it back. The screens come with Milestone 3. |
 
@@ -75,13 +75,20 @@ replays it with no network. The transport that speaks TLS is
 versions and the certificate store are the ones Windows itself uses, and the
 workspace keeps its promise of no third-party dependency.
 
+The speech stream is the port of `src/hooks/useInterviewAudio.ts`: the same
+URL and its parameters, the same reading of the engine's messages, the same
+keepalive, Finalize, silence warning and reconnect rules. It is not checked
+against a fixture, because what it does is a conversation with a server
+rather than a function of its input; it is tested with a scripted socket,
+and the socket itself against a small WebSocket server.
+
 ## Roadmap
 
 | Milestone | What it delivers |
 | --- | --- |
 | 0 | The workspace, the crates and the CI that builds them. Done. |
 | 1 | The question detector in Rust, checked against the TypeScript one. Done. |
-| 2 | The engine without an interface: the settings store, the AI providers with their fallback and health rules, the prompts, audio capture and the Deepgram stream, screen capture, hotkeys and stealth. In progress: the store and its import, the prompts, the notes, the export, the AI rules, the provider clients with the fallback chain and the hedge, the model catalog, the shortcuts, the languages, the network transport and the store's seal are written and checked. Audio capture, screen capture and hotkeys are next. |
+| 2 | The engine without an interface: the settings store, the AI providers with their fallback and health rules, the prompts, audio capture and the Deepgram stream, screen capture, hotkeys and stealth. In progress: the store and its import, the prompts, the notes, the export, the AI rules, the provider clients with the fallback chain and the hedge, the model catalog, the shortcuts, the languages, the network transport, the store's seal, the audio capture and the speech stream are written and checked. Screen capture and hotkeys are next. |
 | 3 | The interface in Slint: the overlay, the settings panels, notes, export, attachments and About. |
 | 4 | Parity: every feature of the Electron app has its Rust counterpart, both apps stand alone, and the Rust app imports the Electron store. |
 | 5 | Packaging: the `.exe` artifacts of both apps and the release. |
@@ -120,6 +127,20 @@ workspace keeps its promise of no third-party dependency.
   per-step limits see to that) and then closes itself. Each read asks for
   exactly what Windows says is there: a read that asks for more waits until
   the buffer is full or the answer is over, which is the end of streaming.
+- **The speech stream runs on Windows' own WebSocket.** A reader thread
+  and a writer thread do the talking to Windows, because a WinHTTP receive
+  waits for the server for as long as it is silent and cannot be given a
+  limit; the session thread only hands messages over and waits for them with
+  the timeout it was given. Closing sends a close frame, which the server
+  answers, and that answer is what ends a receive that was waiting: Windows
+  does not allow a handle to be closed while a call on it is in progress. A
+  server that does not answer is given up on after three seconds, and
+  whoever is still in a call closes the handles when it returns.
+- **Audio is captured with WASAPI loopback and resampled to 16 kHz.** The
+  capture is the mix of the default playback device, as `getDisplayMedia`
+  gives the browser. It then goes through the same gain and compressor
+  settings as the Electron app's audio graph, is averaged down to the rate
+  the speech model expects, and is sent in frames of 160 samples.
 - **The hedge runs its two requests on two threads.** The first is the
   normal chain, the second is one provider with no fallback, and the thread
   that asked for the answer decides which of them is shown. Neither request
@@ -127,8 +148,7 @@ workspace keeps its promise of no third-party dependency.
 
 ## What is not here yet
 
-- **Audio capture and the Deepgram socket**, **screen capture** and the
-  **global hotkeys**.
+- **Screen capture** and the **global hotkeys**.
 - **The screens of the interface.**
 - **An installer.** The `rust-installer` CI job uploads a portable zip of the
   command-line build as `cloakiq-windows-installer-rust`. A real installer

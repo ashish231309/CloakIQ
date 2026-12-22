@@ -1,6 +1,6 @@
 [package]
 name = "cloakiq-core"
-description = "The parts of CloakIQ with no interface and no platform: audio framing, the timing of a live turn, and the question detector's contract."
+description = "The parts of CloakIQ with no interface and no platform: the question detector, the prompts, the settings store, the AI providers with their fallback chain and hedge, and the timing of a live turn."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

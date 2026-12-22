@@ -744,6 +744,9 @@ version = "4.1.0"
 [[package]]
 name = "cloakiq-win"
 version = "4.1.0"
+dependencies = [
+ "cloakiq-core",
+]
 
 [[package]]
 name = "clru"

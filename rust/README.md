@@ -11,7 +11,7 @@ Electron app.
 | --- | --- | --- |
 | `cloakiq-core` | Everything with no interface and no platform: the question detector, the prompts, the settings store and its import of the Electron store, the notes, the transcript export, the AI rules (the order providers are tried in, the stand-in model, the health memory, the measured speeds), the seven provider clients (what each is sent and how its answer is read), the fallback chain and the hedge, the model catalog, the shortcuts, the languages, JSON, audio framing and the timing of a live turn | Written and tested. No external dependency. |
 | `cloakiq-audio` | The speech stream: its parameters and URL | Configuration only. Capture and the socket come with the native audio path. |
-| `cloakiq-win` | The Windows calls: capture exclusion and its read-back | The policy is written and tested against a fake. The real `user32.dll` calls are compiled on Windows only. |
+| `cloakiq-win` | The Windows calls: capture exclusion and its read-back, and the HTTP transport | The capture policy is written and tested against a fake. HTTP (`http.rs`) is written on `winhttp.dll` and tested against a local server. Both are compiled on Windows only. |
 | `cloakiq-cli` | The headless build (`cloakiq`) | `info`, `version`, `detect` and `help`. |
 | `cloakiq-app` | The interface, in Slint | A window with a status line, the About notice and a tray icon. `--selftest` applies capture exclusion to the real window and reads it back. The screens come with Milestone 3. |
 
@@ -70,8 +70,10 @@ prompts are the ones `src/lib/prompts.ts` builds, with their wording in
 The provider clients (`cloakiq-core::provider`) build their requests and
 read their answers through a small `Http` trait, so the stream fixture
 records what the TypeScript sent and what came back and the Rust test
-replays it with no network. The transport that speaks TLS is not written
-yet; it belongs to the app.
+replays it with no network. The transport that speaks TLS is
+`cloakiq-win::http`, on Windows' own HTTP stack: the proxy settings, the TLS
+versions and the certificate store are the ones Windows itself uses, and the
+workspace keeps its promise of no third-party dependency.
 
 ## Roadmap
 
@@ -79,7 +81,7 @@ yet; it belongs to the app.
 | --- | --- |
 | 0 | The workspace, the crates and the CI that builds them. Done. |
 | 1 | The question detector in Rust, checked against the TypeScript one. Done. |
-| 2 | The engine without an interface: the settings store, the AI providers with their fallback and health rules, the prompts, audio capture and the Deepgram stream, screen capture, hotkeys and stealth. In progress: the store and its import, the prompts, the notes, the export, the AI rules, the provider clients with the fallback chain and the hedge, the model catalog, the shortcuts and the languages are written and checked. The network transport, audio capture, screen capture and hotkeys are next. |
+| 2 | The engine without an interface: the settings store, the AI providers with their fallback and health rules, the prompts, audio capture and the Deepgram stream, screen capture, hotkeys and stealth. In progress: the store and its import, the prompts, the notes, the export, the AI rules, the provider clients with the fallback chain and the hedge, the model catalog, the shortcuts, the languages and the network transport are written and checked. Audio capture, screen capture and hotkeys are next. |
 | 3 | The interface in Slint: the overlay, the settings panels, notes, export, attachments and About. |
 | 4 | Parity: every feature of the Electron app has its Rust counterpart, both apps stand alone, and the Rust app imports the Electron store. |
 | 5 | Packaging: the `.exe` artifacts of both apps and the release. |
@@ -103,6 +105,13 @@ yet; it belongs to the app.
   stop flag that the transport looks at before it sends and between the
   pieces it reads; that is what lets the hedge stop the request that lost,
   and the user stop an answer in the middle.
+- **The transport runs each request on a thread of its own.** That thread
+  is the only one that touches the request's Windows handles, and the thread
+  that asked for the answer never blocks in Windows: it waits for the next
+  piece and gives up the moment the request is stopped or its time is up.
+  Closing a handle from another thread while Windows is using it is not
+  safe, so a request that was given up on is left to end on its own (the
+  per-step limits see to that) and then closes itself.
 - **The hedge runs its two requests on two threads.** The first is the
   normal chain, the second is one provider with no fallback, and the thread
   that asked for the answer decides which of them is shown. Neither request
@@ -110,9 +119,7 @@ yet; it belongs to the app.
 
 ## What is not here yet
 
-- **The network transport** for the provider clients, whose requests and
-  reading of the answers are written and checked against recorded responses,
-  **audio capture and the Deepgram socket**, **screen capture** and the
+- **Audio capture and the Deepgram socket**, **screen capture** and the
   **global hotkeys**.
 - **The screens of the interface.**
 - **An installer.** The `rust-installer` CI job uploads a portable zip of the

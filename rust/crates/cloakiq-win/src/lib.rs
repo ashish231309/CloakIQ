@@ -6,8 +6,14 @@
 //! worked. The policy is the one in `electron/stealth.ts`; the calls
 //! themselves are compiled on Windows only, so the policy can be tested on
 //! any machine.
+//!
+//! It is also HTTP, in the `http` module: the transport the AI providers of
+//! `cloakiq-core` send their requests over, on `winhttp.dll`.
 
 use std::collections::{HashMap, HashSet};
+
+#[cfg(windows)]
+pub mod http;
 
 /// No exclusion.
 pub const WDA_NONE: u32 = 0x0000_0000;

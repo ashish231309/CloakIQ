@@ -765,7 +765,55 @@ of the rules that choose the order.
 - **How it was checked here.** On the unprivileged copy in `/tmp`: format
   clean, clippy clean, 148 core tests (7 for the clients, 15 for the hedge),
   2 AI parity tests and 2 AI stream parity tests pass.
-- **Not done yet.** The network transport that speaks TLS, audio capture and
-  the Deepgram socket, screen capture, the global hotkeys, the screens of the
-  interface and an installer. The changelog is not touched: it describes what
-  a user of the Electron app sees, and the Rust app is not part of 4.1.0.
+- **Not done yet.** Audio capture and the Deepgram socket, screen capture,
+  the global hotkeys, the screens of the interface and an installer. The
+  changelog is not touched: it describes what a user of the Electron app sees,
+  and the Rust app is not part of 4.1.0.
+
+## The network transport
+
+The provider clients now have something to send their requests over:
+`cloakiq-win/src/http.rs`, on `winhttp.dll`.
+
+- **What it is.** `WinHttp` implements the `Http` trait of `cloakiq-core`.
+  It opens one session with Windows' automatic proxy configuration, so a
+  corporate proxy is used the way Windows is set up to use it, and the TLS
+  versions and the certificate store are the ones Windows itself trusts. No
+  third-party crate is involved.
+- **Limits.** Each step has its own limit (10 s to find the host, 10 s to
+  connect, 30 s to send, 60 s between two pieces) and a request has 60 s in
+  all, as in the Electron app. A stop (`Cancel`) ends the wait within 20 ms,
+  whether it comes while the first token is awaited or between two pieces.
+- **Why a thread per request.** Closing a WinHTTP handle from a second thread
+  while Windows is using it is not safe, so the request runs on a thread of
+  its own, the only one that touches its handles. The thread that asked for
+  the answer waits for the next piece and gives up the moment the request is
+  stopped or its time is up; the request then ends by itself, finds nobody
+  listening and closes its handles. The session stays open until the last
+  request that may still be using it is gone.
+- **What it refuses.** A request that was stopped before it went out is not
+  sent. A header with a line break, a null or a colon in its name is refused
+  before anything is opened. An address that is not HTTP or HTTPS, or whose
+  port is not a number a socket can have, is refused. Error text never holds
+  an address, a key or a body.
+- **Tests.** 12 tests run against a small HTTP server on the loopback
+  address: a whole body with its status and reason, a refusal with its status
+  and reason, a streamed answer that arrives piece by piece, a stop during a
+  read, a stop while waiting for the first token, a stop before the request
+  went out, the 60 s limit shortened to 300 ms, a caller that has had enough,
+  a server that is not there, a header with a line break, the address parser,
+  and the hedge itself: its first request goes to a server that says nothing
+  and its second answers, and the first is stopped rather than waited for.
+- **How it was checked here.** This machine is not Windows, so the tests
+  cannot run against `winhttp.dll`. They were run on the unprivileged copy in
+  `/tmp` against a stand-in for the eleven WinHTTP calls that blocks the way
+  WinHTTP does (it is not part of the repository): 19 tests pass, 7 of them
+  the capture-exclusion tests that were already there. Three deliberate
+  mistakes were each caught by the test that covers them: a wait that ignores
+  the stop flag (3 tests fail), a wait that ignores the deadline (1), and a
+  read that goes on after the caller has had enough (1). Format and clippy
+  are clean with the Windows calls in place; the first CI run on Windows is
+  the first time the real calls are compiled and linked.
+- **Not done yet.** Audio capture and the Deepgram socket, screen capture,
+  the global hotkeys, the DPAPI protector of the store, the screens of the
+  interface and an installer.

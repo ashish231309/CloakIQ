@@ -25,10 +25,15 @@
 //! the shortcuts that work while another window has the focus, `tasklist`
 //! is the process listing the meeting detector reads, and `meetings` in
 //! `cloakiq-core` is the detector itself.
+//!
+//! And two are about the window and the clock: `window` is the styles that
+//! keep the overlay off the taskbar and from taking the keyboard focus when
+//! it is shown, and `clock` reads the local date and time.
 
 use std::collections::{HashMap, HashSet};
 
 pub mod audio;
+pub mod clock;
 pub mod dpapi;
 
 #[cfg(windows)]
@@ -42,6 +47,9 @@ pub mod screen;
 pub mod hotkeys;
 
 pub mod tasklist;
+
+#[cfg(windows)]
+pub mod window;
 
 /// No exclusion.
 pub const WDA_NONE: u32 = 0x0000_0000;

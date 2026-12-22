@@ -69,6 +69,73 @@ impl fmt::Display for ScreenError {
 
 impl std::error::Error for ScreenError {}
 
+/// The part of a display that windows are placed in: the display without
+/// the taskbar and any other app bar, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkArea {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl WorkArea {
+    pub fn width(&self) -> i32 {
+        self.right - self.left
+    }
+
+    pub fn height(&self) -> i32 {
+        self.bottom - self.top
+    }
+}
+
+/// The gap kept between a window and the edge of the work area.
+pub const SCREEN_MARGIN: i32 = 40;
+
+/// Where a window of `width` x `height` at `(x, y)` goes when it is asked
+/// to take that size: the size is kept between the smallest one and (almost)
+/// the whole work area, and a window that growing would push past the right
+/// or bottom edge is slid back into view. The answer is `(x, y, width,
+/// height)`, as `setWindowSize` in `electron/windowSize.ts` works it out.
+pub fn fit(
+    area: WorkArea,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    min_width: i32,
+    min_height: i32,
+) -> (i32, i32, i32, i32) {
+    let max_width = (area.width() - SCREEN_MARGIN).max(min_width);
+    let max_height = (area.height() - SCREEN_MARGIN).max(min_height);
+    let width = width.clamp(min_width, max_width);
+    let height = height.clamp(min_height, max_height);
+    let x = x.clamp(area.left, (area.right - width).max(area.left));
+    let y = y.clamp(area.top, (area.bottom - height).max(area.top));
+    (x, y, width, height)
+}
+
+/// The work area of the display a window is on, or the nearest one.
+#[cfg(windows)]
+pub fn work_area(window: isize) -> Option<WorkArea> {
+    gdi::work_area_of(gdi::monitor_of_window(window))
+}
+
+/// The work area of the display Windows calls the primary one.
+#[cfg(windows)]
+pub fn primary_work_area() -> Option<WorkArea> {
+    gdi::work_area_of(gdi::monitor_at(0, 0, gdi::MONITOR_DEFAULTTOPRIMARY))
+}
+
+/// How many physical pixels make one logical pixel on the display Windows
+/// calls the primary one: its dots per inch over 96. A process that is aware
+/// of every display's scale is told the primary display's DPI, which is what
+/// a window put on that display is scaled by. `1.0` when Windows will not say.
+#[cfg(windows)]
+pub fn primary_scale_factor() -> f32 {
+    gdi::primary_dpi().map_or(1.0, |dpi| dpi as f32 / 96.0)
+}
+
 /// Makes the process see every display at its own scale, so that a
 /// screenshot has the pixels the display has. Windows refuses once a window
 /// has been made, so this is the first thing the app does; the answer says
@@ -100,7 +167,7 @@ mod gdi {
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
 
-    use super::{Frame, ScreenError};
+    use super::{Frame, ScreenError, WorkArea};
 
     type Handle = *mut c_void;
 
@@ -155,6 +222,8 @@ mod gdi {
 
     /// The display the point is on, or the nearest one.
     const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    /// The primary display.
+    pub(super) const MONITOR_DEFAULTTOPRIMARY: u32 = 1;
     /// The width and the height of a display, in pixels.
     const HORZRES: i32 = 8;
     const VERTRES: i32 = 10;
@@ -167,6 +236,7 @@ mod gdi {
     extern "system" {
         fn GetCursorPos(point: *mut Point) -> i32;
         fn MonitorFromPoint(point: Point, flags: u32) -> Handle;
+        fn MonitorFromWindow(window: Handle, flags: u32) -> Handle;
         fn GetMonitorInfoW(monitor: Handle, info: *mut MonitorInfo) -> i32;
     }
 
@@ -211,6 +281,72 @@ mod gdi {
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// The display a point is on.
+    pub(super) fn monitor_at(x: i32, y: i32, flags: u32) -> Handle {
+        // SAFETY: a point by value and a flag; nothing is borrowed.
+        unsafe { MonitorFromPoint(Point { x, y }, flags) }
+    }
+
+    /// The display a window is on, or the nearest one.
+    pub(super) fn monitor_of_window(window: isize) -> Handle {
+        // SAFETY: a window handle and a flag; Windows only reads the handle.
+        unsafe { MonitorFromWindow(window as Handle, MONITOR_DEFAULTTONEAREST) }
+    }
+
+    /// The work area of a display.
+    pub(super) fn work_area_of(monitor: Handle) -> Option<WorkArea> {
+        if monitor.is_null() {
+            return None;
+        }
+        let mut info = MonitorInfo {
+            size: std::mem::size_of::<MonitorInfo>() as u32,
+            monitor: Rect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
+            work: Rect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
+            flags: 0,
+            device: [0; 32],
+        };
+        // SAFETY: `info` is a value on this stack frame that outlives the
+        // call, it says how large it is, and the call only writes into it.
+        if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
+            return None;
+        }
+        Some(WorkArea {
+            left: info.work.left,
+            top: info.work.top,
+            right: info.work.right,
+            bottom: info.work.bottom,
+        })
+    }
+
+    /// The dots per inch of the primary display.
+    pub(super) fn primary_dpi() -> Option<i32> {
+        /// `LOGPIXELSX`: horizontal dots per inch.
+        const LOGPIXELSX: i32 = 88;
+
+        // SAFETY: a null-terminated device name that outlives the call, no
+        // other arguments, and a device context this function makes and
+        // gives back before it returns.
+        unsafe {
+            let dc = CreateDCW(wide("DISPLAY").as_ptr(), null(), null(), null());
+            if dc.is_null() {
+                return None;
+            }
+            let dpi = GetDeviceCaps(dc, LOGPIXELSX);
+            DeleteDC(dc);
+            (dpi > 0).then_some(dpi)
+        }
     }
 
     pub(super) fn capture() -> Result<Frame, ScreenError> {
@@ -371,6 +507,69 @@ mod gdi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 1920 x 1040 work area: a 1080p display without its taskbar.
+    fn area() -> WorkArea {
+        WorkArea {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        }
+    }
+
+    #[test]
+    fn a_window_that_fits_is_left_where_it_is() {
+        assert_eq!(
+            fit(area(), 100, 80, 700, 600, 460, 360),
+            (100, 80, 700, 600)
+        );
+    }
+
+    #[test]
+    fn a_window_is_kept_between_the_smallest_size_and_the_work_area() {
+        assert_eq!(fit(area(), 0, 0, 100, 100, 460, 360), (0, 0, 460, 360));
+        assert_eq!(fit(area(), 0, 0, 5000, 5000, 460, 360), (0, 0, 1880, 1000));
+    }
+
+    #[test]
+    fn a_window_that_would_leave_the_screen_is_slid_back() {
+        // Growing from the right and bottom edges.
+        assert_eq!(
+            fit(area(), 1500, 900, 700, 600, 460, 360),
+            (1220, 440, 700, 600)
+        );
+        // Off the left and top edges.
+        assert_eq!(fit(area(), -50, -50, 700, 600, 460, 360), (0, 0, 700, 600));
+    }
+
+    #[test]
+    fn a_display_smaller_than_the_window_still_shows_the_smallest_window() {
+        let small = WorkArea {
+            left: 100,
+            top: 100,
+            right: 500,
+            bottom: 400,
+        };
+        assert_eq!(
+            fit(small, 120, 120, 700, 600, 460, 360),
+            (100, 100, 460, 360)
+        );
+    }
+
+    #[test]
+    fn a_second_display_keeps_its_own_place() {
+        let left = WorkArea {
+            left: -1920,
+            top: 0,
+            right: 0,
+            bottom: 1040,
+        };
+        assert_eq!(
+            fit(left, -1800, 100, 700, 600, 460, 360),
+            (-1800, 100, 700, 600)
+        );
+    }
 
     /// A picture `width` by `height`, each pixel's colour taken from its
     /// place, so that a channel that ends up in the wrong one shows.

@@ -12,6 +12,7 @@ pub mod detector;
 pub mod detector_data;
 pub mod export;
 pub mod hedge;
+pub mod image;
 pub mod json;
 pub mod languages;
 pub mod notes;

@@ -165,6 +165,9 @@ pub struct Page {
 pub struct ChatMessage {
     pub from_user: bool,
     pub text: String,
+    /// The files the message was sent with, as the chips show them:
+    /// "name · size" each. Empty for a reply.
+    pub files: Vec<String>,
 }
 
 /// What the resume import is doing, the state machine of the resume card.
@@ -320,6 +323,10 @@ pub struct State {
     pub pending: Option<String>,
     pub chat: Vec<ChatMessage>,
     pub chat_streaming: bool,
+    /// The files waiting to go with the next chat message.
+    pub attachments: Vec<cloakiq_core::attachments::Attachment>,
+    /// Why a file could not be attached, as the chat shows it.
+    pub attachment_error: Option<String>,
     /// An answer is being written.
     pub streaming: bool,
     /// The moment the user last scrolled, typed or clicked.
@@ -391,6 +398,8 @@ impl Default for State {
             pending: None,
             chat: Vec::new(),
             chat_streaming: false,
+            attachments: Vec::new(),
+            attachment_error: None,
             streaming: false,
             last_interaction: 0,
             live: Live::default(),

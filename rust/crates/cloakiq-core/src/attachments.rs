@@ -7,7 +7,7 @@
 //! plain text, capped, or, for an image, the picture itself: sent the same
 //! way a screenshot is.
 
-use crate::resume::ErrorCode;
+use crate::resume::{extract_resume, ErrorCode, Extracted, SourceKind};
 use crate::text::{is_space, trim, utf16_len, utf16_slice};
 
 /// Text from an attachment is cut at this many characters.
@@ -189,6 +189,92 @@ pub fn first_attachment_image(attachments: &[Attachment]) -> Option<&str> {
 
 /// What the chat says about a file the resume reader could not read. The
 /// reader's own message is used for anything not listed here.
+/// The identifier a freshly read attachment gets: the file's name and
+/// size, the moment, and a counter for anything alike.
+fn fresh_id(name: &str, size: u64) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_millis())
+        .unwrap_or(0);
+    let nonce = (millis as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ count;
+    format!("{name}-{size}-{millis}-{:05}", nonce % 100_000)
+}
+
+/// Reads one file for the chat, the way `readAttachment` does in the
+/// Electron app: the resume reader with the "is this really a document?"
+/// threshold lowered to almost nothing, so a one-line note is a fine
+/// attachment. A failure carries a message that can be shown as it is.
+pub fn read_attachment(
+    bytes: &[u8],
+    name: &str,
+    mime: &str,
+) -> Result<Attachment, AttachmentError> {
+    if bytes.is_empty() {
+        return Err(AttachmentError::new(
+            resume_error_message(ErrorCode::Empty).unwrap_or("That file is empty."),
+        ));
+    }
+    if bytes.len() as u64 > ATTACHMENT_MAX_BYTES {
+        return Err(AttachmentError::new(format!(
+            "That file is {} — the limit is 10 MB.",
+            format_bytes(bytes.len() as u64)
+        )));
+    }
+    let extracted = extract_resume(bytes, name, mime, Some(1)).map_err(|error| {
+        AttachmentError::new(
+            resume_error_message(error.code)
+                .map(str::to_string)
+                .unwrap_or(error.message),
+        )
+    })?;
+    let size = bytes.len() as u64;
+    Ok(match extracted {
+        Extracted::Images {
+            pages,
+            source,
+            total_pages,
+        } => Attachment {
+            id: fresh_id(name, size),
+            name: name.to_string(),
+            size,
+            source: if source == SourceKind::Pdf {
+                AttachmentSource::Pdf
+            } else {
+                AttachmentSource::Image
+            },
+            text: String::new(),
+            image: pages.into_iter().next(),
+            truncated: false,
+            pages: Some(total_pages),
+        },
+        Extracted::Text {
+            text,
+            source,
+            truncated,
+        } => {
+            let (capped, cut) = cap_attachment_text(&text, ATTACHMENT_MAX_CHARS);
+            Attachment {
+                id: fresh_id(name, size),
+                name: name.to_string(),
+                size,
+                source: match source {
+                    SourceKind::Pdf => AttachmentSource::Pdf,
+                    SourceKind::Docx => AttachmentSource::Docx,
+                    _ => AttachmentSource::Txt,
+                },
+                text: capped,
+                image: None,
+                truncated: cut || truncated,
+                pages: None,
+            }
+        }
+    })
+}
+
 pub fn resume_error_message(code: ErrorCode) -> Option<&'static str> {
     Some(match code {
         ErrorCode::UnsupportedType => "That file type isn't supported. Attach a PDF, Word (.docx), text (.txt) or image (PNG, JPG, WebP).",

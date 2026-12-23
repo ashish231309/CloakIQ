@@ -1267,3 +1267,98 @@ fn a_new_file_takes_over_from_the_run_going() {
     drop(st);
     app.shutdown();
 }
+
+// --- Chat attachments ------------------------------------------------------
+
+#[test]
+fn a_text_file_attaches_and_goes_with_the_next_message() {
+    let platform = Fake::new();
+    platform.reply(Reply::Chunks(vec!["It is about a migration."]));
+    let app = app_with_keys(&platform);
+    app.attach_file(
+        resume_bytes(),
+        String::from("notes.txt"),
+        String::from("text/plain"),
+    );
+    {
+        let st = app.lock();
+        assert_eq!(st.attachments.len(), 1);
+        assert_eq!(st.attachments[0].name, "notes.txt");
+        assert!(st.attachment_error.is_none());
+    }
+    app.chat_send("");
+    wait_until("the reply", || !app.lock().chat_streaming);
+    // The question was only the attachment, so the prompt says so.
+    let request = platform.requests().swap_remove(0);
+    let body = String::from_utf8_lossy(&request.body).to_string();
+    assert!(body.contains("Summarise the attached file."), "{body}");
+    assert!(body.contains("ATTACHED FILE: notes.txt"), "{body}");
+    let st = app.lock();
+    // The chip is on the message, and the list is empty for the next one.
+    assert_eq!(st.chat[0].files.len(), 1);
+    assert!(
+        st.chat[0].files[0].starts_with("notes.txt"),
+        "{:?}",
+        st.chat[0].files
+    );
+    assert!(
+        st.chat[0].files[0].contains('\u{b7}'),
+        "{:?}",
+        st.chat[0].files
+    );
+    assert!(st.attachments.is_empty());
+    drop(st);
+    app.shutdown();
+}
+
+#[test]
+fn a_file_that_cannot_be_read_says_why_and_stays_off_the_list() {
+    let platform = Fake::new();
+    let app = app_with_keys(&platform);
+    app.attach_file(
+        Vec::new(),
+        String::from("empty.txt"),
+        String::from("text/plain"),
+    );
+    {
+        let st = app.lock();
+        assert!(st.attachments.is_empty());
+        assert_eq!(st.attachment_error.as_deref(), Some("That file is empty."));
+    }
+    // Three more read fine; the fourth is over the limit.
+    for index in 0..3 {
+        app.attach_file(
+            resume_bytes(),
+            format!("file{index}.txt"),
+            String::from("text/plain"),
+        );
+    }
+    app.attach_file(
+        resume_bytes(),
+        String::from("fourth.txt"),
+        String::from("text/plain"),
+    );
+    let st = app.lock();
+    assert_eq!(st.attachments.len(), 3);
+    assert_eq!(
+        st.attachment_error.as_deref(),
+        Some("Up to 3 files can be attached to one message.")
+    );
+    drop(st);
+    app.shutdown();
+}
+
+#[test]
+fn a_waiting_file_can_be_taken_off() {
+    let platform = Fake::new();
+    let app = app_with_keys(&platform);
+    app.attach_file(
+        resume_bytes(),
+        String::from("notes.txt"),
+        String::from("text/plain"),
+    );
+    let id = app.lock().attachments[0].id.clone();
+    app.remove_attachment(&id);
+    assert!(app.lock().attachments.is_empty());
+    app.shutdown();
+}

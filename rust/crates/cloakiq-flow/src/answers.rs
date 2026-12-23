@@ -469,13 +469,57 @@ impl App {
         ));
     }
 
-    /// Sends a chat message and writes the reply under it.
+    /// Reads a file for the next chat message. The file is read on the
+    /// device with the resume reader; what fails carries a message the
+    /// chat can show as it is.
+    pub fn attach_file(&self, bytes: Vec<u8>, file_name: String, mime: String) {
+        {
+            let st = self.lock();
+            if st.attachments.len() >= cloakiq_core::attachments::ATTACHMENT_MAX_FILES {
+                let mut st = st;
+                st.attachment_error = Some(format!(
+                    "Up to {} files can be attached to one message.",
+                    cloakiq_core::attachments::ATTACHMENT_MAX_FILES
+                ));
+                return;
+            }
+        }
+        match cloakiq_core::attachments::read_attachment(&bytes, &file_name, &mime) {
+            Ok(mut attachment) => {
+                attachment.id = new_id();
+                let mut st = self.lock();
+                st.attachments.push(attachment);
+                st.attachment_error = None;
+            }
+            Err(error) => {
+                self.lock().attachment_error = Some(error.message);
+            }
+        }
+    }
+
+    /// Takes a waiting file off the list, as the chip's ✕ does.
+    pub fn remove_attachment(&self, id: &str) {
+        let mut st = self.lock();
+        st.attachments.retain(|attachment| attachment.id != id);
+    }
+
+    /// Sends a chat message and writes the reply under it. Any files
+    /// waiting go with it: their text is folded into the prompt, an
+    /// image is sent the way a screenshot is, and the list is emptied
+    /// for the next message.
     pub fn chat_send(&self, text: &str) {
         let question = text.trim().to_string();
-        if question.is_empty() || self.lock().chat_streaming {
+        let files = {
+            let st = self.lock();
+            if st.chat_streaming {
+                return;
+            }
+            st.attachments.clone()
+        };
+        if question.is_empty() && files.is_empty() {
             return;
         }
-        let (messages, prompt) = {
+        let (messages, prompt, image) = {
             let mut st = self.lock();
             st.call.features.insert(String::from("chat"));
             // The last four messages are enough context for a chat reply.
@@ -491,15 +535,33 @@ impl App {
             st.chat.push(ChatMessage {
                 from_user: true,
                 text: question.clone(),
+                files: files
+                    .iter()
+                    .map(|file| {
+                        format!(
+                            "{} · {}",
+                            file.name,
+                            cloakiq_core::attachments::format_bytes(file.size)
+                        )
+                    })
+                    .collect(),
             });
             st.chat.push(ChatMessage {
                 from_user: false,
                 text: String::new(),
+                files: Vec::new(),
             });
             st.chat_streaming = true;
             st.error = None;
-            let prompt = prompts::build_chat_prompt(&question, Some(&st.interview));
-            (messages, prompt)
+            st.attachments.clear();
+            st.attachment_error = None;
+            let image =
+                cloakiq_core::attachments::first_attachment_image(&files).map(str::to_string);
+            let prompt = prompts::build_chat_prompt(
+                &cloakiq_core::attachments::build_attachment_prompt(&question, &files),
+                Some(&st.interview),
+            );
+            (messages, prompt, image)
         };
         let detected_at = now_ms();
         let app = self.clone();
@@ -507,7 +569,7 @@ impl App {
             let mut prepared = match app.prepare(
                 prompt,
                 messages,
-                None,
+                image,
                 2_048,
                 ReasoningEffort::Medium,
                 false,

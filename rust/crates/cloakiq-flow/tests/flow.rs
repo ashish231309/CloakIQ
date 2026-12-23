@@ -22,7 +22,7 @@ use cloakiq_core::provider::{Cancel, Http, HttpRequest, Response, TransportError
 use cloakiq_core::shortcuts::{Action, Shortcuts};
 use cloakiq_core::store::{Protector, QAPair, TranscriptSegment};
 
-use cloakiq_flow::state::{Kind, NotesStatus, Page, PageTurn, Screen};
+use cloakiq_flow::state::{ImportStep, Kind, NotesStatus, Page, PageTurn, ResumeImport, Screen};
 use cloakiq_flow::{App, Platform};
 
 // --- The network -----------------------------------------------------------
@@ -1070,5 +1070,200 @@ fn ending_a_meeting_saves_the_call_and_goes_home() {
         assert_eq!(st.history.len(), 1);
         assert!(st.transcript.is_empty());
     }
+    app.shutdown();
+}
+
+// --- The resume import -----------------------------------------------------
+
+/// A text file the reader accepts: more than 120 non-space characters.
+fn resume_bytes() -> Vec<u8> {
+    let text = "Ada Lovelace\nSoftware engineer in London. \
+        Analytical engine notes, mathematical modelling, and ten years of \
+        building systems in Rust, Python and TypeScript for research teams.";
+    assert!(text.chars().filter(|c| !c.is_whitespace()).count() >= 120);
+    text.as_bytes().to_vec()
+}
+
+#[test]
+fn a_resume_file_is_read_analyzed_and_fills_the_profile() {
+    let platform = Fake::new();
+    platform.reply(Reply::Chunks(vec![
+        r#"{"fullName":"Ada Lovelace","email":"ada@example.com","skills":"Rust, testing"}"#,
+    ]));
+    let app = app_with_keys(&platform);
+    app.start_resume_import(
+        resume_bytes(),
+        String::from("resume.txt"),
+        String::from("text/plain"),
+    );
+    wait_until("the import to finish", || {
+        matches!(app.lock().resume_import, ResumeImport::Done { .. })
+    });
+    let st = app.lock();
+    match &st.resume_import {
+        ResumeImport::Done {
+            file_name,
+            provider,
+        } => {
+            assert_eq!(file_name, "resume.txt");
+            assert!(!provider.is_empty(), "the card names the provider");
+        }
+        other => panic!("expected Done, got {other:?}"),
+    }
+    let profile = st.profile.as_ref().expect("the profile was filled");
+    assert_eq!(profile.field("fullName"), "Ada Lovelace");
+    assert_eq!(profile.field("email"), "ada@example.com");
+    assert!(st.profile_auto_filled.iter().any(|key| key == "fullName"));
+    drop(st);
+    app.shutdown();
+}
+
+#[test]
+fn cancel_stops_the_analysis_and_puts_the_card_back_to_idle() {
+    let platform = Fake::new();
+    platform.reply(Reply::Hang);
+    let app = app_with_keys(&platform);
+    app.start_resume_import(
+        resume_bytes(),
+        String::from("resume.txt"),
+        String::from("text/plain"),
+    );
+    wait_until("the analysis to begin", || {
+        matches!(
+            &app.lock().resume_import,
+            ResumeImport::Working { step: ImportStep::Analyzing, provider, .. } if !provider.is_empty()
+        )
+    });
+    app.cancel_resume_import();
+    assert!(matches!(app.lock().resume_import, ResumeImport::Idle));
+    // Whatever the stopped request does next, it writes nothing.
+    thread::sleep(Duration::from_millis(80));
+    assert!(matches!(app.lock().resume_import, ResumeImport::Idle));
+    assert!(app.lock().profile.is_none());
+    app.shutdown();
+}
+
+#[test]
+fn a_failed_analysis_can_be_run_again() {
+    let platform = Fake::new();
+    platform.reply(Reply::Body {
+        status: 500,
+        body: String::from(r#"{"error":{"message":"boom"}}"#),
+    });
+    let app = app_with_keys(&platform);
+    app.start_resume_import(
+        resume_bytes(),
+        String::from("resume.txt"),
+        String::from("text/plain"),
+    );
+    wait_until("the failure", || {
+        matches!(app.lock().resume_import, ResumeImport::Error { .. })
+    });
+    {
+        let st = app.lock();
+        match &st.resume_import {
+            ResumeImport::Error {
+                file_name,
+                code,
+                retryable,
+                ..
+            } => {
+                assert_eq!(file_name, "resume.txt");
+                assert_eq!(code, "ai_failed");
+                assert!(retryable, "a provider failure is worth another go");
+            }
+            other => panic!("expected Error, got {other:?}"),
+        }
+        assert!(st.profile.is_none());
+    }
+    // "Try again" runs the same file; this time the provider answers.
+    platform.reply(Reply::Chunks(vec![r#"{"fullName":"Ada Lovelace"}"#]));
+    app.retry_resume_import();
+    wait_until("the retry to finish", || {
+        matches!(app.lock().resume_import, ResumeImport::Done { .. })
+    });
+    assert_eq!(
+        app.lock().profile.as_ref().map(|p| p.field("fullName")),
+        Some("Ada Lovelace")
+    );
+    app.shutdown();
+}
+
+#[test]
+fn an_empty_file_is_reported_without_a_request() {
+    let platform = Fake::new();
+    let app = app_with_keys(&platform);
+    app.start_resume_import(
+        Vec::new(),
+        String::from("resume.txt"),
+        String::from("text/plain"),
+    );
+    wait_until("the error", || {
+        matches!(app.lock().resume_import, ResumeImport::Error { .. })
+    });
+    let st = app.lock();
+    match &st.resume_import {
+        ResumeImport::Error {
+            code,
+            message,
+            retryable,
+            ..
+        } => {
+            assert_eq!(code, "empty");
+            assert!(!retryable, "the user must pick another file");
+            assert!(!message.is_empty());
+        }
+        other => panic!("expected Error, got {other:?}"),
+    }
+    assert!(platform.requests().is_empty(), "nothing was sent");
+    drop(st);
+    app.shutdown();
+}
+
+#[test]
+fn a_new_file_takes_over_from_the_run_going() {
+    let platform = Fake::new();
+    // The first run hangs on the provider; the second gets an answer.
+    platform.reply(Reply::Hang);
+    platform.reply(Reply::Chunks(vec![r#"{"fullName":"Grace Hopper"}"#]));
+    let app = app_with_keys(&platform);
+    app.start_resume_import(
+        resume_bytes(),
+        String::from("first.txt"),
+        String::from("text/plain"),
+    );
+    wait_until("the first analysis to begin", || {
+        matches!(
+            &app.lock().resume_import,
+            ResumeImport::Working {
+                step: ImportStep::Analyzing,
+                ..
+            }
+        )
+    });
+    app.start_resume_import(
+        resume_bytes(),
+        String::from("second.txt"),
+        String::from("text/plain"),
+    );
+    wait_until("the second import to finish", || {
+        matches!(
+            &app.lock().resume_import,
+            ResumeImport::Done { file_name, .. } if file_name == "second.txt"
+        )
+    });
+    // The first run's late result is ignored: the card still shows the file that won.
+    thread::sleep(Duration::from_millis(80));
+    let st = app.lock();
+    assert!(
+        matches!(&st.resume_import, ResumeImport::Done { file_name, .. } if file_name == "second.txt"),
+        "{:?}",
+        st.resume_import
+    );
+    assert_eq!(
+        st.profile.as_ref().map(|p| p.field("fullName")),
+        Some("Grace Hopper")
+    );
+    drop(st);
     app.shutdown();
 }

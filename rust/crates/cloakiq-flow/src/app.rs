@@ -62,6 +62,12 @@ pub(crate) struct Inner {
     /// The answer being written, with the number that tells it from the ones
     /// that were stopped.
     pub(crate) current: Mutex<Option<(u64, Cancel)>>,
+    /// The resume import running now, with the same pair.
+    pub(crate) import_run: Mutex<Option<(u64, Cancel)>>,
+    /// The number that tells one import run from the ones that were stopped.
+    pub(crate) import_generation: AtomicU64,
+    /// The file the last import was given, so "Try again" can run it again.
+    pub(crate) import_last: Mutex<Option<crate::resume_import::ImportFile>>,
     /// The complaint the last shortcut left, so that a shortcut which is
     /// accepted can take it away and nothing else is taken away with it.
     pub(crate) shortcut_error: Mutex<Option<String>>,
@@ -88,6 +94,9 @@ impl App {
                 state: Mutex::new(State::new()),
                 health: Mutex::new(Health::new()),
                 current: Mutex::new(None),
+                import_run: Mutex::new(None),
+                import_generation: AtomicU64::new(0),
+                import_last: Mutex::new(None),
                 shortcut_error: Mutex::new(None),
                 generation: AtomicU64::new(0),
                 speech: Mutex::new(None),
@@ -118,6 +127,7 @@ impl App {
     pub fn shutdown(&self) {
         self.inner.meetings_stop.store(true, Ordering::SeqCst);
         self.stop_answer();
+        self.cancel_resume_import();
         self.stop_live();
     }
 

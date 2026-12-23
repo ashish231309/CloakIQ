@@ -167,6 +167,50 @@ pub struct ChatMessage {
     pub text: String,
 }
 
+/// What the resume import is doing, the state machine of the resume card.
+///
+/// It follows `useResumeImport` of the Electron app: a file starts a run,
+/// Cancel puts it back to idle, and a failure can be run again when it says
+/// it is retryable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResumeImport {
+    /// Nothing is running.
+    Idle,
+    /// A file is being read, then analyzed, then the profile is filled.
+    Working {
+        step: ImportStep,
+        file_name: String,
+        /// The file's size in bytes, as the card shows it.
+        file_size: usize,
+        /// The provider the analysis is on, once it is known.
+        provider: String,
+        /// The sub-status, such as "Reading page 2 of 3".
+        note: String,
+    },
+    /// The profile was filled with what the file held.
+    Done { file_name: String, provider: String },
+    /// The file could not be read, or the provider failed. The same file
+    /// can be run again only when `retryable` says so.
+    Error {
+        file_name: String,
+        /// The code as the Electron app names it, such as "empty".
+        code: String,
+        message: String,
+        retryable: bool,
+    },
+}
+
+/// Which part of the import is running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportStep {
+    /// The bytes are being read on the device.
+    Reading,
+    /// The provider is being asked.
+    Analyzing,
+    /// The profile has the values; the card is about to show them.
+    Filling,
+}
+
 /// What listening is doing.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Live {
@@ -259,6 +303,12 @@ pub struct State {
     pub window_size: Option<WindowSize>,
     /// The resume the user saved.
     pub profile: Option<CandidateProfile>,
+    /// The fields the last import filled, so a later import knows which
+    /// values are the resume's and not the user's own.
+    pub profile_auto_filled: Vec<String>,
+    /// The resume import: reading the file, analyzing it, filling the
+    /// profile — with the Cancel and Try again the card shows.
+    pub resume_import: ResumeImport,
     /// What the user set up for the session that is running.
     pub interview: InterviewSession,
     /// The entry of the history the history screen is showing.
@@ -332,6 +382,8 @@ impl Default for State {
             history: Vec::new(),
             window_size: None,
             profile: None,
+            profile_auto_filled: Vec::new(),
+            resume_import: ResumeImport::Idle,
             interview: empty_session(),
             history_selected: None,
             pages: Vec::new(),

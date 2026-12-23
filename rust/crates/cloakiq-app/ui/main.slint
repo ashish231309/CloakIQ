@@ -1555,10 +1555,9 @@ export component MainWindow inherits Window {
         opacity: Ui.opacity;
         background: Theme.bg;
         // The card is the window: the same 20px window radius as the
-        // Electron app, and the font its screens are set in.
+        // Electron app's window.
         border-radius: 20px;
         clip: true;
-        font-family: "Inter Tight";
         VerticalLayout {
             Header {
                 note: Ui.screen == "interview"

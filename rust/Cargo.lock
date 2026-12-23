@@ -577,6 +577,10 @@ dependencies = [
 [[package]]
 name = "byteorder-lite"
 version = "0.1.0"
+
+[[package]]
+name = "byteorder-lite"
+version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495"
 
@@ -742,6 +746,9 @@ dependencies = [
 [[package]]
 name = "cloakiq-core"
 version = "4.1.0"
+dependencies = [
+ "image-webp 0.2.5",
+]
 
 [[package]]
 name = "cloakiq-flow"
@@ -2215,7 +2222,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
- "byteorder-lite",
+ "byteorder-lite 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "moxcms",
  "num-traits",
  "png",
@@ -2226,11 +2233,19 @@ dependencies = [
 [[package]]
 name = "image-webp"
 version = "0.2.5"
+dependencies = [
+ "byteorder-lite 0.1.0",
+ "quick-error 2.0.1",
+]
+
+[[package]]
+name = "image-webp"
+version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
 dependencies = [
- "byteorder-lite",
- "quick-error",
+ "byteorder-lite 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "quick-error 2.0.1 (registry+https://github.com/rust-lang/crates.io-index)",
 ]
 
 [[package]]
@@ -3500,6 +3515,10 @@ checksum = "9d5207175643fe365c695fd1305b42d6092df342c55a9e9468fed7f65b6ad54f"
 [[package]]
 name = "quick-error"
 version = "2.0.1"
+
+[[package]]
+name = "quick-error"
+version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
 
@@ -3666,7 +3685,7 @@ checksum = "1572844b6727a1bf842190e9947641a68ac44bed83f50afb4bd1407a2564bee8"
 dependencies = [
  "bytemuck",
  "gif",
- "image-webp",
+ "image-webp 0.2.5 (registry+https://github.com/rust-lang/crates.io-index)",
  "log",
  "pico-args",
  "rgb",

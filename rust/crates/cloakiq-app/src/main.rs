@@ -2101,12 +2101,73 @@ fn wire(window: &MainWindow, app: &App, bridge: &Rc<RefCell<Bridge>>) {
 
 // ── Starting ────────────────────────────────────────────────────────────────
 
+/// Where the run that could not start says why: a log file, because a
+/// windowed program has no console to be read from. It is made again at
+/// every start, so it holds one run and nothing older.
+fn startup_log_path() -> Option<PathBuf> {
+    folder("APPDATA").map(|dir| dir.join("CloakIQ").join("startup.log"))
+}
+
+/// One line of that log. Failing to record a failure is not a failure,
+/// so every step here is best-effort.
+fn startup_note(text: &str) {
+    let Some(path) = startup_log_path() else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        if std::fs::create_dir_all(dir).is_err() {
+            return;
+        }
+    }
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = writeln!(file, "{text}");
+    }
+}
+
+/// Starts the log of this run: the version, the renderer backend asked
+/// for and the arguments, written over whatever the last run left.
+fn startup_begin(args: &[String]) {
+    let Some(path) = startup_log_path() else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let backend = std::env::var("SLINT_BACKEND").unwrap_or_else(|_| String::from("default"));
+    let _ = std::fs::write(
+        &path,
+        format!(
+            "CloakIQ {VERSION} starting: backend={backend}, args={}\n",
+            args.join(" ")
+        ),
+    );
+}
+
+/// The end of the run when something the interface needs is not there:
+/// into the log always, and onto the console when there happens to be one.
+fn fail(message: &str) -> ! {
+    startup_note(&format!("failed: {message}"));
+    eprintln!("[CloakIQ] {message}");
+    std::process::exit(1);
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        startup_note(&format!("panic: {info}"));
+        hook(info);
+    }));
     if args.iter().any(|arg| arg == "--version" || arg == "-V") {
         println!("cloakiq-app {VERSION}");
         return;
     }
+    startup_begin(&args);
     let selftest = args.iter().any(|arg| arg == "--selftest");
 
     // Windows refuses this once a window exists, so it comes first.
@@ -2114,29 +2175,24 @@ fn main() {
 
     let platform = match Windows::new() {
         Ok(platform) => Arc::new(platform),
-        Err(message) => {
-            eprintln!("[CloakIQ] {message}");
-            std::process::exit(1);
-        }
+        Err(message) => fail(&message),
     };
+    startup_note("platform ready");
     let app = App::new(Arc::clone(&platform) as Arc<dyn Platform>);
 
     let window = match MainWindow::new() {
         Ok(window) => window,
-        Err(error) => {
-            eprintln!("[CloakIQ] the window could not be created: {error}");
-            std::process::exit(1);
-        }
+        Err(error) => fail(&format!("the window could not be created: {error}")),
     };
+    startup_note("window created");
     let tray = match Tray::new() {
         Ok(tray) => tray,
-        Err(error) => {
-            eprintln!("[CloakIQ] the tray icon could not be created: {error}");
-            std::process::exit(1);
-        }
+        Err(error) => fail(&format!("the tray icon could not be created: {error}")),
     };
+    startup_note("tray created");
     tray.set_tray_tooltip("CloakIQ".into());
     if let Err(error) = tray.show() {
+        startup_note(&format!("the tray icon could not be shown: {error}"));
         eprintln!("[CloakIQ] the tray icon could not be shown: {error}");
     }
 
@@ -2178,8 +2234,10 @@ fn main() {
     // It is put away for as long as it takes to make it a tool window that
     // is left out of captures, on the first look at it that finds it.
     if let Err(error) = window.show() {
+        startup_note(&format!("the window could not be shown: {error}"));
         eprintln!("[CloakIQ] the window could not be shown: {error}");
     }
+    startup_note("interface running");
     let stealth = Rc::new(RefCell::new(Stealth::new(Win32Affinity)));
     let dressed = Rc::new(Cell::new(false));
     let looks = Rc::new(Cell::new(0u32));
@@ -2260,8 +2318,7 @@ fn main() {
     keep_setup(&app, &bridge);
     app.shutdown();
     if let Err(error) = stopped {
-        eprintln!("[CloakIQ] the interface stopped: {error}");
-        std::process::exit(1);
+        fail(&format!("the interface stopped: {error}"));
     }
 }
 

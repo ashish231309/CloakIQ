@@ -1187,6 +1187,11 @@ release*.
 - **The report goes.** `docs/evaluation-rust-desktop.md` is deleted with
   the `docs/` folder, which the decision of 21 December 2026 kept for
   exactly as long as the Rust app was unfinished.
+- **A failure at start says why.** The windowed build has no console, so
+  a start-up error used to close the process without a word. Every run
+  writes `%APPDATA%\CloakIQ\startup.log` — the version and renderer
+  backend it started with, each step that passed, and the message of the
+  step that failed or panicked — and the next start writes it again.
 - **The version and the changelog.** `package.json` and the workspace
   `Cargo.toml` are both at 4.1.0 and `check-rust-version.mjs` keeps them
   so. The changelog's Unreleased section now carries the Rust app and the

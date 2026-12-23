@@ -50,6 +50,14 @@
   idle timer while the speaker may still be talking, and if the speaker starts
   again before the answer begins, it waits for the new words.
 
+### Fixed
+
+- **A start-up failure of the Rust app is written down.** The windowed
+  build has no console, so a failure at start used to close without a
+  word. Every run now keeps `%APPDATA%\CloakIQ\startup.log`: the version
+  and renderer backend it started with, each step that passed, and the
+  message of the step that failed or panicked.
+
 ## 4.1.0 — 21 December 2026
 
 ### Added

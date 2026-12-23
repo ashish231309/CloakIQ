@@ -1554,6 +1554,11 @@ export component MainWindow inherits Window {
     Rectangle {
         opacity: Ui.opacity;
         background: Theme.bg;
+        // The card is the window: the same 20px window radius as the
+        // Electron app, and the font its screens are set in.
+        border-radius: 20px;
+        clip: true;
+        font-family: "Inter Tight";
         VerticalLayout {
             Header {
                 note: Ui.screen == "interview"
@@ -1563,14 +1568,19 @@ export component MainWindow inherits Window {
                 quit: Ui.screen == "home" || Ui.screen == "history";
             }
             Banners {}
-            if (Ui.screen == "home") : HomeScreen {}
-            if (Ui.screen == "interview-setup") : InterviewSetupScreen {}
-            if (Ui.screen == "api-setup") : ApiSetupScreen {}
-            if (Ui.screen == "audio-setup") : AudioSetupScreen {}
+            // Settings replaces the screen it was opened from, everywhere
+            // but a call, where the interview screen shows the panel itself.
+            if (Ui.settings-open && Ui.screen != "interview") : SettingsPanel {
+                vertical-stretch: 1;
+            }
+            if (Ui.screen == "home" && !Ui.settings-open) : HomeScreen {}
+            if (Ui.screen == "interview-setup" && !Ui.settings-open) : InterviewSetupScreen {}
+            if (Ui.screen == "api-setup" && !Ui.settings-open) : ApiSetupScreen {}
+            if (Ui.screen == "audio-setup" && !Ui.settings-open) : AudioSetupScreen {}
             if (Ui.screen == "interview") : InterviewScreen {
                 vertical-stretch: 1;
             }
-            if (Ui.screen == "history") : HistoryScreen {}
+            if (Ui.screen == "history" && !Ui.settings-open) : HistoryScreen {}
         }
     }
     if (Ui.meeting-open) : MeetingPrompt {}

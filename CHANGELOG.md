@@ -26,6 +26,10 @@
 
 ### Changed
 
+- **The Rust app wears the Electron app's look.** The one lime accent of
+  `src/lib/theme.ts` instead of orange, its neutral greys and hairline
+  borders, 16px cards, the 20px window radius and the Inter Tight font —
+  the palette, radii and chrome of the app it stands next to.
 - **Questions are recognised by what was said, not by how it was phrased.**
   Each sentence and clause is now read on its own, so a question inside a
   longer sentence counts ("the cache is full, how would you fix it"), a
@@ -52,6 +56,15 @@
 
 ### Fixed
 
+- **Double-clicking the Rust app now opens it on a machine without
+  OpenGL.** When the graphics driver cannot make an OpenGL context, the
+  app starts again with Slint's software renderer and shows the same
+  interface; the startup log records which renderer ran.
+- **Settings opens outside a call.** The panel was only wired into the
+  interview screen, so the Settings button on the home screen and the
+  setup screens did nothing visible. It now replaces the screen it was
+  opened from everywhere, and the interview screen keeps its own place
+  for it.
 - **A start-up failure of the Rust app is written down.** The windowed
   build has no console, so a failure at start used to close without a
   word. Every run now keeps `%APPDATA%\CloakIQ\startup.log`: the version

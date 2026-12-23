@@ -17,7 +17,7 @@ export component Pill inherits Rectangle {
     border-width: 1px;
     border-color: root.primary || root.active ? #00000000 : Theme.hairline;
     background: root.primary ? (touch.has-hover ? Theme.accent-strong : Theme.accent)
-        : root.danger ? (touch.has-hover ? #f8717140 : #f8717122)
+        : root.danger ? (touch.has-hover ? #ef444440 : #ef444424)
         : root.active ? Theme.pill-on
         : (touch.has-hover ? Theme.pill-hover : #00000000);
     HorizontalLayout {
@@ -49,7 +49,7 @@ export component SectionTitle inherits Text {
 
 // A panel with a hairline border.
 export component Card inherits Rectangle {
-    border-radius: 10px;
+    border-radius: 16px;
     background: Theme.panel;
     border-width: 1px;
     border-color: Theme.hairline;
@@ -95,9 +95,9 @@ export component Input inherits Rectangle {
     in-out property <string> value;
     callback edited(string);
     callback accepted(string);
-    height: 32px;
+    height: 34px;
     background: Theme.field;
-    border-radius: 6px;
+    border-radius: 10px;
     border-width: 1px;
     border-color: Theme.hairline;
     TextInput {

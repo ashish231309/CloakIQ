@@ -69,23 +69,26 @@ export struct HistoryRow {
     detail: string,
 }
 
+// The tokens of the Electron app's `src/lib/theme.ts`: one lime accent,
+// neutral greys, hairline borders, the three radii.
 export global Theme {
-    out property <color> bg: #0e0e14;
-    out property <color> panel: #16161f;
-    out property <color> panel-raised: #1d1d29;
-    out property <color> field: #101018;
-    out property <color> hairline: #ffffff1a;
-    out property <color> text: #fffffff2;
-    out property <color> text-dim: #ffffffa6;
-    out property <color> text-faint: #ffffff73;
-    out property <color> accent: #eb9245;
-    out property <color> accent-strong: #f5a55f;
-    out property <color> on-accent: #1a1206;
-    out property <color> good: #34d399;
+    out property <color> bg: #0c0c0e;
+    out property <color> panel: #121214;
+    out property <color> panel-raised: #18181b;
+    out property <color> field: #1f1f23;
+    out property <color> hairline: #ffffff14;
+    out property <color> text: #ffffffeb;
+    out property <color> text-dim: #ffffff9e;
+    out property <color> text-faint: #ffffff66;
+    // Lime 500 — the one accent colour.
+    out property <color> accent: #7ccf00;
+    out property <color> accent-strong: #96e131;
+    out property <color> on-accent: #0b0d08;
+    out property <color> good: #7ccf00;
     out property <color> warn: #f5a524;
-    out property <color> bad: #f87171;
-    out property <color> pill-on: #ffffff26;
-    out property <color> pill-hover: #ffffff1f;
+    out property <color> bad: #ef4444;
+    out property <color> pill-on: #ffffff24;
+    out property <color> pill-hover: #ffffff14;
     out property <color> code: #08080d;
     out property <color> veil: #000000b3;
 }

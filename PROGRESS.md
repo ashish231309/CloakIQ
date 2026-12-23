@@ -1198,6 +1198,17 @@ release*.
   resume import, which had gone unwritten while the feature itself was
   finished.
 
+- **The first run on a real machine, and what it found.** The startup
+  log earned its keep at once: on the tester's machine the app could not
+  make an OpenGL context, so it now starts again with Slint's software
+  renderer when that happens and double-click opens the interface.
+  Settings, which was wired only into the interview screen, now replaces
+  the screen it was opened from everywhere. The palette and radii were
+  aligned with `src/lib/theme.ts`: the lime accent instead of orange,
+  the Electron app's greys, 16px cards, the 20px window radius and its
+  font. The setup screens are still dark where the Electron app's are
+  light; that is the next pass.
+
 The release itself — tagging `v4.1.0` and publishing the draft release
 text — is left to the maintainer: everything the tag needs is built and
 green.

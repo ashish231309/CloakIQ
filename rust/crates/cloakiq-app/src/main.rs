@@ -2318,7 +2318,25 @@ fn main() {
     keep_setup(&app, &bridge);
     app.shutdown();
     if let Err(error) = stopped {
-        fail(&format!("the interface stopped: {error}"));
+        let message = error.to_string();
+        let backend = std::env::var("SLINT_BACKEND").unwrap_or_default();
+        // Some machines cannot make an OpenGL context at all. The same
+        // interface is then drawn by the software renderer: the process
+        // starts again with the backend asked for in the environment.
+        // The selftest keeps its failure so CI still reports one.
+        if !selftest && message.contains("OpenGL") && backend != "software" {
+            startup_note("no OpenGL context; starting again with the software renderer");
+            if let Ok(exe) = std::env::current_exe() {
+                if std::process::Command::new(exe)
+                    .env("SLINT_BACKEND", "software")
+                    .spawn()
+                    .is_ok()
+                {
+                    return;
+                }
+            }
+        }
+        fail(&format!("the interface stopped: {message}"));
     }
 }
 

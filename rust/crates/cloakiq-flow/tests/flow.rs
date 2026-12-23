@@ -1362,3 +1362,76 @@ fn a_waiting_file_can_be_taken_off() {
     assert!(app.lock().attachments.is_empty());
     app.shutdown();
 }
+
+#[test]
+fn undo_puts_the_profile_back_before_the_import() {
+    let platform = Fake::new();
+    let app = app_with_keys(&platform);
+    {
+        let mut st = app.lock();
+        let mut profile = cloakiq_core::store::CandidateProfile::default();
+        profile.set_field("fullName", "Typed By Hand");
+        st.profile = Some(profile);
+    }
+    platform.reply(Reply::Chunks(vec![
+        r#"{"fullName":"Ada Lovelace","skills":"Rust"}"#,
+    ]));
+    app.start_resume_import(
+        resume_bytes(),
+        String::from("resume.txt"),
+        String::from("text/plain"),
+    );
+    wait_until("the import to finish", || {
+        matches!(app.lock().resume_import, ResumeImport::Done { .. })
+    });
+    assert_eq!(
+        app.lock().profile.as_ref().map(|p| p.field("fullName")),
+        Some("Ada Lovelace")
+    );
+    app.resume_undo();
+    {
+        let st = app.lock();
+        assert_eq!(
+            st.profile.as_ref().map(|p| p.field("fullName")),
+            Some("Typed By Hand")
+        );
+        assert!(st.profile_auto_filled.is_empty());
+        assert!(matches!(st.resume_import, ResumeImport::Idle));
+    }
+    app.shutdown();
+}
+
+#[test]
+fn remove_clears_only_what_the_resume_filled() {
+    let platform = Fake::new();
+    let app = app_with_keys(&platform);
+    {
+        let mut st = app.lock();
+        let mut profile = cloakiq_core::store::CandidateProfile::default();
+        profile.set_field("fullName", "Typed By Hand");
+        st.profile = Some(profile);
+    }
+    platform.reply(Reply::Chunks(vec![
+        r#"{"fullName":"Ada Lovelace","skills":"Rust"}"#,
+    ]));
+    app.start_resume_import(
+        resume_bytes(),
+        String::from("resume.txt"),
+        String::from("text/plain"),
+    );
+    wait_until("the import to finish", || {
+        matches!(app.lock().resume_import, ResumeImport::Done { .. })
+    });
+    app.resume_remove();
+    {
+        let st = app.lock();
+        let profile = st.profile.as_ref().expect("the profile stays");
+        // Exactly what the resume filled is cleared — the typed value the
+        // import overwrote comes back with Undo, as in the Electron card.
+        assert_eq!(profile.field("fullName"), "");
+        assert_eq!(profile.field("skills"), "");
+        assert!(st.profile_auto_filled.is_empty());
+        assert_eq!(st.notice.as_deref(), Some("Resume details removed."));
+    }
+    app.shutdown();
+}

@@ -312,6 +312,9 @@ pub struct State {
     /// The resume import: reading the file, analyzing it, filling the
     /// profile — with the Cancel and Try again the card shows.
     pub resume_import: ResumeImport,
+    /// What the profile was before the last few imports, so Undo can
+    /// put it back. Six deep, as the Electron app keeps it.
+    pub profile_undo: Vec<CandidateProfile>,
     /// What the user set up for the session that is running.
     pub interview: InterviewSession,
     /// The entry of the history the history screen is showing.
@@ -391,6 +394,7 @@ impl Default for State {
             profile: None,
             profile_auto_filled: Vec::new(),
             resume_import: ResumeImport::Idle,
+            profile_undo: Vec::new(),
             interview: empty_session(),
             history_selected: None,
             pages: Vec::new(),

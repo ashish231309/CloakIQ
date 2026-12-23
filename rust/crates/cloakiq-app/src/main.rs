@@ -36,7 +36,9 @@ use cloakiq_core::shortcuts::{Action, Fixed, Shortcuts};
 use cloakiq_core::store::{Mode, Protector, Settings, Solution, WindowSize};
 use cloakiq_core::VERSION;
 use cloakiq_flow::format;
-use cloakiq_flow::state::{self, DetectorEntry, NotesStatus, PageTurn, Screen, State, Tab};
+use cloakiq_flow::state::{
+    self, DetectorEntry, ImportStep, NotesStatus, PageTurn, ResumeImport, Screen, State, Tab,
+};
 use cloakiq_flow::{App, Platform};
 use cloakiq_win::audio::Loopback;
 use cloakiq_win::clock;
@@ -612,22 +614,39 @@ impl Form {
 }
 
 /// What a row of the list that opens over the window stands for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Choice {
     Language(&'static str),
     Provider(&'static str),
     Model(&'static str),
     Font(u32),
+    /// A row of the file list: a file to read, or a folder to open.
+    File {
+        name: String,
+        dir: bool,
+    },
+}
+
+/// Which feature a file picked from the list is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    Resume,
+    Chat,
 }
 
 /// The list that opens over the window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Sheet {
     kind: &'static str,
-    title: &'static str,
+    title: String,
     choices: Vec<Choice>,
-    /// The row that is in use.
+    /// The row that is in use. Files have no row in use: the largest
+    /// possible index keeps every row unhighlighted.
     current: usize,
+    /// The folder the file list shows, while it is open.
+    dir: Option<PathBuf>,
+    /// Who a picked file is for.
+    pick: Option<Pick>,
 }
 
 /// The lists that have to be made again on the next look whatever changed:
@@ -752,10 +771,10 @@ fn model_label(provider: Provider, id: &str, settings: &Settings) -> String {
 
 /// What a row of the list over the window says.
 fn choice_label(choice: &Choice, st: &State) -> SharedString {
-    match *choice {
+    match choice {
         Choice::Language(code) => languages::language_name(code).into(),
         Choice::Provider(name) => Provider::from_name(name)
-            .map_or(name, Provider::label)
+            .map_or(*name, Provider::label)
             .into(),
         Choice::Model(id) => {
             let provider =
@@ -763,6 +782,12 @@ fn choice_label(choice: &Choice, st: &State) -> SharedString {
             model_label(provider, id, &st.settings).into()
         }
         Choice::Font(size) => format!("{size} px").into(),
+        Choice::File { name, dir } => if *dir {
+            format!("{name}/")
+        } else {
+            name.clone()
+        }
+        .into(),
     }
 }
 
@@ -948,12 +973,24 @@ struct View {
     chat_streaming: bool,
     chat_length: i32,
     export_status: String,
+    /// The resume card: which state it shows and what it holds.
+    resume_state: &'static str,
+    resume_step: &'static str,
+    resume_file: String,
+    resume_provider: String,
+    resume_note: String,
+    resume_error: String,
+    resume_retryable: bool,
+    /// The files waiting to go with the next chat message.
+    attachments: Vec<Chip>,
+    attach_error: String,
+    attachments_truncated: bool,
     meeting_open: bool,
     meeting_name: String,
     meeting_ended: bool,
     /// What the list over the window shows: its kind, its title, the row in
     /// use and its rows.
-    sheet: Option<(&'static str, &'static str, i32, Vec<SharedString>)>,
+    sheet: Option<(&'static str, String, i32, Vec<SharedString>)>,
 }
 
 impl View {
@@ -1192,6 +1229,13 @@ impl View {
                     .map(|message| ChatLine {
                         from_user: message.from_user,
                         text: message.text.clone().into(),
+                        files: ModelRc::from(Rc::new(VecModel::from(
+                            message
+                                .files
+                                .iter()
+                                .map(|file| SharedString::from(file.as_str()))
+                                .collect::<Vec<_>>(),
+                        ))),
                     })
                     .collect(),
             )
@@ -1201,6 +1245,77 @@ impl View {
             last_meeting.clone_from(&meeting.name);
         }
 
+        let resume = match &st.resume_import {
+            ResumeImport::Idle => (
+                if st.configured_providers() == 0 {
+                    "locked"
+                } else {
+                    "idle"
+                },
+                "",
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                false,
+            ),
+            ResumeImport::Working {
+                step,
+                file_name,
+                provider,
+                note,
+                ..
+            } => (
+                "working",
+                match step {
+                    ImportStep::Reading => "reading",
+                    ImportStep::Analyzing => "analyzing",
+                    ImportStep::Filling => "filling",
+                },
+                file_name.clone(),
+                provider.clone(),
+                note.clone(),
+                String::new(),
+                false,
+            ),
+            ResumeImport::Done {
+                file_name,
+                provider,
+            } => (
+                "done",
+                "",
+                file_name.clone(),
+                provider.clone(),
+                String::new(),
+                String::new(),
+                false,
+            ),
+            ResumeImport::Error {
+                message, retryable, ..
+            } => (
+                "error",
+                "",
+                String::new(),
+                String::new(),
+                String::new(),
+                message.clone(),
+                *retryable,
+            ),
+        };
+        let attachment_rows: Vec<Chip> = st
+            .attachments
+            .iter()
+            .map(|attachment| Chip {
+                id: attachment.id.clone().into(),
+                label: format!(
+                    "{} · {}",
+                    attachment.name,
+                    cloakiq_core::attachments::format_bytes(attachment.size)
+                )
+                .into(),
+            })
+            .collect();
+        let attachments_truncated = st.attachments.iter().any(|attachment| attachment.truncated);
         View {
             screen: st.screen.name(),
             back: match st.screen {
@@ -1303,6 +1418,16 @@ impl View {
                 (None, Some(error)) => format!("Could not save the transcript: {error}"),
                 (None, None) => String::new(),
             },
+            resume_state: resume.0,
+            resume_step: resume.1,
+            resume_file: resume.2,
+            resume_provider: resume.3,
+            resume_note: resume.4,
+            resume_error: resume.5,
+            resume_retryable: resume.6,
+            attachments: attachment_rows,
+            attach_error: st.attachment_error.clone().unwrap_or_default(),
+            attachments_truncated,
             meeting_open: st.meeting.is_some() || st.meeting_ended,
             meeting_name: last_meeting.clone(),
             meeting_ended: st.meeting_ended,
@@ -1410,6 +1535,16 @@ impl Bridge {
         ui.set_chat_streaming(view.chat_streaming);
         ui.set_chat_length(view.chat_length);
         ui.set_export_status(view.export_status.into());
+        ui.set_resume_state(view.resume_state.into());
+        ui.set_resume_step(view.resume_step.into());
+        ui.set_resume_file(view.resume_file.into());
+        ui.set_resume_provider(view.resume_provider.into());
+        ui.set_resume_note(view.resume_note.into());
+        ui.set_resume_error(view.resume_error.into());
+        ui.set_resume_retryable(view.resume_retryable);
+        ui.set_attachments(ModelRc::from(Rc::new(VecModel::from(view.attachments))));
+        ui.set_attach_error(view.attach_error.into());
+        ui.set_attachments_truncated(view.attachments_truncated);
         ui.set_meeting_open(view.meeting_open);
         ui.set_meeting_name(view.meeting_name.into());
         ui.set_meeting_ended(view.meeting_ended);
@@ -1584,8 +1719,61 @@ fn toggle(app: &App, name: &str) {
     app.save();
 }
 
+/// The file list for one folder: ".." when there is a parent, then the
+/// folders, then the files, dotfiles aside — what a native picker shows.
+fn file_sheet(dir: PathBuf, pick: Pick) -> Sheet {
+    let mut choices = Vec::new();
+    if dir.parent().is_some() {
+        choices.push(Choice::File {
+            name: String::from(".."),
+            dir: true,
+        });
+    }
+    let mut entries: Vec<(String, bool)> = Vec::new();
+    if let Ok(read) = std::fs::read_dir(&dir) {
+        for entry in read.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+            entries.push((name, is_dir));
+        }
+    }
+    entries.sort_by(|left, right| {
+        right
+            .1
+            .cmp(&left.1)
+            .then_with(|| left.0.to_lowercase().cmp(&right.0.to_lowercase()))
+    });
+    choices.extend(
+        entries
+            .into_iter()
+            .map(|(name, dir)| Choice::File { name, dir }),
+    );
+    Sheet {
+        kind: "file",
+        title: dir.display().to_string(),
+        choices,
+        current: usize::MAX,
+        dir: Some(dir),
+        pick: Some(pick),
+    }
+}
+
+/// Opens the file list over the window, starting at the user's home
+/// folder, for whichever feature asked for it. No native dialog: the
+/// window itself shows the folders and the files.
+fn open_file_picker(bridge: &Rc<RefCell<Bridge>>, pick: Pick) {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    bridge.borrow_mut().sheet = Some(file_sheet(home, pick));
+}
+
 /// Opens the list over the window: the languages, the providers, the models
-/// of the provider in use, or the sizes of the answer text.
+/// of the provider in use, the sizes of the answer text, or the files.
 fn open_sheet(app: &App, bridge: &Rc<RefCell<Bridge>>, kind: &str) {
     let sheet = {
         let st = app.lock();
@@ -1593,7 +1781,7 @@ fn open_sheet(app: &App, bridge: &Rc<RefCell<Bridge>>, kind: &str) {
         match kind {
             "language" => Sheet {
                 kind: "language",
-                title: "Language",
+                title: "Language".to_string(),
                 choices: LANGUAGES
                     .iter()
                     .map(|language| Choice::Language(language.code))
@@ -1606,10 +1794,12 @@ fn open_sheet(app: &App, bridge: &Rc<RefCell<Bridge>>, kind: &str) {
                             .eq_ignore_ascii_case(&settings.deepgram_language)
                     })
                     .unwrap_or(0),
+                dir: None,
+                pick: None,
             },
             "provider" => Sheet {
                 kind: "provider",
-                title: "Provider",
+                title: "Provider".to_string(),
                 choices: Provider::ALL
                     .iter()
                     .map(|provider| Choice::Provider(provider.name()))
@@ -1618,13 +1808,15 @@ fn open_sheet(app: &App, bridge: &Rc<RefCell<Bridge>>, kind: &str) {
                     .iter()
                     .position(|provider| provider.name() == settings.active_provider.as_str())
                     .unwrap_or(0),
+                dir: None,
+                pick: None,
             },
             "model" => {
                 let provider =
                     Provider::from_name(&settings.active_provider).unwrap_or(Provider::Groq);
                 Sheet {
                     kind: "model",
-                    title: "Model",
+                    title: "Model".to_string(),
                     choices: provider
                         .models()
                         .iter()
@@ -1635,18 +1827,22 @@ fn open_sheet(app: &App, bridge: &Rc<RefCell<Bridge>>, kind: &str) {
                         .iter()
                         .position(|model| model.id == settings.active_model)
                         .unwrap_or(0),
+                    dir: None,
+                    pick: None,
                 }
             }
             "font" => {
                 const SIZES: [u32; 4] = [12, 16, 20, 24];
                 Sheet {
                     kind: "font",
-                    title: "Text size",
+                    title: "Text size".to_string(),
                     choices: SIZES.iter().map(|size| Choice::Font(*size)).collect(),
                     current: SIZES
                         .iter()
                         .position(|size| *size == settings.answer_font_size)
                         .unwrap_or(1),
+                    dir: None,
+                    pick: None,
                 }
             }
             _ => return,
@@ -1657,19 +1853,65 @@ fn open_sheet(app: &App, bridge: &Rc<RefCell<Bridge>>, kind: &str) {
 
 /// Takes a row of the list over the window.
 fn choose(app: &App, bridge: &Rc<RefCell<Bridge>>, index: i32) {
-    let choice = {
-        let mut bridge = bridge.borrow_mut();
-        let choice = bridge.sheet.as_ref().and_then(|sheet| {
-            usize::try_from(index)
-                .ok()
-                .and_then(|index| sheet.choices.get(index).copied())
-        });
-        bridge.sheet = None;
-        choice
-    };
-    let Some(choice) = choice else {
+    let taken = bridge.borrow_mut().sheet.take();
+    let Some(sheet) = taken else {
         return;
     };
+    let Some(choice) = usize::try_from(index)
+        .ok()
+        .and_then(|index| sheet.choices.get(index).cloned())
+    else {
+        return;
+    };
+    // The file list stays open while folders are walked, and closes on a
+    // file, which is then read for whoever asked for it.
+    if sheet.kind == "file" {
+        match choice {
+            Choice::File { name, dir: true } => {
+                let base = sheet.dir.clone().unwrap_or_else(|| PathBuf::from("."));
+                let next = if name == ".." {
+                    base.parent()
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| base.clone())
+                } else {
+                    base.join(name)
+                };
+                bridge.borrow_mut().sheet =
+                    Some(file_sheet(next, sheet.pick.unwrap_or(Pick::Chat)));
+            }
+            Choice::File { name, dir: false } => {
+                let (Some(dir), Some(pick)) = (sheet.dir.clone(), sheet.pick) else {
+                    return;
+                };
+                let path = dir.join(&name);
+                match std::fs::read(&path) {
+                    Ok(bytes) => match pick {
+                        Pick::Resume => app.start_resume_import(bytes, name, String::new()),
+                        Pick::Chat => app.attach_file(bytes, name, String::new()),
+                    },
+                    Err(_) => {
+                        let mut st = app.lock();
+                        match pick {
+                            Pick::Resume => {
+                                st.resume_import = ResumeImport::Error {
+                                    file_name: name,
+                                    code: String::from("corrupt"),
+                                    message: String::from("We couldn't read that file."),
+                                    retryable: true,
+                                };
+                            }
+                            Pick::Chat => {
+                                st.attachment_error =
+                                    Some(String::from("We couldn't read that file."));
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
     match choice {
         Choice::Language(code) => app.set_language(code),
         // A provider that is not the one in use brings its own first model;
@@ -1683,6 +1925,8 @@ fn choose(app: &App, bridge: &Rc<RefCell<Bridge>>, index: i32) {
             app.update_settings(|settings| settings.answer_font_size = size);
             app.save();
         }
+        // The file list returns above; a stray row changes nothing.
+        Choice::File { .. } => {}
     }
 }
 
@@ -1815,6 +2059,13 @@ fn wire(window: &MainWindow, app: &App, bridge: &Rc<RefCell<Bridge>>) {
         on_manual_send() => |ctx| ctx.app.manual_send(),
         on_follow_up(text: SharedString) => |ctx, text| ctx.app.ask_follow_up(text.as_str()),
         on_chat_send(text: SharedString) => |ctx, text| ctx.app.chat_send(text.as_str()),
+        on_resume_choose() => |ctx| open_file_picker(&ctx.bridge, Pick::Resume),
+        on_resume_cancel() => |ctx| ctx.app.cancel_resume_import(),
+        on_resume_retry() => |ctx| ctx.app.retry_resume_import(),
+        on_resume_undo() => |ctx| ctx.app.resume_undo(),
+        on_resume_remove() => |ctx| ctx.app.resume_remove(),
+        on_attach_choose() => |ctx| open_file_picker(&ctx.bridge, Pick::Chat),
+        on_attach_remove(id: SharedString) => |ctx, id| ctx.app.remove_attachment(id.as_str()),
         on_end_call() => |ctx| ctx.app.finish_session(true),
         on_start_over() => |ctx| ctx.app.finish_session(false),
         on_page_prev() => |ctx| ctx.app.turn_page(PageTurn::Prev),

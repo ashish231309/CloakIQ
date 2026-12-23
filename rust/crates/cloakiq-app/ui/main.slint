@@ -455,6 +455,121 @@ component SetupHeader inherits HorizontalLayout {
     }
 }
 
+// The resume card: pick a file, watch an import, live with its result.
+// Mirrors ResumeCard.tsx of the Electron app — no native dialog, the
+// file list opens as the sheet over the window.
+component ResumeCard inherits VerticalLayout {
+    spacing: 6px;
+    if (Ui.resume-state == "locked") : Card {
+        Text {
+            text: "Analyse your resume with your own AI key";
+            font-size: 12px;
+            font-weight: 700;
+            color: Theme.text;
+        }
+        Text {
+            text: "Add an AI provider key and this card reads a PDF, Word or text file — or a scan — on your device and fills the profile in. The file is sent only to the provider you chose.";
+            font-size: 11px;
+            color: Theme.text-faint;
+            wrap: TextWrap.word-wrap;
+        }
+        Pill {
+            text: "Add a key";
+            primary: true;
+            clicked => { Ui.go("api-setup"); }
+        }
+    }
+    if (Ui.resume-state == "idle") : Card {
+        Text {
+            text: "Your resume";
+            font-size: 12px;
+            font-weight: 700;
+            color: Theme.text;
+        }
+        Text {
+            text: "Your resume is read on your device and sent only to the AI provider you chose, using your own key. It is never sent anywhere else.";
+            font-size: 11px;
+            color: Theme.text-faint;
+            wrap: TextWrap.word-wrap;
+        }
+        Pill {
+            text: "Choose a file";
+            clicked => { Ui.resume-choose(); }
+        }
+    }
+    if (Ui.resume-state == "working") : Card {
+        Text {
+            text: Ui.resume-file;
+            font-size: 12px;
+            font-weight: 700;
+            color: Theme.text;
+            overflow: TextOverflow.elide;
+        }
+        Text {
+            text: Ui.resume-step == "reading" ? "Reading file…"
+                : Ui.resume-step == "analyzing" ? (Ui.resume-provider == "" ? "Analyzing…" : "Analyzing with " + Ui.resume-provider)
+                : "Filling your profile";
+            font-size: 12px;
+            color: Theme.accent;
+        }
+        if (Ui.resume-note != "") : Text {
+            text: Ui.resume-note;
+            font-size: 11px;
+            color: Theme.text-faint;
+            wrap: TextWrap.word-wrap;
+        }
+        Pill {
+            text: "Cancel";
+            clicked => { Ui.resume-cancel(); }
+        }
+    }
+    if (Ui.resume-state == "done") : Card {
+        Text {
+            text: "Filled from " + Ui.resume-file + (Ui.resume-provider == "" ? "" : " · " + Ui.resume-provider);
+            font-size: 12px;
+            font-weight: 700;
+            color: Theme.good;
+            overflow: TextOverflow.elide;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Pill {
+                text: "Replace";
+                clicked => { Ui.resume-choose(); }
+            }
+            Pill {
+                text: "Undo";
+                clicked => { Ui.resume-undo(); }
+            }
+            Pill {
+                text: "Remove";
+                danger: true;
+                clicked => { Ui.resume-remove(); }
+            }
+        }
+    }
+    if (Ui.resume-state == "error") : Card {
+        Text {
+            text: Ui.resume-error;
+            font-size: 12px;
+            color: Theme.bad;
+            wrap: TextWrap.word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            if (Ui.resume-retryable) : Pill {
+                text: "Try again";
+                primary: true;
+                clicked => { Ui.resume-retry(); }
+            }
+            Pill {
+                text: "Choose another file";
+                clicked => { Ui.resume-choose(); }
+            }
+        }
+    }
+}
+
 component InterviewSetupScreen inherits VerticalLayout {
     padding: 16px;
     spacing: 10px;
@@ -508,6 +623,7 @@ component InterviewSetupScreen inherits VerticalLayout {
             }
             if (Ui.mode == "interview") : VerticalLayout {
                 spacing: 10px;
+                ResumeCard {}
                 for field in Ui.profile-fields : FieldRow {
                     id: field.id;
                     label: field.label;
@@ -914,6 +1030,25 @@ component ChatPanel inherits VerticalLayout {
                     color: Theme.text;
                     wrap: TextWrap.word-wrap;
                 }
+                if (line.files.length > 0) : HorizontalLayout {
+                    spacing: 4px;
+                    for file in line.files : Rectangle {
+                        height: 18px;
+                        border-radius: 9px;
+                        background: Theme.pill-on;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            Text {
+                                text: file;
+                                font-size: 10px;
+                                color: Theme.text-faint;
+                                vertical-alignment: center;
+                                overflow: TextOverflow.elide;
+                            }
+                        }
+                    }
+                }
             }
             if (Ui.chat.length == 0) : Text {
                 text: "Ask anything about the call. The last few messages are kept as context.";
@@ -923,14 +1058,65 @@ component ChatPanel inherits VerticalLayout {
             }
         }
     }
+    if (Ui.attachments.length > 0 || Ui.attach-error != "") : VerticalLayout {
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 6px;
+            for chip in Ui.attachments : Rectangle {
+                height: 24px;
+                border-radius: 12px;
+                background: Theme.pill-on;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 6px;
+                    spacing: 6px;
+                    Text {
+                        text: chip.label;
+                        font-size: 10px;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        overflow: TextOverflow.elide;
+                        max-width: 160px;
+                    }
+                    Text {
+                        text: "✕";
+                        font-size: 10px;
+                        color: Theme.text-faint;
+                        vertical-alignment: center;
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { Ui.attach-remove(chip.id); }
+                        }
+                    }
+                }
+            }
+        }
+        if (Ui.attach-error != "") : Text {
+            text: Ui.attach-error;
+            font-size: 10px;
+            color: Theme.bad;
+            wrap: TextWrap.word-wrap;
+        }
+        if (Ui.attachments-truncated) : Text {
+            text: "Part of a file was left out: it is longer than 12,000 characters.";
+            font-size: 10px;
+            color: Theme.warn;
+            wrap: TextWrap.word-wrap;
+        }
+    }
     HorizontalLayout {
         spacing: 6px;
+        Pill {
+            text: "Attach";
+            disabled: Ui.chat-streaming;
+            clicked => { Ui.attach-choose(); }
+        }
         Input {
             horizontal-stretch: 1;
             hint: "Ask anything";
             value <=> root.draft;
             accepted(text) => {
-                if (text != "") {
+                if (text != "" || Ui.attachments.length > 0) {
                     Ui.chat-send(text);
                     root.draft = "";
                 }
@@ -939,9 +1125,9 @@ component ChatPanel inherits VerticalLayout {
         Pill {
             text: "Send";
             primary: true;
-            disabled: Ui.chat-streaming;
+            disabled: Ui.chat-streaming || (root.draft == "" && Ui.attachments.length == 0);
             clicked => {
-                if (root.draft != "") {
+                if (root.draft != "" || Ui.attachments.length > 0) {
                     Ui.chat-send(root.draft);
                     root.draft = "";
                 }

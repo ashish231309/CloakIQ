@@ -51,6 +51,14 @@ export struct Line {
 export struct ChatLine {
     from-user: bool,
     text: string,
+    // The files the message was sent with, as the chips show them.
+    files: [string],
+}
+
+// One file waiting to go with the next chat message.
+export struct Chip {
+    id: string,
+    label: string,
 }
 
 // One finished session.
@@ -119,6 +127,23 @@ export global Ui {
     in-out property <[HistoryRow]> history;
     in-out property <string> history-selected: "";
     in-out property <string> history-detail: "";
+
+    // The resume card in the session setup: "locked" (no key), "idle",
+    // "working", "done" or "error".
+    in-out property <string> resume-state: "idle";
+    // Which part of a working import: "reading", "analyzing" or "filling".
+    in-out property <string> resume-step: "";
+    in-out property <string> resume-file: "";
+    in-out property <string> resume-provider: "";
+    in-out property <string> resume-note: "";
+    in-out property <string> resume-error: "";
+    in-out property <bool> resume-retryable: false;
+
+    // The files waiting to go with the next chat message.
+    in-out property <[Chip]> attachments;
+    in-out property <string> attach-error: "";
+    // One of the waiting files held more text than fits.
+    in-out property <bool> attachments-truncated: false;
 
     // Session setup.
     in-out property <string> mode: "interview";
@@ -214,6 +239,16 @@ export global Ui {
     callback manual-send();
     callback follow-up(string);
     callback chat-send(string);
+    // The resume card: pick a file, stop a run, run it again, undo or
+    // remove what an import filled.
+    callback resume-choose();
+    callback resume-cancel();
+    callback resume-retry();
+    callback resume-undo();
+    callback resume-remove();
+    // The chat's paperclip, and a chip's ✕.
+    callback attach-choose();
+    callback attach-remove(string);
     callback end-call();
     callback start-over();
     callback page-prev();

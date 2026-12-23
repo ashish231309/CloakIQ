@@ -91,6 +91,49 @@ impl App {
         self.lock().resume_import = ResumeImport::Idle;
     }
 
+    /// Puts the profile back to what it was before the last import, as
+    /// the card's Undo does, and takes the card back to idle.
+    pub fn resume_undo(&self) {
+        let previous = {
+            let mut st = self.lock();
+            let previous = st.profile_undo.pop();
+            if let Some(previous) = &previous {
+                st.profile = Some(previous.clone());
+                st.profile_auto_filled = Vec::new();
+            }
+            previous.is_some()
+        };
+        if previous {
+            self.save();
+        }
+        self.cancel_resume_import();
+    }
+
+    /// Clears exactly the fields the resume filled and the user has not
+    /// edited since, as the card's Remove does.
+    pub fn resume_remove(&self) {
+        let removed = {
+            let mut st = self.lock();
+            let Some(profile) = st.profile.clone() else {
+                return;
+            };
+            let was_filled: Vec<&str> = st.profile_auto_filled.iter().map(String::as_str).collect();
+            let next = cloakiq_core::resume::remove_auto_filled(&profile, &was_filled);
+            st.profile_undo.push(profile);
+            if st.profile_undo.len() > 6 {
+                st.profile_undo.remove(0);
+            }
+            st.profile = Some(next);
+            st.profile_auto_filled = Vec::new();
+            st.notice = Some(String::from("Resume details removed."));
+            true
+        };
+        if removed {
+            self.save();
+        }
+        self.cancel_resume_import();
+    }
+
     /// Runs the last file again, as the card's "Try again" does. Nothing
     /// happens when no file has been picked yet.
     pub fn retry_resume_import(&self) {
@@ -210,6 +253,10 @@ fn work(app: &App, file: &ImportFile, generation: u64, cancel: Cancel) {
         let before = st.profile.clone().unwrap_or_default();
         let was_filled: Vec<&str> = st.profile_auto_filled.iter().map(String::as_str).collect();
         let merged = merge_imported_profile(&before, &result.profile, &was_filled);
+        st.profile_undo.push(before);
+        if st.profile_undo.len() > 6 {
+            st.profile_undo.remove(0);
+        }
         st.profile = Some(merged.next);
         st.profile_auto_filled = merged.filled.iter().map(|key| (*key).to_string()).collect();
     }

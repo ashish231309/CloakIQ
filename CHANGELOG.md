@@ -4,6 +4,19 @@
 
 ### Added
 
+- **A native Windows app, built in Rust.** CloakIQ now ships as a second
+  desktop app beside the Electron one: the same interview aid with every
+  feature — the question detector, live answers, notes and transcript
+  history, meeting detection and the stealth rules — with its own
+  interface. It stores its keys, settings and profile on your device
+  behind Windows Data Protection, offers to read the Electron app's store
+  on first run if it is there, and each app stands alone: installing only
+  one of them gives the whole product.
+- **Your resume fills the profile.** The setup screen's card reads a PDF,
+  Word or text file — or a photo of one — on your device with your own AI
+  key and writes what it finds into the profile form; only the provider
+  you chose ever sees the file. The import can be stopped and run again,
+  and Undo and Remove put the form back afterwards.
 - **A record of what the question detector decided.** *Settings → More →
   Question detection → Log what the detector decides* keeps the last 200
   sentences from live mode with the verdict, the reason for it and whether

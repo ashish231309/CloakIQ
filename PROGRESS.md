@@ -1101,7 +1101,7 @@ written so that it can be tested without Windows and without a window.
 - **Not done yet.** The screens in Slint, the Windows implementation of the
   platform, and an installer.
 
-## The resume reader and chat attachments (milestone 4, in progress)
+## The resume reader and chat attachments (milestone 4, finished)
 
 Milestone 3 is finished: `85213de` drew every screen in Slint and wired it to
 `cloakiq-flow`, and CI built it. Milestone 4 gives the Rust app what the
@@ -1152,6 +1152,47 @@ unit tests, so the fixture was written from them.
 | `cargo fmt --all --check` | clean |
 | `npm run check:fixtures` | nine fixtures up to date, on Node 20.20.2 and Node 22.22.3 |
 
-- **Not done yet.** Reading the file formats themselves (DOCX, PDF and
-  images), the resume card in the setup screen, and the button that attaches
-  a file to a chat message.
+- **The formats themselves, then the card and the button.** DOCX came in
+  `5c8ec5b`, the PDF reader with its fonts, content stream and text layers
+  in `47513f2` (13 of 13 records against the fixture), and the images in
+  `239816c`: JPEG, PNG, WebP with the vendored `image-webp`, and the CCITT
+  fax decoder, checked pixel for pixel against ImageMagick. The engine side
+  of the card and the button followed in `cdc96c1` — an import can be
+  cancelled and run again, with the Cancel and Try again of the Electron
+  card — and `73706cd`: a file read on the device, three at most, sent
+  with the message, folded into the prompt, an image sent as the
+  screenshot, the chips on the message and the list cleared at send.
+  `2c0d32e` drew all of it in Slint — the card with its locked, idle,
+  working, done and error states and the Undo and Remove behind them, the
+  Attach pill beside the chat input with its removable chips, and the file
+  list itself, which is a sheet over the window and never a native dialog,
+  because the stealth guard says the app shows no native windows. The run
+  of `2c0d32e` (51263912870) was green in every job.
+
+## The two executables and the close of the port (milestone 5)
+
+Milestone 4 is finished and this milestone is the packaging it was waiting
+for: the roadmap's milestone 5, *the `.exe` artifacts of both apps and the
+release*.
+
+- **Both apps build an artifact on every push.** The branch workflow's
+  Rust job no longer waits for a manual run: it builds the workspace in
+  release and uploads `CloakIQ-<version>-rust-win-x64.zip` with
+  `cloakiq-app.exe` and `cloakiq.exe` side by side and the README, next to
+  the Electron installer the same push already produced.
+- **A tag publishes both.** In the release workflow the Rust job runs for
+  a tag as well, after the Electron installer, and adds the zip to the
+  release the installer made — so `v4.1.0` will carry a `setup.exe` and a
+  Rust zip. A manual run uploads the zip and publishes nothing, as before.
+- **The report goes.** `docs/evaluation-rust-desktop.md` is deleted with
+  the `docs/` folder, which the decision of 21 December 2026 kept for
+  exactly as long as the Rust app was unfinished.
+- **The version and the changelog.** `package.json` and the workspace
+  `Cargo.toml` are both at 4.1.0 and `check-rust-version.mjs` keeps them
+  so. The changelog's Unreleased section now carries the Rust app and the
+  resume import, which had gone unwritten while the feature itself was
+  finished.
+
+The release itself — tagging `v4.1.0` and publishing the draft release
+text — is left to the maintainer: everything the tag needs is built and
+green.

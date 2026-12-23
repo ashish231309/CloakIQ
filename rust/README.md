@@ -113,8 +113,8 @@ and the socket itself against a small WebSocket server.
 | 1 | The question detector in Rust, checked against the TypeScript one. Done. |
 | 2 | The engine without an interface: the settings store, the AI providers with their fallback and health rules, the prompts, audio capture and the Deepgram stream, screen capture, hotkeys and stealth. Done. |
 | 3 | The interface in Slint: the overlay, the settings panels, notes, export, attachments and About. Done: every screen is drawn in Slint and wired to `cloakiq-flow`, and `cloakiq-app` is the Windows side of the platform. |
-| 4 | Parity: every feature of the Electron app has its Rust counterpart, both apps stand alone, and the Rust app imports the Electron store. In progress: the resume reader and the chat attachments are ported and checked against the TypeScript; reading the file formats themselves, the resume card and the attach button come next. |
-| 5 | Packaging: the `.exe` artifacts of both apps and the release. |
+| 4 | Parity: every feature of the Electron app has its Rust counterpart, both apps stand alone, and the Rust app imports the Electron store. Done: the resume reader reads DOCX, PDF and images against the fixture, the card and the attach button are wired through `cloakiq-flow` and drawn in Slint, and the whole workspace is checked in CI. |
+| 5 | Packaging: the `.exe` artifacts of both apps and the release. Done: every push builds the windowed app in release and zips it with the command-line build, and a tag adds that zip to the release beside the Electron installer. |
 
 ## Decisions
 
@@ -183,7 +183,7 @@ and the socket itself against a small WebSocket server.
 
 ## What is not here yet
 
-- **Reading a resume file.** The setup screen has the form the resume fills in; the card that reads a file into it, and the button that attaches a file to a chat message, come with the rest of Milestone 4.
-- **An installer.** The `rust-installer` CI job uploads a portable zip of the
-  command-line build as `cloakiq-windows-installer-rust`. A real installer
-  comes with the interface.
+- **An installer for the Rust app.** The `rust-installer` CI job uploads a
+  portable zip, `CloakIQ-<version>-rust-win-x64.zip`, with `cloakiq-app.exe`
+  and `cloakiq.exe` in it. The Electron app has a setup program; the Rust app
+  is unpacked and run. A real installer for it is not written.

@@ -5,8 +5,10 @@ name: Branch build
 # branch below and can be started by hand on any branch
 # (Actions → Branch build → Run workflow).
 #
-# The installer is uploaded as a workflow artifact (cloakiq-windows-installer
-# → CloakIQ-<version>-setup.exe). Nothing is tagged, released or pushed.
+# Both artifacts are uploaded as workflow artifacts:
+# cloakiq-windows-installer → CloakIQ-<version>-setup.exe, and
+# cloakiq-windows-installer-rust → CloakIQ-<version>-rust-win-x64.zip with
+# cloakiq-app.exe and cloakiq.exe. Nothing is tagged, released or pushed.
 
 on:
   push:
@@ -202,9 +204,6 @@ jobs:
     name: "Rust: Windows build"
     needs: rust-check
     runs-on: windows-latest
-    # The portable build is only made when the workflow is started by hand
-    # (Actions → Branch build → Run workflow); a push runs the checks alone.
-    if: github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v4
 
@@ -217,17 +216,18 @@ jobs:
         working-directory: rust
         run: cargo build --release --workspace
 
-      # Milestone 0 has no installer: the artifact is a portable zip of the
-      # command-line build. The installer comes with the interface.
+      # The Rust artifact of the packaging milestone: a portable zip with
+      # the windowed app and the command-line build, side by side.
       - name: Package the portable build
         shell: pwsh
         run: |
           $version = (Get-Content package.json | ConvertFrom-Json).version
           $dir = "dist-rust"
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item rust\target\release\cloakiq-app.exe $dir
           Copy-Item rust\target\release\cloakiq.exe $dir
           Copy-Item rust\README.md $dir
-          Compress-Archive -Path "$dir\cloakiq.exe", "$dir\README.md" -DestinationPath "$dir\CloakIQ-$version-rust-win-x64.zip"
+          Compress-Archive -Path "$dir\cloakiq-app.exe", "$dir\cloakiq.exe", "$dir\README.md" -DestinationPath "$dir\CloakIQ-$version-rust-win-x64.zip"
           Get-ChildItem $dir | Select-Object Name, Length | Format-Table -AutoSize
 
       - name: Upload the build

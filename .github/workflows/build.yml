@@ -208,11 +208,13 @@ jobs:
 
   rust-installer:
     name: "Rust: Windows build"
-    needs: rust-check
+    # A tag publishes the Rust zip beside the Electron installer; a manual
+    # run uploads it as an artifact and publishes nothing.
+    needs: [rust-check, installer]
     runs-on: windows-latest
-    # A release publishes the Electron installer only: the Rust build is
-    # uploaded as an artifact when the workflow is started by hand.
-    if: github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -225,17 +227,18 @@ jobs:
         working-directory: rust
         run: cargo build --release --workspace
 
-      # There is no installer yet: the artifact is a portable zip of the
-      # command-line build. The installer comes with the packaging milestone.
+      # The Rust artifact of the packaging milestone: a portable zip with
+      # the windowed app and the command-line build, side by side.
       - name: Package the portable build
         shell: pwsh
         run: |
           $version = (Get-Content package.json | ConvertFrom-Json).version
           $dir = "dist-rust"
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item rust\target\release\cloakiq-app.exe $dir
           Copy-Item rust\target\release\cloakiq.exe $dir
           Copy-Item rust\README.md $dir
-          Compress-Archive -Path "$dir\cloakiq.exe", "$dir\README.md" -DestinationPath "$dir\CloakIQ-$version-rust-win-x64.zip"
+          Compress-Archive -Path "$dir\cloakiq-app.exe", "$dir\cloakiq.exe", "$dir\README.md" -DestinationPath "$dir\CloakIQ-$version-rust-win-x64.zip"
           Get-ChildItem $dir | Select-Object Name, Length | Format-Table -AutoSize
 
       - name: Upload the build
@@ -244,3 +247,10 @@ jobs:
           name: cloakiq-windows-installer-rust
           path: dist-rust/*.zip
           if-no-files-found: error
+
+      # The tag's release gains the Rust zip next to the Electron installer.
+      - name: Publish the Rust build
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist-rust/*.zip

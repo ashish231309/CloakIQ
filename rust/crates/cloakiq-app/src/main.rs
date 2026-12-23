@@ -1434,7 +1434,7 @@ impl View {
             sheet: sheet.as_ref().map(|sheet| {
                 (
                     sheet.kind,
-                    sheet.title,
+                    sheet.title.clone(),
                     sheet.current as i32,
                     sheet
                         .choices

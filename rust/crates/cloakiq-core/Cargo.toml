@@ -7,3 +7,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# WebP: a pure-Rust decoder vendored from image-rs (MIT OR Apache-2.0) —
+# crates.io is unreachable from this build, so it lives in rust/vendor/.
+image-webp = { path = "../../vendor/image-webp" }

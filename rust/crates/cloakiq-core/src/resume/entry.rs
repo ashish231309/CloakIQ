@@ -16,8 +16,6 @@ const RTF: &str =
     "RTF files aren't supported. Save your resume as PDF, .docx or .txt and upload that.";
 const EMPTY_FILE: &str = "That file is empty (0 bytes). Pick your resume file again.";
 const EMPTY_TEXT: &str = "That file has no text in it. Pick your resume file again.";
-const BAD_IMAGE: &str =
-    "We couldn't open that image — it looks damaged. Try a fresh PNG, JPG or WebP.";
 
 /// JavaScript's `(n / (1024 * 1024)).toFixed(1)`: the exact value of the
 /// division, rounded to one decimal place, halves away from zero.
@@ -93,11 +91,15 @@ pub fn extract_resume(
                 truncated,
             })
         }
-        // Images are decoded and re-rendered as JPEG pages in the image step
-        // of the port; until then a dropped image reports the same damage
-        // message an undecodable one would.
-        text::Sniffed::Png | text::Sniffed::Jpeg | text::Sniffed::Webp => {
-            Err(ResumeError::new(ErrorCode::Corrupt, BAD_IMAGE, false))
+        // A whole image upload: decode it, cut tall scans into JPEG pages.
+        kind @ (text::Sniffed::Png | text::Sniffed::Jpeg | text::Sniffed::Webp) => {
+            let pages = super::img::image_pages(bytes, &kind)?;
+            let total_pages = pages.len();
+            Ok(Extracted::Images {
+                pages,
+                source: SourceKind::Image,
+                total_pages,
+            })
         }
     }
 }

@@ -24,6 +24,20 @@ pub(crate) fn page_text_items(pdf: &Pdf, page: &Page) -> Result<Vec<TextItem>, R
     Ok(interpreter.items)
 }
 
+/// Runs a page's content streams with a painter attached: the render pass's
+/// twin of [`page_text_items`], collecting nothing and painting images.
+pub(crate) fn render_run(
+    pdf: &Pdf,
+    page: &Page,
+    painter: &mut super::pdf_render::Painter,
+) -> Result<(), ResumeError> {
+    let mut interpreter = Interpreter::new(pdf, page);
+    interpreter.painter = Some(painter);
+    interpreter.run(&page.contents)?;
+    interpreter.flush();
+    Ok(())
+}
+
 /// A PDF matrix `[a b c d e f]`.
 type Matrix = [f64; 6];
 
@@ -75,6 +89,8 @@ impl Arg {
 #[derive(Clone)]
 struct State {
     ctm: Matrix,
+    /// The current fill colour, RGB — what an image mask paints with.
+    fill: [f64; 3],
     text_matrix: Matrix,
     text_line_matrix: Matrix,
     font: Option<Font>,
@@ -92,6 +108,7 @@ impl State {
     fn new() -> State {
         State {
             ctm: IDENTITY,
+            fill: [0.0, 0.0, 0.0],
             text_matrix: IDENTITY,
             text_line_matrix: IDENTITY,
             font: None,
@@ -213,6 +230,9 @@ struct Interpreter<'a> {
     /// pdf.js's `nonProcessedArgs`: surplus arguments parked by the
     /// preprocessor and handed back to the operators that need them.
     non_processed: Vec<Arg>,
+    /// Set while a page is being rendered rather than read: image XObjects
+    /// are painted onto it instead of skipped.
+    painter: Option<&'a mut super::pdf_render::Painter>,
 }
 
 impl<'a> Interpreter<'a> {
@@ -231,6 +251,7 @@ impl<'a> Interpreter<'a> {
             prev_transform: None,
             stale: None,
             non_processed: Vec::new(),
+            painter: None,
         }
     }
 
@@ -400,6 +421,64 @@ impl<'a> Interpreter<'a> {
                     self.set_gstate(name.name());
                 }
             }
+            "g" | "G" => {
+                if let Some(value) = args.first() {
+                    let gray = value.number();
+                    self.state.fill = [gray, gray, gray];
+                }
+            }
+            "rg" | "RG" => {
+                if args.len() >= 3 {
+                    self.state.fill = [
+                        args[args.len() - 3].number(),
+                        args[args.len() - 2].number(),
+                        args[args.len() - 1].number(),
+                    ];
+                }
+            }
+            "k" | "K" => {
+                if args.len() >= 4 {
+                    let at = args.len() - 4;
+                    let (c, m, y, k) = (
+                        args[at].number(),
+                        args[at + 1].number(),
+                        args[at + 2].number(),
+                        args[at + 3].number(),
+                    );
+                    self.state.fill = [
+                        (1.0 - (c + k).min(1.0)).clamp(0.0, 1.0),
+                        (1.0 - (m + k).min(1.0)).clamp(0.0, 1.0),
+                        (1.0 - (y + k).min(1.0)).clamp(0.0, 1.0),
+                    ];
+                }
+            }
+            "sc" | "SC" | "scn" | "SCN" => {
+                // With no colour space loaded the default is Device*, so the
+                // argument count alone says what the numbers mean.
+                match args.len() {
+                    1 => {
+                        let gray = args[0].number();
+                        self.state.fill = [gray, gray, gray];
+                    }
+                    3 => {
+                        self.state.fill = [args[0].number(), args[1].number(), args[2].number()];
+                    }
+                    4 => {
+                        let (c, m, y, k) = (
+                            args[0].number(),
+                            args[1].number(),
+                            args[2].number(),
+                            args[3].number(),
+                        );
+                        self.state.fill = [
+                            (1.0 - (c + k).min(1.0)).clamp(0.0, 1.0),
+                            (1.0 - (m + k).min(1.0)).clamp(0.0, 1.0),
+                            (1.0 - (y + k).min(1.0)).clamp(0.0, 1.0),
+                        ];
+                    }
+                    _ => {}
+                }
+            }
             "Do" => {
                 if let Some(name) = args.first() {
                     self.paint_xobject(name.name())?;
@@ -465,6 +544,12 @@ impl<'a> Interpreter<'a> {
             return Ok(());
         };
         if matches!(dict.get("Subtype"), Some(Obj::Name(subtype)) if subtype == "Image") {
+            if let Some(painter) = self.painter.as_mut() {
+                let pdf = self.pdf;
+                let ctm = self.state.ctm;
+                let fill = self.state.fill;
+                painter.paint_image(pdf, &dict, &raw, &ctm, fill);
+            }
             return Ok(());
         }
         if !matches!(dict.get("Subtype"), Some(Obj::Name(subtype)) if subtype == "Form") {

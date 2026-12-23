@@ -10,8 +10,8 @@ use super::pdf_content::{page_text_items, TextItem};
 use super::pdf_font::js_is_space;
 use super::pdf_read::Pdf;
 use super::{
-    cap_text, clean_extracted_text, is_readable_text, ErrorCode, Extracted, ResumeError,
-    MAX_TEXT_PAGES, MIN_TEXT_CHARS, NO_TEXT,
+    cap_text, clean_extracted_text, is_readable_text, Extracted, ResumeError, MAX_IMAGE_PAGES,
+    MAX_TEXT_PAGES, MIN_TEXT_CHARS,
 };
 
 /// Reads a PDF that the sniffing already identified.
@@ -35,10 +35,17 @@ pub fn extract(bytes: &[u8], min_text_chars: Option<usize>) -> Result<Extracted,
             truncated: capped_flag || total > MAX_TEXT_PAGES,
         });
     }
-    // (almost) no text layer -> a scan. Rendering the pages for a vision
-    // model lands with the image step of the port; until then a scan reads
-    // as a file with nothing to read.
-    Err(ResumeError::new(ErrorCode::NoText, NO_TEXT, false))
+    // (almost) no text layer -> a scan: render the first pages for a
+    // vision model, the `renderPdfPageToJpeg` loop of `extractPdf`.
+    let mut image_pages = Vec::with_capacity(MAX_IMAGE_PAGES.min(total));
+    for page in pages.iter().take(MAX_IMAGE_PAGES) {
+        image_pages.push(super::pdf_render::render_page_jpeg(&pdf, page)?);
+    }
+    Ok(Extracted::Images {
+        pages: image_pages,
+        source: super::SourceKind::Pdf,
+        total_pages: total,
+    })
 }
 
 /// Rebuild readable lines from pdf.js text items (content-stream order).

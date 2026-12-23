@@ -1,0 +1,29 @@
+[package]
+name = "image-webp"
+version = "0.2.5"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+rust-version = "1.80.1"
+
+description = "WebP encoding and decoding in pure Rust"
+homepage = "https://github.com/image-rs/image-webp"
+repository = "https://github.com/image-rs/image-webp"
+categories = ["multimedia::images", "multimedia::encoding", "encoding"]
+
+include = ["/src", "LICENSE-APACHE", "LICENSE-MIT", "README.md"]
+
+[dependencies]
+# Vendored alongside: path dependencies keep the build registry-free.
+byteorder-lite = { path = "../byteorder-lite" }
+quick-error = { path = "../quick-error" }
+
+[features]
+_benchmarks = []
+
+# Vendored third-party code: not ours to lint. Cap every lint so the
+# workspace-wide `-D warnings` gate applies to CloakIQ's own crates only.
+[lints.rust]
+warnings = "allow"
+
+[lints.clippy]
+all = "allow"

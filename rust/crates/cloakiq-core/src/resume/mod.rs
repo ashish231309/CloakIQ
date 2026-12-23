@@ -17,11 +17,13 @@ mod docx_read;
 mod docx_xml;
 mod docx_zip;
 pub mod entry;
+mod img;
 pub mod parse;
 pub mod pdf;
 mod pdf_content;
 mod pdf_font;
 mod pdf_read;
+mod pdf_render;
 mod pdf_tables;
 pub mod prompt;
 pub mod text;
@@ -106,6 +108,8 @@ pub(crate) const MSG_PASSWORD: &str =
     "This PDF is password-protected. Save an unprotected copy (or remove the password) and upload it again.";
 pub(crate) const NO_TEXT: &str =
     "We couldn't find any readable text in that file. If it's a scan, upload it as a PDF or image instead.";
+pub(crate) const BAD_IMAGE: &str =
+    "We couldn't open that image — it looks damaged. Try a fresh PNG, JPG or WebP.";
 
 /// Why a resume could not be read, in the words the Electron app uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

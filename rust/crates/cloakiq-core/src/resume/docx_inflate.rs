@@ -122,7 +122,8 @@ impl Huffman {
                 Mode::Unchecked => {}
             }
         }
-        let mut offsets = [0u16; 16];
+        // One past the longest code, so `offsets[len + 1]` for len = 15 fits.
+        let mut offsets = [0u16; 17];
         for len in 1..=15 {
             offsets[len + 1] = offsets[len] + count[len];
         }

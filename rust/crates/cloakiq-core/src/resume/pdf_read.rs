@@ -57,7 +57,13 @@ impl Dict {
 pub(crate) struct Page {
     pub contents: Vec<u8>,
     pub resources: Dict,
+    /// The media box: where text sits, the way the text pass has always read it.
     pub view: [f64; 4],
+    /// The crop box clipped to the media box — pdf.js's `page.view`, which
+    /// the renderer sizes its canvas from.
+    pub render_view: [f64; 4],
+    /// The page's `/Rotate`, brought to 0, 90, 180 or 270.
+    pub rotate: i32,
 }
 
 /// An opened PDF: every object the table points at, plus the trailer.
@@ -920,29 +926,69 @@ impl Pdf {
             },
             None => Dict::default(),
         };
-        let view = match inherited.get("MediaBox") {
-            Some(value) => match self.resolve(value) {
-                Obj::Array(items) if items.len() == 4 => {
-                    let mut view = [0.0f64; 4];
-                    for (slot, item) in view.iter_mut().zip(items) {
-                        *slot = match item {
-                            Obj::Int(value) => *value as f64,
-                            Obj::Real(value) => *value,
-                            _ => 0.0,
-                        };
-                    }
-                    view
+        let view = self.box_array(&inherited, "MediaBox").unwrap_or(LETTER);
+        let crop = self.box_array(&inherited, "CropBox");
+        // pdf.js: the crop box clipped to the media box, else the media box.
+        let render_view = match crop {
+            Some(crop) => [
+                crop[0].max(view[0]),
+                crop[1].max(view[1]),
+                crop[2].min(view[2]),
+                crop[3].min(view[3]),
+            ],
+            None => view,
+        };
+        let render_view = if render_view[2] > render_view[0] && render_view[3] > render_view[1] {
+            render_view
+        } else {
+            view
+        };
+        let rotate = match inherited.get("Rotate") {
+            Some(Obj::Int(value)) => {
+                let value = value.rem_euclid(360);
+                match value {
+                    0..=89 => 0,
+                    90..=179 => 90,
+                    180..=269 => 180,
+                    _ => 270,
                 }
-                _ => LETTER,
-            },
-            None => LETTER,
+            }
+            _ => 0,
         };
         out.push(Page {
             contents,
             resources,
             view,
+            render_view,
+            rotate,
         });
         Ok(())
+    }
+
+    fn box_array(&self, dict: &Dict, key: &str) -> Option<[f64; 4]> {
+        let value = dict.get(key)?;
+        let Obj::Array(items) = self.resolve(value) else {
+            return None;
+        };
+        if items.len() != 4 {
+            return None;
+        }
+        let mut view = [0.0f64; 4];
+        for (slot, item) in view.iter_mut().zip(items) {
+            *slot = match item {
+                Obj::Int(value) => *value as f64,
+                Obj::Real(value) => *value,
+                _ => return None,
+            };
+        }
+        // A box's corners may arrive in any order.
+        if view[0] > view[2] {
+            view.swap(0, 2);
+        }
+        if view[1] > view[3] {
+            view.swap(1, 3);
+        }
+        Some(view)
     }
 
     /// A page's content stream: one stream or several, joined exactly as
@@ -1236,10 +1282,14 @@ pub(crate) fn stream_data(dict: &Dict, raw: &[u8]) -> Result<Vec<u8>, ResumeErro
 }
 
 /// One filter of a stream, with its decode parameters.
-fn apply_filter(name: &str, param: Option<&Dict>, data: &[u8]) -> Result<Vec<u8>, ResumeError> {
+pub(crate) fn apply_filter(
+    name: &str,
+    param: Option<&Dict>,
+    data: &[u8],
+) -> Result<Vec<u8>, ResumeError> {
     match name {
         "FlateDecode" | "Fl" => {
-            let raw = inflate(data).map_err(|_| corrupt())?;
+            let raw = zlib_inflate(data).map_err(|_| corrupt())?;
             Ok(apply_predictor(param, &raw)?)
         }
         "ASCIIHexDecode" | "AHx" => {
@@ -1272,6 +1322,19 @@ fn apply_filter(name: &str, param: Option<&Dict>, data: &[u8]) -> Result<Vec<u8>
         "RunLengthDecode" | "RL" => run_length(data),
         _ => Err(corrupt()),
     }
+}
+
+/// A PDF FlateDecode stream is a zlib stream (RFC 1950): two header bytes,
+/// raw DEFLATE, a trailing Adler-32. The shared inflater reads raw DEFLATE,
+/// so the wrapper comes off first; a stream without the wrapper still reads.
+fn zlib_inflate(data: &[u8]) -> Result<Vec<u8>, ()> {
+    if data.len() >= 6 && (data[0] & 0x0F) == 8 {
+        let header = (u16::from(data[0]) << 8) | u16::from(data[1]);
+        if header % 31 == 0 {
+            return inflate(&data[2..]);
+        }
+    }
+    inflate(data)
 }
 
 /// The PNG and TIFF predictors of `/DecodeParms`.

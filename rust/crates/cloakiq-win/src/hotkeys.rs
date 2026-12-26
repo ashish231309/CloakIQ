@@ -221,6 +221,7 @@ mod win32 {
         point: Point,
     }
 
+    const WM_QUIT: u32 = 0x0012;
     const WM_HOTKEY: u32 = 0x0312;
 
     #[link(name = "user32")]

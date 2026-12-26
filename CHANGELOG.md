@@ -73,6 +73,22 @@
 
 ### Fixed
 
+- **The window no longer comes up black.** After the capture exclusion
+  went on, or after Hide and Show, Windows could be left showing a blank
+  frame for the window even though the app was drawing. The frame change
+  the taskbar style needs is now done once, for that style only, and the
+  app asks for fresh frames just after it is dressed and just after it
+  reappears.
+- **Resumes in modern PDFs open now.** A PDF whose cross-reference table
+  is a stream (what Chrome, Word and most current editors write), or a
+  hybrid file with part of the table in a stream, was refused as
+  damaged: the stream was never actually read, and the objects inside
+  object streams were looked up by the wrong number. Both forms now
+  read, with tests.
+- **Picking a file retries a momentary lock** (a scanner or preview
+  holding a just-downloaded file), opens folder links as folders, and
+  when a file still cannot be read, the card and the startup log say
+  which file and why, instead of a bare "couldn't read".
 - **The window stays off the taskbar, and Hide puts it away entirely.**
   The tool-window style is now put on the window — with the frame change
   Windows needs to re-read it — before it is shown and checked again

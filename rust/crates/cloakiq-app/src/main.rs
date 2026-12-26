@@ -319,6 +319,12 @@ fn show_quietly(window: &MainWindow) {
     };
     if let Err(error) = shown {
         eprintln!("[CloakIQ] the window could not be shown: {error}");
+    } else {
+        // A fresh show — above all one right after the capture exclusion
+        // went on — can be left by the compositor showing a blank frame
+        // until the next repaint; ask for one now rather than wait for
+        // something to change on screen.
+        window.window().request_redraw();
     }
 }
 
@@ -697,6 +703,9 @@ struct Bridge {
     /// been given yet.
     pending_keys: BTreeMap<String, String>,
     sheet: Option<Sheet>,
+    /// The resume error last written to the startup log, so each failure
+    /// is recorded once, with the reason the card shows.
+    resume_error_seen: String,
     /// The shortcut being recorded: the action's key, and the channel the
     /// recording thread answers on — the combination it heard, or nothing
     /// when the press was cancelled with Esc.
@@ -745,6 +754,7 @@ impl Bridge {
             setup_typed: false,
             pending_keys: BTreeMap::new(),
             sheet: None,
+            resume_error_seen: String::new(),
             recording: None,
             record_rx: None,
             edited: BTreeMap::new(),
@@ -1642,6 +1652,13 @@ impl Bridge {
         ui.set_resume_file(view.resume_file.into());
         ui.set_resume_provider(view.resume_provider.into());
         ui.set_resume_note(view.resume_note.into());
+        if view.resume_state == "error"
+            && !view.resume_error.is_empty()
+            && self.resume_error_seen != view.resume_error
+        {
+            self.resume_error_seen = view.resume_error.clone();
+            startup_note(&format!("resume import failed: {}", view.resume_error));
+        }
         ui.set_resume_error(view.resume_error.into());
         ui.set_resume_retryable(view.resume_retryable);
         ui.set_attachments(ModelRc::from(Rc::new(VecModel::from(view.attachments))));
@@ -1835,6 +1852,30 @@ fn poll_recording(app: &App, bridge: &Rc<RefCell<Bridge>>, window: &MainWindow) 
     }
 }
 
+/// Reads a file the picker handed over. A just-downloaded file is often
+/// held for a moment by the antivirus scanner or a preview, which Windows
+/// reports as a sharing error; a failed first read is retried a few times
+/// before the file is called unreadable.
+fn read_picked_file(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    let mut last: Option<std::io::Error> = None;
+    for attempt in 0..8 {
+        match std::fs::File::open(path).and_then(|mut file| {
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes).map(|_| bytes)
+        }) {
+            Ok(bytes) => return Ok(bytes),
+            Err(error) => {
+                last = Some(error);
+                if attempt < 7 {
+                    std::thread::sleep(Duration::from_millis(120));
+                }
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::other("could not read the file")))
+}
+
 /// Turns a setting on or off.
 fn toggle(app: &App, name: &str) {
     app.update_settings(|settings| match name {
@@ -1942,7 +1983,9 @@ fn file_sheet(dir: PathBuf, pick: Pick) -> Sheet {
             if name.starts_with('.') {
                 continue;
             }
-            let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+            // Followed, so a junction or symlink to a folder lists as a
+            // folder to open, not as a file that cannot be read.
+            let is_dir = entry.path().is_dir();
             if !is_dir && !pickable(&name, pick) {
                 continue;
             }
@@ -2097,25 +2140,36 @@ fn choose(app: &App, bridge: &Rc<RefCell<Bridge>>, index: i32) {
                     return;
                 };
                 let path = dir.join(&name);
-                match std::fs::read(&path) {
+                // A folder link can be listed among the files (a junction
+                // reports as a file to a directory listing that does not
+                // follow it): open it as a folder, never as a read error.
+                if path.is_dir() {
+                    bridge.borrow_mut().sheet = Some(file_sheet(path, pick));
+                    return;
+                }
+                match read_picked_file(&path) {
                     Ok(bytes) => match pick {
                         Pick::Resume => app.start_resume_import(bytes, name, String::new()),
                         Pick::Chat => app.attach_file(bytes, name, String::new()),
                     },
-                    Err(_) => {
+                    Err(error) => {
+                        startup_note(&format!(
+                            "could not read picked file {}: {error}",
+                            path.display()
+                        ));
+                        let message = format!("We couldn't read that file ({error}).");
                         let mut st = app.lock();
                         match pick {
                             Pick::Resume => {
                                 st.resume_import = ResumeImport::Error {
                                     file_name: name,
                                     code: String::from("corrupt"),
-                                    message: String::from("We couldn't read that file."),
+                                    message,
                                     retryable: true,
                                 };
                             }
                             Pick::Chat => {
-                                st.attachment_error =
-                                    Some(String::from("We couldn't read that file."));
+                                st.attachment_error = Some(message);
                             }
                         }
                     }
@@ -2466,10 +2520,6 @@ fn main() {
     startup_note("interface running");
     let stealth = Rc::new(RefCell::new(Stealth::new(Win32Affinity)));
     let dressed = Rc::new(Cell::new(false));
-    // Dressed now if Windows has made the window already, so it is not
-    // shown as an ordinary window for longer than this takes; the paint
-    // timer below keeps trying until Windows has made it.
-    let _ = dress(&window, &stealth, &dressed);
     let looks = Rc::new(Cell::new(0u32));
     let paint = Timer::default();
     {
@@ -2480,12 +2530,32 @@ fn main() {
         let stealth = Rc::clone(&stealth);
         let dressed = Rc::clone(&dressed);
         let looks = Rc::clone(&looks);
+        let was_shown = Cell::new(false);
+        let repaints = Cell::new(0u32);
         paint.start(TimerMode::Repeated, PAINT, move || {
             let Some(window) = weak.upgrade() else {
                 return;
             };
+            // The repaint safeguard: the ticks just after the window is
+            // dressed, and just after it comes back from being put away,
+            // each ask for a fresh frame. That is when Windows can be
+            // left holding a blank (black) frame for this window — after
+            // the display affinity changes, and around a hide/show —
+            // and a redrawn frame is what clears it.
+            let shown = window.window().is_visible();
+            if shown && !was_shown.get() {
+                repaints.set(repaints.get().max(5));
+            }
+            was_shown.set(shown);
+            if repaints.get() > 0 {
+                window.window().request_redraw();
+                repaints.set(repaints.get() - 1);
+            }
             if !dressed.get() {
                 let found = dress(&window, &stealth, &dressed);
+                if found {
+                    repaints.set(repaints.get().max(5));
+                }
                 if found && !selftest {
                     // The user has just started the app: its window is the
                     // one they are working with.

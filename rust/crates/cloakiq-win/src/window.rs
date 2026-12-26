@@ -72,10 +72,7 @@ const SWP_NOZORDER: u32 = 0x0004;
 const SWP_NOACTIVATE: u32 = 0x0010;
 const SWP_FRAMECHANGED: u32 = 0x0020;
 
-/// Replaces the extended styles of a window, and tells Windows the frame
-/// has changed. The taskbar button and the Alt+Tab entry come from the
-/// extended style the shell read when the window was made; without the
-/// frame change it never reads the new one, and the button stays.
+/// Replaces the extended styles of a window.
 fn set_ex_style(window: isize, style: isize) {
     #[cfg(target_pointer_width = "64")]
     // SAFETY: as above.
@@ -87,6 +84,18 @@ fn set_ex_style(window: isize, style: isize) {
     unsafe {
         SetWindowLongW(window as Handle, GWL_EXSTYLE, style as i32);
     }
+}
+
+/// Replaces the extended styles and tells Windows the frame has changed.
+/// The taskbar button and the Alt+Tab entry come from the extended style
+/// the shell read when the window was made; without the frame change it
+/// never reads the new one, and the button stays. This is for that style
+/// change only: done around every show it makes Windows redo the frame
+/// while the window is coming up, and the compositor can be left holding
+/// a blank frame — the black window. The focus style below changes
+/// without it.
+fn set_ex_style_framed(window: isize, style: isize) {
+    set_ex_style(window, style);
     // SAFETY: a window handle, a null insert-after (unused with NOZORDER)
     // and zero sizes (unused with NOSIZE); nothing is borrowed.
     unsafe {
@@ -107,8 +116,11 @@ fn set_ex_style(window: isize, style: isize) {
 /// window. Says whether the window now has the style, read back rather
 /// than assumed.
 pub fn hide_from_taskbar(window: isize) -> bool {
+    if is_tool_window(window) {
+        return true;
+    }
     let style = ex_style(window);
-    set_ex_style(window, (style | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW);
+    set_ex_style_framed(window, (style | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW);
     is_tool_window(window)
 }
 

@@ -696,6 +696,7 @@ impl<'a> Parser<'a> {
 }
 
 /// What the cross-reference table says about one object.
+#[derive(Debug, Clone, Copy)]
 enum XrefEntry {
     Free,
     /// The object starts at this byte offset, with this generation.
@@ -759,6 +760,25 @@ impl Pdf {
                     entries.push((number, entry));
                 }
             }
+            // A hybrid file: the trailer's /XRefStm is a cross-reference
+            // stream holding the entries the table cannot express (the
+            // objects inside object streams). They join the same list,
+            // taking the place of any free placeholder the table left
+            // for them; a real entry of the table's own still stands.
+            if let Some(Obj::Int(at)) = section_trailer.get("XRefStm") {
+                if *at > 0 && (*at as usize) < data.len() {
+                    let (extra, _) = read_xref_section(data, *at as usize)?;
+                    for (number, entry) in extra {
+                        match entries.iter_mut().find(|(known, _)| *known == number) {
+                            Some((_, known)) if matches!(known, XrefEntry::Free) => {
+                                *known = entry;
+                            }
+                            Some(_) => {}
+                            None => entries.push((number, entry)),
+                        }
+                    }
+                }
+            }
             for (key, value) in section_trailer.iter() {
                 if trailer.get(key).is_none() {
                     trailer.set(key.to_string(), value.clone());
@@ -784,8 +804,9 @@ impl Pdf {
         // The generation is the table's, as pdf.js matches references with.
         let mut objects: Vec<Option<(u16, Obj)>> = Vec::new();
         let mut in_streams: Vec<(usize, u32, usize)> = Vec::new();
-        for (number, entry) in entries {
-            let index = number as usize;
+        for (number, entry) in &entries {
+            let entry = *entry;
+            let index = *number as usize;
             if objects.len() <= index {
                 objects.resize(index + 1, None);
             }
@@ -795,24 +816,31 @@ impl Pdf {
             match entry {
                 XrefEntry::Free => {}
                 XrefEntry::Offset { offset, gen } => {
-                    let object = parse_object_at(data, offset, number)?;
+                    let object = parse_object_at(data, offset, *number)?;
                     objects[index] = Some((gen, object));
                 }
                 XrefEntry::InStream {
                     stream,
                     index: slot,
                 } => {
-                    in_streams.push((stream, number, slot));
+                    in_streams.push((stream, *number, slot));
                 }
             }
         }
-        // The members of an object stream are parsed once each.
+        // The members of an object stream are parsed once each. A
+        // type-2 entry names the object stream by its object number;
+        // the table says where that object starts.
         let mut loaded: Vec<(usize, Vec<(u32, Obj)>)> = Vec::new();
         for (stream, number, slot) in in_streams {
             let members = match loaded.iter().find(|(at, _)| *at == stream) {
                 Some((_, members)) => members.clone(),
                 None => {
-                    let members = parse_object_stream(data, stream)?;
+                    let Some((_, XrefEntry::Offset { offset, .. })) =
+                        entries.iter().find(|(known, _)| *known == stream as u32)
+                    else {
+                        continue;
+                    };
+                    let members = parse_object_stream(data, *offset)?;
                     loaded.push((stream, members.clone()));
                     members
                 }
@@ -1091,9 +1119,7 @@ fn read_xref_section(
         return read_xref_table(&mut lexer);
     }
     // A cross-reference stream: `num gen obj << /Type /XRef … >> stream`.
-    lexer.pos = 0;
-    let mut parser = Parser::new(lexer, true)?;
-    let object = parser.get_obj()?;
+    let object = parse_object_at(data, offset, 0)?;
     let Obj::Stream(dict, raw) = object else {
         return Err(corrupt());
     };

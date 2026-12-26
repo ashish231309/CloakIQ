@@ -1223,6 +1223,25 @@ release*.
   from Settings (the first run already read that store), the CloakIQ
   logo in the header, and the home and setup screens tightened so nothing
   floats in dead space.
+- **Black windows and unreadable PDFs, from the next round of
+  photographs.** The window could come up as a black rectangle: the
+  frame change the taskbar style needs had been attached to every style
+  write, including the focus style around every show, and Windows can
+  leave a blank composited frame after that and after the display
+  affinity changes. The frame change now belongs to the taskbar style
+  alone (and is skipped when the style already stands), dressing happens
+  only on the event loop, and the paint timer asks for fresh frames just
+  after dressing and just after the window reappears. The PDF reader had
+  a worse, quieter fault: a cross-reference *stream* was read without
+  stepping over its `num gen obj` header, so it never yielded a stream
+  at all, and type-2 entries were resolved with the object-stream
+  *number* as if it were a byte *offset* — every xref-stream and hybrid
+  PDF (the current producers' default) was refused as damaged. Both are
+  fixed and pinned by two generated test PDFs; hybrid `/XRefStm`
+  sections merge over the table's free placeholders. The picker now
+  retries a momentarily locked file, follows folder links as folders,
+  and writes the failing path and reason to the startup log, as it does
+  for a resume import that fails.
 - **An installer for the Rust build.** The portable zip was invisible to
   Windows — not under Settings → Apps, not in the Start menu — because a
   zip registers nothing. `rust/installer/cloakiq-rust.iss` (Inno Setup, built

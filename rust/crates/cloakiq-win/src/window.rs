@@ -8,6 +8,7 @@
 //! the calls that make Slint's window behave the same way.
 
 use std::ffi::c_void;
+use std::ptr::null_mut;
 
 type Handle = *mut c_void;
 
@@ -50,7 +51,31 @@ fn ex_style(window: isize) -> isize {
     }
 }
 
-/// Replaces the extended styles of a window.
+#[link(name = "user32")]
+extern "system" {
+    fn SetWindowPos(
+        window: Handle,
+        after: Handle,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        flags: u32,
+    ) -> i32;
+}
+
+/// `SetWindowPos` flags: the window does not move, resize, change order or
+/// take the focus, but its frame is redone.
+const SWP_NOSIZE: u32 = 0x0001;
+const SWP_NOMOVE: u32 = 0x0002;
+const SWP_NOZORDER: u32 = 0x0004;
+const SWP_NOACTIVATE: u32 = 0x0010;
+const SWP_FRAMECHANGED: u32 = 0x0020;
+
+/// Replaces the extended styles of a window, and tells Windows the frame
+/// has changed. The taskbar button and the Alt+Tab entry come from the
+/// extended style the shell read when the window was made; without the
+/// frame change it never reads the new one, and the button stays.
 fn set_ex_style(window: isize, style: isize) {
     #[cfg(target_pointer_width = "64")]
     // SAFETY: as above.
@@ -62,14 +87,36 @@ fn set_ex_style(window: isize, style: isize) {
     unsafe {
         SetWindowLongW(window as Handle, GWL_EXSTYLE, style as i32);
     }
+    // SAFETY: a window handle, a null insert-after (unused with NOZORDER)
+    // and zero sizes (unused with NOSIZE); nothing is borrowed.
+    unsafe {
+        SetWindowPos(
+            window as Handle,
+            null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
 }
 
 /// Makes the window a tool window: it is left off the taskbar and out of
 /// Alt+Tab, as `type: "toolbar"` and `skipTaskbar` leave the Electron app's
-/// window.
-pub fn hide_from_taskbar(window: isize) {
+/// window. Says whether the window now has the style, read back rather
+/// than assumed.
+pub fn hide_from_taskbar(window: isize) -> bool {
     let style = ex_style(window);
     set_ex_style(window, (style | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW);
+    is_tool_window(window)
+}
+
+/// Whether the window is a tool window with no taskbar button of its own:
+/// the style `hide_from_taskbar` puts on it, read back.
+pub fn is_tool_window(window: isize) -> bool {
+    let style = ex_style(window);
+    style & WS_EX_TOOLWINDOW != 0 && style & WS_EX_APPWINDOW == 0
 }
 
 /// Gives the window the keyboard focus. Windows lets a process do this

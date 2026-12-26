@@ -32,7 +32,7 @@ use cloakiq_core::export::{self, LocalTime, TranscriptExport};
 use cloakiq_core::keys::KeyTarget;
 use cloakiq_core::languages::{self, LANGUAGES};
 use cloakiq_core::provider::Http;
-use cloakiq_core::shortcuts::{Action, Fixed, Shortcuts};
+use cloakiq_core::shortcuts::{format_accelerator, Action, Fixed, Shortcuts};
 use cloakiq_core::store::{Mode, Protector, Settings, Solution, WindowSize};
 use cloakiq_core::VERSION;
 use cloakiq_flow::format;
@@ -306,6 +306,12 @@ fn hwnd(window: &MainWindow) -> Option<isize> {
 fn show_quietly(window: &MainWindow) {
     let shown = match hwnd(window) {
         Some(handle) => {
+            // Off the taskbar before the window is shown: a window first
+            // shown as an ordinary window gets a taskbar button, and the
+            // shell does not always take it away again.
+            if !window::is_tool_window(handle) {
+                window::hide_from_taskbar(handle);
+            }
             let _inactive = Inactive::begin(handle);
             window.show()
         }
@@ -365,9 +371,15 @@ fn dress(
     done.set(true);
     let was_visible = window.window().is_visible();
     let _ = window.hide();
-    window::hide_from_taskbar(handle);
+    let off_taskbar = window::hide_from_taskbar(handle);
     let applied = stealth.borrow_mut().apply(handle);
     eprintln!("[CloakIQ] capture exclusion: {applied:?}");
+    if off_taskbar {
+        startup_note("window dressed: off the taskbar and out of captures");
+    } else {
+        startup_note("the window would not come off the taskbar");
+        eprintln!("[CloakIQ] the window would not come off the taskbar");
+    }
     if was_visible {
         show_quietly(window);
     }
@@ -552,6 +564,7 @@ struct Lists {
     keys: List<KeyRow>,
     shortcuts: List<ShortcutRow>,
     history: List<HistoryRow>,
+    history_lines: List<HistoryLine>,
     session_fields: List<Field>,
     profile_fields: List<Field>,
     sheet_items: List<SharedString>,
@@ -566,6 +579,7 @@ impl Lists {
             keys: List::new(),
             shortcuts: List::new(),
             history: List::new(),
+            history_lines: List::new(),
             session_fields: List::new(),
             profile_fields: List::new(),
             sheet_items: List::new(),
@@ -580,6 +594,7 @@ impl Lists {
         ui.set_keys(ModelRc::from(Rc::clone(&self.keys.model)));
         ui.set_shortcuts(ModelRc::from(Rc::clone(&self.shortcuts.model)));
         ui.set_history(ModelRc::from(Rc::clone(&self.history.model)));
+        ui.set_history_lines(ModelRc::from(Rc::clone(&self.history_lines.model)));
         ui.set_session_fields(ModelRc::from(Rc::clone(&self.session_fields.model)));
         ui.set_profile_fields(ModelRc::from(Rc::clone(&self.profile_fields.model)));
         ui.set_sheet_items(ModelRc::from(Rc::clone(&self.sheet_items.model)));
@@ -624,6 +639,12 @@ enum Choice {
     File {
         name: String,
         dir: bool,
+    },
+    /// A place to jump to from the file list: the user's own folders, an
+    /// empty path for "This PC" (the drives), or a drive itself.
+    Place {
+        name: String,
+        path: PathBuf,
     },
 }
 
@@ -676,6 +697,11 @@ struct Bridge {
     /// been given yet.
     pending_keys: BTreeMap<String, String>,
     sheet: Option<Sheet>,
+    /// The shortcut being recorded: the action's key, and the channel the
+    /// recording thread answers on — the combination it heard, or nothing
+    /// when the press was cancelled with Esc.
+    recording: Option<String>,
+    record_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
     /// What the user last typed into a row that follows the app, by row.
     /// Slint stops following the app for a row once it has been typed into,
     /// so the text is remembered here and the row is made again when the
@@ -719,6 +745,8 @@ impl Bridge {
             setup_typed: false,
             pending_keys: BTreeMap::new(),
             sheet: None,
+            recording: None,
+            record_rx: None,
             edited: BTreeMap::new(),
             force: Rebuild::default(),
             lists,
@@ -788,6 +816,7 @@ fn choice_label(choice: &Choice, st: &State) -> SharedString {
             name.clone()
         }
         .into(),
+        Choice::Place { name, .. } => name.clone().into(),
     }
 }
 
@@ -830,6 +859,12 @@ fn history_rows(entries: &[Solution], clock: &dyn export::Clock) -> Vec<HistoryR
             }
             HistoryRow {
                 id: entry.id.clone().into(),
+                initial: title
+                    .chars()
+                    .next()
+                    .map(|letter| letter.to_ascii_uppercase().to_string())
+                    .unwrap_or_default()
+                    .into(),
                 title: title.into(),
                 when: when.into(),
                 detail: detail.join(" · ").into(),
@@ -838,8 +873,18 @@ fn history_rows(entries: &[Solution], clock: &dyn export::Clock) -> Vec<HistoryR
         .collect()
 }
 
-/// A saved session as the text of a transcript, with its notes.
-fn history_detail(entry: &Solution, clock: &dyn export::Clock) -> String {
+/// A saved session as the history screen shows it: the heading, and one
+/// row per spoken line with who said it, so the interviewer's questions
+/// and the answers are told apart at a glance.
+struct HistoryDetail {
+    title: String,
+    sub: String,
+    meta: String,
+    notes: String,
+    lines: Vec<HistoryLine>,
+}
+
+fn history_detail(entry: &Solution, clock: &dyn export::Clock) -> HistoryDetail {
     let input = TranscriptExport {
         started_at: entry.timestamp,
         duration_seconds: entry.duration_seconds,
@@ -849,13 +894,74 @@ fn history_detail(entry: &Solution, clock: &dyn export::Clock) -> String {
         qa: entry.qa_history.clone(),
         mode: entry.mode.unwrap_or_default(),
     };
-    let mut text = export::build_transcript_text(&input, clock);
-    if let Some(notes) = &entry.notes {
-        text.push_str("\nNotes\n=====\n");
-        text.push_str(notes);
-        text.push('\n');
+    let text = export::build_transcript_text(&input, clock);
+    let mut lines: Vec<HistoryLine> = Vec::new();
+    for raw in text.lines() {
+        let spoken = raw.strip_prefix('[').and_then(|rest| {
+            let (when, rest) = rest.split_once("] ")?;
+            let (speaker, body) = rest.split_once(": ")?;
+            Some((when, speaker, body))
+        });
+        match spoken {
+            Some((when, speaker, body)) => {
+                let kind = match speaker {
+                    "Interviewer" => "interviewer",
+                    "AI" => "ai",
+                    "You" => "you",
+                    _ => "other",
+                };
+                lines.push(HistoryLine {
+                    when: when.into(),
+                    speaker: speaker.into(),
+                    body: body.into(),
+                    kind: kind.into(),
+                });
+            }
+            // A line of a multi-line answer: it belongs to the line above.
+            _ => {
+                if let Some(last) = lines.last_mut() {
+                    if !raw.is_empty() {
+                        last.body = format!("{}\n{raw}", last.body).into();
+                    }
+                }
+            }
+        }
     }
-    text
+    let when = clock.local_time(entry.timestamp);
+    let mut meta = format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        when.year, when.month, when.day, when.hour, when.minute
+    );
+    if entry.duration_seconds.is_some_and(|seconds| seconds > 0.0) {
+        meta.push_str(" \u{00b7} ");
+        meta.push_str(&export::format_duration(entry.duration_seconds));
+    }
+    let answers = match entry.qa_history.len() {
+        0 => String::from("no answers"),
+        1 => String::from("1 answer"),
+        count => format!("{count} answers"),
+    };
+    meta.push_str(" \u{00b7} ");
+    meta.push_str(&answers);
+    HistoryDetail {
+        title: entry
+            .company_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or("Interview Session")
+            .to_string(),
+        sub: entry
+            .position
+            .as_deref()
+            .map(str::trim)
+            .filter(|position| !position.is_empty())
+            .unwrap_or_default()
+            .to_string(),
+        meta,
+        notes: entry.notes.clone().unwrap_or_default(),
+        lines,
+    }
 }
 
 /// The detector's log as the settings screen shows it: one line a verdict,
@@ -924,7 +1030,7 @@ struct View {
     history_count: i32,
     history: Option<Vec<HistoryRow>>,
     history_selected: String,
-    history_detail: Option<String>,
+    history_detail: Option<HistoryDetail>,
     mode: &'static str,
     session_ready: bool,
     session_fields: Vec<Field>,
@@ -1032,7 +1138,7 @@ impl View {
                 .find(|entry| st.history_selected.as_deref() == Some(entry.id.as_str()));
             (
                 Some(history_rows(&st.history, clock)),
-                Some(selected.map_or(String::new(), |entry| history_detail(entry, clock))),
+                selected.map(|entry| history_detail(entry, clock)),
             )
         };
 
@@ -1135,25 +1241,17 @@ impl View {
             })
             .collect();
 
-        let mut rebuild_shortcuts = force.shortcuts;
+        let rebuild_shortcuts = force.shortcuts;
         let shortcuts = Action::ALL
             .into_iter()
-            .map(|action| {
-                let (keys, rebuild) = typed(
-                    edited,
-                    format!("shortcut:{}", action.key()),
-                    st.shortcuts.get(action),
-                );
-                rebuild_shortcuts |= rebuild;
-                ShortcutRow {
-                    id: action.key().into(),
-                    label: action.label().into(),
-                    keys: keys.into(),
-                    taken: st
-                        .hotkey_conflicts
-                        .iter()
-                        .any(|label| label.as_str() == action.label()),
-                }
+            .map(|action| ShortcutRow {
+                id: action.key().into(),
+                label: action.label().into(),
+                keys: format_accelerator(st.shortcuts.get(action)).into(),
+                taken: st
+                    .hotkey_conflicts
+                    .iter()
+                    .any(|label| label.as_str() == action.label()),
             })
             .collect();
 
@@ -1469,7 +1567,11 @@ impl Bridge {
         }
         ui.set_history_selected(view.history_selected.into());
         if let Some(detail) = view.history_detail {
-            ui.set_history_detail(detail.into());
+            ui.set_history_title(detail.title.into());
+            ui.set_history_sub(detail.sub.into());
+            ui.set_history_meta(detail.meta.into());
+            ui.set_history_notes(detail.notes.into());
+            self.lists.history_lines.sync(detail.lines, true);
         }
         ui.set_mode(view.mode.into());
         ui.set_session_ready(view.session_ready);
@@ -1704,6 +1806,35 @@ fn dismiss(app: &App, what: &str) {
     }
 }
 
+/// One look at the recording thread: a combination heard becomes the
+/// shortcut, a cancellation (Esc, or fifteen seconds passing) leaves it.
+fn poll_recording(app: &App, bridge: &Rc<RefCell<Bridge>>, window: &MainWindow) {
+    let outcome = {
+        let bridge = bridge.borrow();
+        let Some(rx) = bridge.record_rx.as_ref() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+        }
+    };
+    let id = {
+        let mut bridge = bridge.borrow_mut();
+        bridge.record_rx = None;
+        bridge.recording.take()
+    };
+    window
+        .global::<Ui>()
+        .set_recording_shortcut(String::new().into());
+    if let (Some(id), Some(accelerator)) = (id, outcome) {
+        if let Some(action) = Action::from_key(&id) {
+            app.set_shortcut(action, &accelerator);
+        }
+    }
+}
+
 /// Turns a setting on or off.
 fn toggle(app: &App, name: &str) {
     app.update_settings(|settings| match name {
@@ -1719,8 +1850,82 @@ fn toggle(app: &App, name: &str) {
     app.save();
 }
 
-/// The file list for one folder: ".." when there is a parent, then the
-/// folders, then the files, dotfiles aside — what a native picker shows.
+/// Whether a file is one the picker is for: a resume reads documents, a
+/// chat attachment also takes pictures. Folders are always shown.
+fn pickable(name: &str, pick: Pick) -> bool {
+    let ext = name
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match pick {
+        Pick::Resume => matches!(ext.as_str(), "pdf" | "docx" | "txt" | "md"),
+        Pick::Chat => matches!(
+            ext.as_str(),
+            "pdf" | "docx" | "txt" | "md" | "png" | "jpg" | "jpeg" | "webp"
+        ),
+    }
+}
+
+/// Where a person keeps files, for the top of every folder's list: the
+/// usual folders, and "This PC" for the drives.
+fn places() -> Vec<Choice> {
+    let mut at_top = Vec::new();
+    if let Some(home) = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+    {
+        for (name, folder) in [
+            ("Downloads", "Downloads"),
+            ("Documents", "Documents"),
+            ("Desktop", "Desktop"),
+            ("Pictures", "Pictures"),
+        ] {
+            let path = home.join(folder);
+            if path.is_dir() {
+                at_top.push(Choice::Place {
+                    name: String::from(name),
+                    path,
+                });
+            }
+        }
+        at_top.push(Choice::Place {
+            name: String::from("Home"),
+            path: home,
+        });
+    }
+    at_top.push(Choice::Place {
+        name: String::from("This PC"),
+        path: PathBuf::new(),
+    });
+    at_top
+}
+
+/// The drives of this machine, as the file list shows them from "This PC".
+fn drives_sheet(pick: Pick) -> Sheet {
+    let mut choices = Vec::new();
+    for letter in b'A'..=b'Z' {
+        let root = format!("{}:\\", letter as char);
+        if std::path::Path::new(&root).is_dir() {
+            choices.push(Choice::Place {
+                name: root.clone(),
+                path: PathBuf::from(root),
+            });
+        }
+    }
+    Sheet {
+        kind: "file",
+        title: String::from("This PC"),
+        choices,
+        current: usize::MAX,
+        dir: Some(PathBuf::new()),
+        pick: Some(pick),
+    }
+}
+
+/// The file list for one folder: ".." when there is a parent, the places
+/// to jump to, then the folders, then the readable files — what a native
+/// picker shows.
 fn file_sheet(dir: PathBuf, pick: Pick) -> Sheet {
     let mut choices = Vec::new();
     if dir.parent().is_some() {
@@ -1729,6 +1934,7 @@ fn file_sheet(dir: PathBuf, pick: Pick) -> Sheet {
             dir: true,
         });
     }
+    choices.extend(places());
     let mut entries: Vec<(String, bool)> = Vec::new();
     if let Ok(read) = std::fs::read_dir(&dir) {
         for entry in read.flatten() {
@@ -1737,6 +1943,9 @@ fn file_sheet(dir: PathBuf, pick: Pick) -> Sheet {
                 continue;
             }
             let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+            if !is_dir && !pickable(&name, pick) {
+                continue;
+            }
             entries.push((name, is_dir));
         }
     }
@@ -1765,11 +1974,15 @@ fn file_sheet(dir: PathBuf, pick: Pick) -> Sheet {
 /// folder, for whichever feature asked for it. No native dialog: the
 /// window itself shows the folders and the files.
 fn open_file_picker(bridge: &Rc<RefCell<Bridge>>, pick: Pick) {
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    bridge.borrow_mut().sheet = Some(file_sheet(home, pick));
+    // Resumes are usually in Downloads; the list's own shortcuts — and
+    // "This PC" for the drives — reach everywhere else.
+    let downloads = home.join("Downloads");
+    let start = if downloads.is_dir() { downloads } else { home };
+    bridge.borrow_mut().sheet = Some(file_sheet(start, pick));
 }
 
 /// Opens the list over the window: the languages, the providers, the models
@@ -1908,6 +2121,15 @@ fn choose(app: &App, bridge: &Rc<RefCell<Bridge>>, index: i32) {
                     }
                 }
             }
+            Choice::Place { path, .. } => {
+                let pick = sheet.pick.unwrap_or(Pick::Chat);
+                let next = if path.as_os_str().is_empty() {
+                    drives_sheet(pick)
+                } else {
+                    file_sheet(path, pick)
+                };
+                bridge.borrow_mut().sheet = Some(next);
+            }
             _ => {}
         }
         return;
@@ -1926,7 +2148,7 @@ fn choose(app: &App, bridge: &Rc<RefCell<Bridge>>, index: i32) {
             app.save();
         }
         // The file list returns above; a stray row changes nothing.
-        Choice::File { .. } => {}
+        Choice::File { .. } | Choice::Place { .. } => {}
     }
 }
 
@@ -2016,13 +2238,17 @@ fn wire(window: &MainWindow, app: &App, bridge: &Rc<RefCell<Bridge>>) {
             });
         },
         on_opacity_released() => |ctx| ctx.app.save(),
-        on_shortcut_edited(id: SharedString, text: SharedString) => |ctx, id, text| {
-            ctx.bridge
-                .borrow_mut()
-                .edited
-                .insert(format!("shortcut:{id}"), text.to_string());
-            if let Some(action) = Action::from_key(id.as_str()) {
-                ctx.app.set_shortcut(action, text.as_str());
+        on_shortcut_record(id: SharedString) => |ctx, id| {
+            let mut bridge = ctx.bridge.borrow_mut();
+            if bridge.recording.is_none() {
+                let (done, heard) = std::sync::mpsc::channel();
+                hotkeys::record_next(done);
+                bridge.recording = Some(id.to_string());
+                bridge.record_rx = Some(heard);
+                drop(bridge);
+                if let Some(window) = ctx.weak.upgrade() {
+                    window.global::<Ui>().set_recording_shortcut(id);
+                }
             }
         },
         on_shortcuts_reset() => |ctx| {
@@ -2240,6 +2466,10 @@ fn main() {
     startup_note("interface running");
     let stealth = Rc::new(RefCell::new(Stealth::new(Win32Affinity)));
     let dressed = Rc::new(Cell::new(false));
+    // Dressed now if Windows has made the window already, so it is not
+    // shown as an ordinary window for longer than this takes; the paint
+    // timer below keeps trying until Windows has made it.
+    let _ = dress(&window, &stealth, &dressed);
     let looks = Rc::new(Cell::new(0u32));
     let paint = Timer::default();
     {
@@ -2272,6 +2502,7 @@ fn main() {
                     }
                 }
             }
+            poll_recording(&app, &bridge, &window);
             sync(&app, &platform, &bridge, &window);
         });
     }
@@ -2291,6 +2522,11 @@ fn main() {
             flush_keys(&app, &bridge);
             keep_setup(&app, &bridge);
             dress(&window, &stealth, &dressed);
+            if let Some(handle) = hwnd(&window) {
+                if !window::is_tool_window(handle) {
+                    window::hide_from_taskbar(handle);
+                }
+            }
             if let Some(handle) = hwnd(&window) {
                 let status = stealth.borrow_mut().verify(handle, state::now_ms());
                 let mut warned = warned.borrow_mut();

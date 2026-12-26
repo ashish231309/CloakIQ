@@ -27,11 +27,16 @@ component Header inherits Rectangle {
             padding-left: 12px;
             padding-right: 8px;
             spacing: 8px;
-            Text {
-                text: "◆";
-                color: Theme.accent;
-                font-size: 11px;
-                vertical-alignment: center;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 5px;
+                clip: true;
+                Image {
+                    width: 20px;
+                    height: 20px;
+                    source: @image-url("logo.png");
+                }
             }
             Text {
                 text: "CloakIQ";
@@ -149,35 +154,39 @@ component HomeScreen inherits VerticalLayout {
             spacing: 12px;
             Text {
                 text: Ui.greeting;
-                font-size: 18px;
+                font-size: 20px;
                 font-weight: 700;
                 color: Theme.text;
                 wrap: TextWrap.word-wrap;
             }
             Text {
                 text: "No account needed — just start.";
-                font-size: 11px;
-                color: Theme.text-faint;
+                font-size: 12px;
+                color: Theme.text-dim;
                 wrap: TextWrap.word-wrap;
             }
             HorizontalLayout {
                 spacing: 8px;
                 Card {
                     horizontal-stretch: 1;
+                    height: 84px;
                     SectionTitle { text: "AI"; }
                     Text {
                         text: Ui.providers-ready + " of 7 providers have a key";
-                        font-size: 12px;
+                        font-size: 13px;
+                        font-weight: 600;
                         color: Ui.providers-ready > 0 ? Theme.good : Theme.warn;
                         wrap: TextWrap.word-wrap;
                     }
                 }
                 Card {
                     horizontal-stretch: 1;
+                    height: 84px;
                     SectionTitle { text: "Audio"; }
                     Text {
                         text: Ui.speech-ready ? "Deepgram is ready" : "Add a Deepgram key";
-                        font-size: 12px;
+                        font-size: 13px;
+                        font-weight: 600;
                         color: Ui.speech-ready ? Theme.good : Theme.warn;
                         wrap: TextWrap.word-wrap;
                     }
@@ -186,12 +195,13 @@ component HomeScreen inherits VerticalLayout {
             Pill {
                 text: "Start Interview";
                 primary: true;
-                height: 44px;
+                height: 46px;
                 clicked => { Ui.go("interview-setup"); }
             }
             if (Ui.notes-status != "idle") : NotesCard {}
             Pill {
                 text: Ui.history-count > 0 ? "History (" + Ui.history-count + ")" : "History";
+                height: 38px;
                 clicked => { Ui.go("history"); }
             }
             SectionTitle { text: "Tools"; }
@@ -199,16 +209,19 @@ component HomeScreen inherits VerticalLayout {
                 spacing: 8px;
                 Pill {
                     text: "API keys";
+                    height: 36px;
                     horizontal-stretch: 1;
                     clicked => { Ui.go("api-setup"); }
                 }
                 Pill {
                     text: "Audio test";
+                    height: 36px;
                     horizontal-stretch: 1;
                     clicked => { Ui.go("audio-setup"); }
                 }
                 Pill {
                     text: "Settings";
+                    height: 36px;
                     horizontal-stretch: 1;
                     clicked => { Ui.open-settings(true); }
                 }
@@ -230,10 +243,11 @@ component ChoiceRow inherits HorizontalLayout {
         color: Theme.text-dim;
         vertical-alignment: center;
         horizontal-stretch: 1;
-        wrap: TextWrap.word-wrap;
+        overflow: TextOverflow.elide;
     }
     Pill {
         text: root.value;
+        max-width: 240px;
         clicked => { root.chosen(); }
     }
 }
@@ -378,7 +392,7 @@ component SettingsPanel inherits VerticalLayout {
             SectionTitle { text: "Keyboard shortcuts"; }
             Card {
                 Text {
-                    text: "Press Enter after typing a new combination. Moving and resizing the window are on Ctrl and the arrow keys.";
+                    text: "Click a shortcut, then press the new combination. Esc cancels. Moving and resizing the window are on Ctrl and the arrow keys.";
                     font-size: 11px;
                     color: Theme.text-faint;
                     wrap: TextWrap.word-wrap;
@@ -394,31 +408,20 @@ component SettingsPanel inherits VerticalLayout {
                     clicked => { Ui.shortcuts-reset(); }
                 }
             }
-            SectionTitle { text: "Data"; }
-            Card {
-                Text {
-                    text: "Your keys, resume and history are kept in this app's own store. The Electron app's store is only ever read.";
-                    font-size: 11px;
-                    color: Theme.text-faint;
-                    wrap: TextWrap.word-wrap;
-                }
-                Pill {
-                    text: "Import from the Electron app";
-                    clicked => { Ui.import-electron(); }
-                }
-                if (Ui.import-status != "") : Text {
-                    text: Ui.import-status;
-                    font-size: 11px;
-                    color: Theme.text-dim;
-                    wrap: TextWrap.word-wrap;
-                }
-            }
             SectionTitle { text: "About"; }
             Card {
                 Text {
                     text: "CloakIQ " + Ui.version;
                     font-size: 12px;
                     color: Theme.text;
+                }
+                // The Electron app's data was read once, on the first run;
+                // from then on this app keeps its own.
+                Text {
+                    text: "Keys, resume and history are kept in this app's own store.";
+                    font-size: 11px;
+                    color: Theme.text-faint;
+                    wrap: TextWrap.word-wrap;
                 }
                 Pill {
                     text: "About Slint";
@@ -548,23 +551,39 @@ component ResumeCard inherits VerticalLayout {
             }
         }
     }
-    if (Ui.resume-state == "error") : Card {
-        Text {
-            text: Ui.resume-error;
-            font-size: 12px;
-            color: Theme.bad;
-            wrap: TextWrap.word-wrap;
-        }
-        HorizontalLayout {
-            spacing: 6px;
-            if (Ui.resume-retryable) : Pill {
-                text: "Try again";
-                primary: true;
-                clicked => { Ui.resume-retry(); }
+    if (Ui.resume-state == "error") : Rectangle {
+        border-radius: 16px;
+        background: Theme.bad.with-alpha(0.12);
+        border-width: 1px;
+        border-color: Theme.bad.with-alpha(0.4);
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            if (Ui.resume-file != "") : Text {
+                text: Ui.resume-file;
+                font-size: 12px;
+                font-weight: 700;
+                color: Theme.text;
+                overflow: TextOverflow.elide;
             }
-            Pill {
-                text: "Choose another file";
-                clicked => { Ui.resume-choose(); }
+            Text {
+                text: Ui.resume-error;
+                font-size: 12px;
+                color: Theme.text-dim;
+                wrap: TextWrap.word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                if (Ui.resume-retryable) : Pill {
+                    text: "Try again";
+                    primary: true;
+                    clicked => { Ui.resume-retry(); }
+                }
+                Pill {
+                    text: "Choose another file";
+                    clicked => { Ui.resume-choose(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
             }
         }
     }
@@ -587,12 +606,14 @@ component InterviewSetupScreen inherits VerticalLayout {
                 Pill {
                     text: "Job interview";
                     active: Ui.mode == "interview";
+                    height: 36px;
                     horizontal-stretch: 1;
                     clicked => { Ui.set-mode("interview"); }
                 }
                 Pill {
                     text: "Regular call";
                     active: Ui.mode == "call";
+                    height: 36px;
                     horizontal-stretch: 1;
                     clicked => { Ui.set-mode("call"); }
                 }
@@ -624,6 +645,7 @@ component InterviewSetupScreen inherits VerticalLayout {
             if (Ui.mode == "interview") : VerticalLayout {
                 spacing: 10px;
                 ResumeCard {}
+                if (Ui.resume-state == "done" || Ui.resume-state == "error") : SectionTitle { text: "Your profile"; }
                 for field in Ui.profile-fields : FieldRow {
                     id: field.id;
                     label: field.label;
@@ -925,12 +947,25 @@ component AnswerPanel inherits VerticalLayout {
                 font-size: 12px;
                 color: Theme.text-faint;
             }
-            if (Ui.page-count == 0) : Text {
-                text: "Nothing to show yet. Ctrl+Enter answers what was said; Ctrl+E answers what is on the screen.";
-                font-size: 12px;
-                color: Theme.text-faint;
-                wrap: TextWrap.word-wrap;
+            if (Ui.page-count == 0) : Rectangle { vertical-stretch: 1; }
+            if (Ui.page-count == 0) : VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Nothing to show yet";
+                    font-size: 14px;
+                    font-weight: 700;
+                    color: Theme.text-dim;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Listen, then press Ctrl+Enter to answer what was asked — or Ctrl+E to answer what is on the screen.";
+                    font-size: 12px;
+                    color: Theme.text-faint;
+                    horizontal-alignment: center;
+                    wrap: TextWrap.word-wrap;
+                }
             }
+            if (Ui.page-count == 0) : Rectangle { vertical-stretch: 1; }
             if (Ui.latency != "") : Text {
                 text: Ui.latency;
                 font-size: 10px;
@@ -1333,33 +1368,63 @@ component HistoryScreen inherits VerticalLayout {
             width: list.visible-width - 14px;
             spacing: 8px;
             for row in Ui.history : Rectangle {
-                background: Theme.panel;
-                border-radius: 8px;
+                height: 76px;
+                vertical-stretch: 0;
+                background: touch.has-hover ? Theme.panel-raised : Theme.panel;
+                border-radius: 16px;
                 border-width: 1px;
                 border-color: Theme.hairline;
-                VerticalLayout {
-                    padding: 10px;
-                    spacing: 2px;
-                    Text {
-                        text: row.title;
-                        font-size: 12px;
-                        font-weight: 700;
-                        color: Theme.text;
-                        wrap: TextWrap.word-wrap;
+                HorizontalLayout {
+                    padding: 12px;
+                    spacing: 12px;
+                    Rectangle {
+                        width: 44px;
+                        border-radius: 12px;
+                        background: Theme.field;
+                        Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: row.initial;
+                            font-size: 16px;
+                            font-weight: 700;
+                            color: Theme.accent;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 3px;
+                        horizontal-stretch: 1;
+                        Rectangle { vertical-stretch: 1; }
+                        Text {
+                            text: row.title;
+                            font-size: 13px;
+                            font-weight: 700;
+                            color: Theme.text;
+                            overflow: TextOverflow.elide;
+                        }
+                        Text {
+                            text: row.detail;
+                            font-size: 11px;
+                            color: Theme.text-dim;
+                            overflow: TextOverflow.elide;
+                        }
+                        Text {
+                            text: row.when;
+                            font-size: 10px;
+                            color: Theme.text-faint;
+                            overflow: TextOverflow.elide;
+                        }
+                        Rectangle { vertical-stretch: 1; }
                     }
                     Text {
-                        text: row.when;
-                        font-size: 10px;
+                        text: "›";
+                        font-size: 18px;
                         color: Theme.text-faint;
-                    }
-                    Text {
-                        text: row.detail;
-                        font-size: 11px;
-                        color: Theme.text-dim;
-                        wrap: TextWrap.word-wrap;
+                        vertical-alignment: center;
                     }
                 }
-                TouchArea {
+                touch := TouchArea {
                     mouse-cursor: pointer;
                     clicked => { Ui.history-select(row.id); }
                 }
@@ -1375,11 +1440,91 @@ component HistoryScreen inherits VerticalLayout {
     if (Ui.history-selected != "") : detail := ScrollView {
         VerticalLayout {
             width: detail.visible-width - 14px;
-            Text {
-                text: Ui.history-detail;
+            spacing: 10px;
+            Card {
+                Text {
+                    text: Ui.history-title;
+                    font-size: 15px;
+                    font-weight: 700;
+                    color: Theme.text;
+                    wrap: TextWrap.word-wrap;
+                }
+                if (Ui.history-sub != "") : Text {
+                    text: Ui.history-sub;
+                    font-size: 12px;
+                    color: Theme.text-dim;
+                    wrap: TextWrap.word-wrap;
+                }
+                Text {
+                    text: Ui.history-meta;
+                    font-size: 11px;
+                    color: Theme.text-faint;
+                    wrap: TextWrap.word-wrap;
+                }
+            }
+            for line in Ui.history-lines : Rectangle {
+                border-radius: 12px;
+                background: line.kind == "ai" ? Theme.accent.with-alpha(0.09)
+                    : line.kind == "you" ? Theme.pill-hover.with-alpha(0.55)
+                    : #00000000;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 10px;
+                    Rectangle {
+                        width: 3px;
+                        border-radius: 2px;
+                        background: line.kind == "ai" ? Theme.accent
+                            : line.kind == "you" ? #fffffff2
+                            : Theme.text-faint;
+                    }
+                    VerticalLayout {
+                        spacing: 3px;
+                        horizontal-stretch: 1;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: line.speaker;
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: line.kind == "ai" ? Theme.accent : Theme.text;
+                            }
+                            Text {
+                                text: line.when;
+                                font-size: 10px;
+                                color: Theme.text-faint;
+                                horizontal-alignment: right;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                        Text {
+                            text: line.body;
+                            font-size: 12px;
+                            color: Theme.text;
+                            wrap: TextWrap.word-wrap;
+                        }
+                    }
+                }
+            }
+            if (Ui.history-lines.length == 0) : Text {
+                text: "No transcript was saved for this session.";
                 font-size: 12px;
-                color: Theme.text;
+                color: Theme.text-faint;
                 wrap: TextWrap.word-wrap;
+            }
+            if (Ui.history-notes != "") : VerticalLayout {
+                spacing: 6px;
+                SectionTitle { text: "Notes"; }
+                Card {
+                    Text {
+                        text: Ui.history-notes;
+                        font-size: 12px;
+                        color: Theme.text-dim;
+                        wrap: TextWrap.word-wrap;
+                    }
+                }
             }
         }
     }
@@ -1398,7 +1543,7 @@ component Sheet inherits Rectangle {
         width: min(parent.width - 32px, 380px);
         height: min(parent.height - 48px, 440px);
         background: Theme.panel-raised;
-        border-radius: 12px;
+        border-radius: 16px;
         border-width: 1px;
         border-color: Theme.hairline;
         TouchArea {}
@@ -1410,14 +1555,21 @@ component Sheet inherits Rectangle {
                 font-size: 13px;
                 font-weight: 700;
                 color: Theme.text;
+                overflow: TextOverflow.elide;
+            }
+            if (Ui.sheet-kind == "file") : Text {
+                text: "Open a folder, or pick a file. Downloads, Documents and This PC are at the top of every folder.";
+                font-size: 11px;
+                color: Theme.text-faint;
+                wrap: TextWrap.word-wrap;
             }
             scroll := ScrollView {
                 VerticalLayout {
                     width: scroll.visible-width - 14px;
                     spacing: 4px;
                     for item[index] in Ui.sheet-items : Rectangle {
-                        height: 30px;
-                        border-radius: 6px;
+                        height: 34px;
+                        border-radius: 8px;
                         background: index == Ui.sheet-index ? Theme.pill-on : (touch.has-hover ? Theme.pill-hover : #00000000);
                         Text {
                             x: 10px;

@@ -26,6 +26,18 @@
 
 ### Changed
 
+- **Shortcuts are recorded, not typed.** Click a shortcut in Settings and
+  press the new combination — Esc cancels — instead of typing a name like
+  `CommandOrControl+E`. The keys are shown the way people say them
+  (`Ctrl + E`).
+- **The file picker starts where files are.** It opens in Downloads, with
+  Downloads, Documents, Desktop, Pictures, Home and This PC (the drives)
+  at the top of every folder, and lists only files the app can read.
+- **Settings no longer offers to import from the Electron app.** That
+  already happened on the first run; the button only repeated it.
+- **The CloakIQ logo is in the header** — the same artwork as the app
+  icon — instead of a placeholder diamond; the home, setup and history
+  screens are tighter and the answer pane has a proper empty state.
 - **The Rust app wears the Electron app's look.** The one lime accent of
   `src/lib/theme.ts` instead of orange, its neutral greys and hairline
   borders, 16px cards, the 20px window radius and the Inter Tight font —
@@ -56,6 +68,19 @@
 
 ### Fixed
 
+- **The window stays off the taskbar, and Hide puts it away entirely.**
+  The tool-window style is now put on the window — with the frame change
+  Windows needs to re-read it — before it is shown and checked again
+  every second, so no taskbar button appears and the window is never
+  left on screen as a black box in a screenshot. The startup log records
+  that the window was dressed.
+- **History reads like the call it was.** A saved session opens with its
+  company, role, date and length, then one row per spoken line: the
+  interviewer in plain rows, your words marked, and each answer tinted
+  with the accent — instead of one block of log text. The session list
+  itself is compact rows now, not screen-sized cards.
+- **A resume error says which file it could not read**, in a card that
+  looks like an error, with its buttons at their natural width.
 - **Double-clicking the Rust app now opens it on a machine without
   OpenGL.** When the graphics driver cannot make an OpenGL context, the
   app starts again with Slint's software renderer and shows the same

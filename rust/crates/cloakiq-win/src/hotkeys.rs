@@ -221,7 +221,6 @@ mod win32 {
         point: Point,
     }
 
-    const WM_QUIT: u32 = 0x0012;
     const WM_HOTKEY: u32 = 0x0312;
 
     #[link(name = "user32")]
@@ -470,6 +469,249 @@ mod win32 {
                 Err(RecvTimeoutError::Timeout)
             );
         }
+    }
+}
+
+// ── Recording the next combination ─────────────────────────────────────────
+//
+// The settings screen binds a shortcut by pressing it, not by typing its
+// name: a low-level keyboard hook on a thread of its own hears the next
+// combination (Esc, or fifteen seconds passing, hears nothing), sends it
+// back as an accelerator such as `Control+Alt+E`, and is taken down. The
+// caller decides what to do with it; nothing here is registered.
+
+/// The other end of [`record_next`]: the combination that was pressed, or
+/// `None` when the recording was cancelled.
+pub type Recorded = std::sync::mpsc::Sender<Option<String>>;
+
+/// Hears the next key combination on a thread of its own and sends it (or
+/// the cancellation) to `done`. Only one recording should be asked for at
+/// a time; the caller keeps the sending end's pair until it answers.
+pub fn record_next(done: Recorded) {
+    #[cfg(windows)]
+    {
+        record::record_next(done);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = done.send(None);
+    }
+}
+
+#[cfg(windows)]
+mod record {
+    use std::ffi::c_void;
+    use std::ptr::null_mut;
+    use std::sync::mpsc::Sender;
+    use std::sync::Mutex;
+    use std::thread;
+
+    type Handle = *mut c_void;
+    type HookProc = unsafe extern "system" fn(i32, usize, isize) -> isize;
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct Kbd {
+        vk_code: u32,
+        scan_code: u32,
+        flags: u32,
+        time: u32,
+        extra_info: usize,
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct Message {
+        window: Handle,
+        message: u32,
+        w_param: usize,
+        l_param: isize,
+        time: u32,
+        point: Point,
+    }
+
+    const WH_KEYBOARD_LL: i32 = 13;
+    const WM_KEYDOWN: u32 = 0x0100;
+    const WM_SYSKEYDOWN: u32 = 0x0104;
+    const WM_TIMER: u32 = 0x0113;
+    const TIMER_ID: usize = 1;
+    const RECORD_MS: u32 = 15_000;
+    const VK_ESCAPE: u32 = 0x001B;
+    const VK_SHIFT: i32 = 0x10;
+    const VK_CONTROL: i32 = 0x11;
+    const VK_MENU: i32 = 0x12;
+    const VK_LWIN: i32 = 0x5B;
+    const VK_RWIN: i32 = 0x5C;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetWindowsHookExW(kind: i32, proc: HookProc, module: Handle, thread: u32) -> Handle;
+        fn UnhookWindowsHookEx(hook: Handle) -> i32;
+        fn GetMessageW(message: *mut Message, window: Handle, first: u32, last: u32) -> i32;
+        fn TranslateMessage(message: *const Message) -> i32;
+        fn DispatchMessageW(message: *const Message) -> isize;
+        fn PostQuitMessage(code: i32);
+        fn GetAsyncKeyState(vk: i32) -> i16;
+        fn SetTimer(window: Handle, id: usize, millis: u32, proc: *mut c_void) -> usize;
+        fn KillTimer(window: Handle, id: usize) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> Handle;
+    }
+
+    /// Where the outcome goes, while a recording is running. The hook
+    /// reads it on this thread, which is the thread that installed it.
+    static DONE: Mutex<Option<Sender<Option<String>>>> = Mutex::new(None);
+
+    /// Whether a modifier key is held right now.
+    fn held(vk: i32) -> bool {
+        // SAFETY: a virtual-key code; nothing is borrowed.
+        unsafe { GetAsyncKeyState(vk) as u16 & 0x8000 != 0 }
+    }
+
+    /// The accelerator name of a virtual-key code, as
+    /// `Accelerator::parse` reads it. Modifiers themselves have none.
+    fn key_name(vk: u32) -> Option<String> {
+        let name = match vk {
+            0x41..=0x5A | 0x30..=0x39 => (vk as u8 as char).to_string(),
+            0x70..=0x87 => format!("F{}", vk - 0x6F),
+            0x60..=0x69 => format!("num{}", vk - 0x60),
+            0x6A => String::from("nummult"),
+            0x6B => String::from("numadd"),
+            0x6D => String::from("numsub"),
+            0x6E => String::from("numdec"),
+            0x6F => String::from("numdiv"),
+            0x0D => String::from("Return"),
+            0x20 => String::from("Space"),
+            0x09 => String::from("Tab"),
+            0x14 => String::from("Capslock"),
+            0x90 => String::from("Numlock"),
+            0x91 => String::from("Scrolllock"),
+            0x08 => String::from("Backspace"),
+            0x2E => String::from("Delete"),
+            0x2D => String::from("Insert"),
+            0x24 => String::from("Home"),
+            0x23 => String::from("End"),
+            0x21 => String::from("PageUp"),
+            0x22 => String::from("PageDown"),
+            0x25 => String::from("Left"),
+            0x27 => String::from("Right"),
+            0x26 => String::from("Up"),
+            0x28 => String::from("Down"),
+            0xBB => String::from("Plus"),
+            0x2C => String::from("PrintScreen"),
+            _ => return None,
+        };
+        Some(name)
+    }
+
+    /// Sends the outcome and ends this thread's message loop.
+    fn finish(outcome: Option<String>) {
+        if let Ok(mut done) = DONE.lock() {
+            if let Some(done) = done.take() {
+                let _ = done.send(outcome);
+            }
+        }
+        // SAFETY: ends the loop below; nothing is borrowed.
+        unsafe {
+            PostQuitMessage(0);
+        }
+    }
+
+    /// Hears one combination. Runs on the recording thread, which is the
+    /// thread the hook is installed on, as Windows requires.
+    unsafe extern "system" fn hear(code: i32, w_param: usize, l_param: isize) -> isize {
+        if code >= 0 && (w_param as u32 == WM_KEYDOWN || w_param as u32 == WM_SYSKEYDOWN) {
+            // SAFETY: a key message's l_param is a KBDLLHOOKSTRUCT.
+            let vk = unsafe { (*(l_param as *const Kbd)).vk_code };
+            if vk == VK_ESCAPE {
+                finish(None);
+                return 1;
+            }
+            if let Some(key) = key_name(vk) {
+                let control = held(VK_CONTROL);
+                let alt = held(VK_MENU);
+                let shift = held(VK_SHIFT);
+                let command = held(VK_LWIN) || held(VK_RWIN);
+                if control || alt || shift || command {
+                    let mut parts: Vec<&str> = Vec::new();
+                    if control {
+                        parts.push("Control");
+                    }
+                    if alt {
+                        parts.push("Alt");
+                    }
+                    if shift {
+                        parts.push("Shift");
+                    }
+                    if command {
+                        parts.push("Command");
+                    }
+                    parts.push(&key);
+                    finish(Some(parts.join("+")));
+                    // Swallowed: the combination belongs to the recording,
+                    // not to whatever has the focus.
+                    return 1;
+                }
+            }
+        }
+        0
+    }
+
+    pub(super) fn record_next(done: Sender<Option<String>>) {
+        let _ = thread::Builder::new()
+            .name(String::from("cloakiq-record"))
+            .spawn(move || {
+                if let Ok(mut slot) = DONE.lock() {
+                    *slot = Some(done);
+                }
+                // SAFETY: a hook procedure, this process as its module, and a
+                // thread with no window: a low-level keyboard hook needs
+                // exactly that, and a message loop to be heard on.
+                unsafe {
+                    let hook =
+                        SetWindowsHookExW(WH_KEYBOARD_LL, hear, GetModuleHandleW(null_mut()), 0);
+                    if hook.is_null() {
+                        finish(None);
+                        return;
+                    }
+                    SetTimer(null_mut(), TIMER_ID, RECORD_MS, null_mut());
+                    let mut message = Message {
+                        window: null_mut(),
+                        message: 0,
+                        w_param: 0,
+                        l_param: 0,
+                        time: 0,
+                        point: Point { x: 0, y: 0 },
+                    };
+                    loop {
+                        let got = GetMessageW(&mut message, null_mut(), 0, 0);
+                        if got <= 0 {
+                            break;
+                        }
+                        if message.message == WM_TIMER {
+                            finish(None);
+                            break;
+                        }
+                        TranslateMessage(&message);
+                        DispatchMessageW(&message);
+                    }
+                    KillTimer(null_mut(), TIMER_ID);
+                    UnhookWindowsHookEx(hook);
+                }
+                if let Ok(mut slot) = DONE.lock() {
+                    slot.take();
+                }
+            });
     }
 }
 

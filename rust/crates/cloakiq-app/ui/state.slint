@@ -65,8 +65,19 @@ export struct Chip {
 export struct HistoryRow {
     id: string,
     title: string,
+    // The first letter of the title, for its tile in the list.
+    initial: string,
     when: string,
     detail: string,
+}
+
+// One spoken line of a saved session.
+export struct HistoryLine {
+    when: string,
+    speaker: string,
+    body: string,
+    // "interviewer", "you", "ai" or "other": how the line is drawn.
+    kind: string,
 }
 
 // The tokens of the Electron app's `src/lib/theme.ts`: one lime accent,
@@ -129,7 +140,14 @@ export global Ui {
     // History.
     in-out property <[HistoryRow]> history;
     in-out property <string> history-selected: "";
-    in-out property <string> history-detail: "";
+    in-out property <[HistoryLine]> history-lines;
+    // The heading of the open session.
+    in-out property <string> history-title: "";
+    in-out property <string> history-sub: "";
+    in-out property <string> history-meta: "";
+    in-out property <string> history-notes: "";
+    // The shortcut being recorded, by the key it is bound to; "" when none.
+    in-out property <string> recording-shortcut: "";
 
     // The resume card in the session setup: "locked" (no key), "idle",
     // "working", "done" or "error".
@@ -233,7 +251,7 @@ export global Ui {
     callback opacity-changed(int);
     // The slider was let go of: what it shows is what is kept.
     callback opacity-released();
-    callback shortcut-edited(string, string);
+    callback shortcut-record(string);
     callback shortcuts-reset();
     callback import-electron();
     callback audio-test();

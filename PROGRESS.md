@@ -1166,8 +1166,9 @@ unit tests, so the fixture was written from them.
   working, done and error states and the Undo and Remove behind them, the
   Attach pill beside the chat input with its removable chips, and the file
   list itself, which is a sheet over the window and never a native dialog,
-  because the stealth guard says the app shows no native windows. The run
-  of `2c0d32e` (51263912870) was green in every job.
+  because the stealth guard says the app shows no native windows. Its run
+  (51263912870) failed at the Rust lints on a borrow mistake; the fix
+  `254f1c1` then ran green in every job (51267159700).
 
 ## The two executables and the close of the port (milestone 5)
 
@@ -1208,6 +1209,20 @@ release*.
   the Electron app's greys, 16px cards, the 20px window radius and its
   font. The setup screens are still dark where the Electron app's are
   light; that is the next pass.
+- **The tester's screenshots, and the fixes they called for.** The window
+  could be left with a taskbar button and as a black box in a screenshot:
+  the tool-window style had been set once, without the frame change the
+  shell needs to re-read it. It is now set before every show and checked
+  every second, it is read back, and the startup log says when the window
+  was dressed; Hide still puts the window away entirely. The screens
+  around the call were rebuilt from the photographs: compact history
+  rows and a transcript that separates interviewer, you and the answers,
+  a file picker that opens in Downloads with the usual folders and the
+  drives at its top and lists only readable files, shortcuts recorded
+  from the keyboard instead of typed, the Electron-import button gone
+  from Settings (the first run already read that store), the CloakIQ
+  logo in the header, and the home and setup screens tightened so nothing
+  floats in dead space.
 
 The release itself — tagging `v4.1.0` and publishing the draft release
 text — is left to the maintainer: everything the tag needs is built and

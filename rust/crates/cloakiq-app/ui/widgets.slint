@@ -28,6 +28,7 @@ export component Pill inherits Rectangle {
             text: root.text;
             font-size: 12px;
             font-weight: 600;
+            overflow: TextOverflow.elide;
             color: root.primary ? Theme.on-accent : root.danger ? Theme.bad : root.active ? Theme.text : Theme.text-dim;
             vertical-alignment: center;
             horizontal-alignment: center;
@@ -170,7 +171,7 @@ export component FieldRow inherits VerticalLayout {
     spacing: 4px;
     Text {
         text: root.label;
-        font-size: 11px;
+        font-size: 12px;
         color: Theme.text-dim;
     }
     if (root.multiline) : Rectangle {
@@ -244,30 +245,31 @@ export component KeyRowView inherits VerticalLayout {
     }
 }
 
-// One shortcut: what it does, and the keys it is bound to. The new binding
-// is registered when the user presses Enter.
+// One shortcut: what it does, and the keys it is bound to. Clicking the
+// keys listens for the next combination (Esc cancels); the app records
+// it, checks it, and registers it.
 export component ShortcutRowView inherits HorizontalLayout {
     in property <string> id;
     in property <string> label;
     in property <bool> taken;
-    in-out property <string> value;
+    in property <string> value;
+    property <bool> recording: root.id != "" && Ui.recording-shortcut == root.id;
     spacing: 8px;
     Text {
         text: root.label;
         font-size: 12px;
         color: Theme.text;
         vertical-alignment: center;
-        width: 150px;
+        horizontal-stretch: 1;
         wrap: TextWrap.word-wrap;
     }
-    Input {
-        horizontal-stretch: 1;
-        hint: "CommandOrControl+Alt+E";
-        value <=> root.value;
-        accepted(text) => { Ui.shortcut-edited(root.id, text); }
+    Pill {
+        text: root.recording ? "Press the new keys... Esc cancels" : root.value;
+        primary: root.recording;
+        clicked => { Ui.shortcut-record(root.id); }
     }
     Text {
-        text: root.taken ? "not active" : "";
+        text: root.taken && !root.recording ? "not active" : "";
         font-size: 11px;
         color: Theme.bad;
         vertical-alignment: center;

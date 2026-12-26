@@ -7,8 +7,9 @@ name: Branch build
 #
 # Both artifacts are uploaded as workflow artifacts:
 # cloakiq-windows-installer → CloakIQ-<version>-setup.exe, and
-# cloakiq-windows-installer-rust → CloakIQ-<version>-rust-win-x64.zip with
-# cloakiq-app.exe and cloakiq.exe. Nothing is tagged, released or pushed.
+# cloakiq-windows-installer-rust → CloakIQ-<version>-rust-setup.exe (the
+# Rust installer) and CloakIQ-<version>-rust-win-x64.zip with cloakiq-app.exe
+# and cloakiq.exe. Nothing is tagged, released or pushed.
 
 on:
   push:
@@ -230,9 +231,24 @@ jobs:
           Compress-Archive -Path "$dir\cloakiq-app.exe", "$dir\cloakiq.exe", "$dir\README.md" -DestinationPath "$dir\CloakIQ-$version-rust-win-x64.zip"
           Get-ChildItem $dir | Select-Object Name, Length | Format-Table -AutoSize
 
+      # The installed form of the same build: Inno Setup registers the app
+      # under Settings → Apps with a Start-menu shortcut and an uninstaller,
+      # which the bare zip never does.
+      - name: Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" rust\installer\cloakiq-rust.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist-rust | Select-Object Name, Length | Format-Table -AutoSize
+
       - name: Upload the build
         uses: actions/upload-artifact@v4
         with:
           name: cloakiq-windows-installer-rust
-          path: dist-rust/*.zip
+          path: dist-rust/*
           if-no-files-found: error

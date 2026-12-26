@@ -241,16 +241,34 @@ jobs:
           Compress-Archive -Path "$dir\cloakiq-app.exe", "$dir\cloakiq.exe", "$dir\README.md" -DestinationPath "$dir\CloakIQ-$version-rust-win-x64.zip"
           Get-ChildItem $dir | Select-Object Name, Length | Format-Table -AutoSize
 
+      # The installed form of the same build (the .iss the branch workflow
+      # uses): registered under Settings → Apps, with a Start-menu shortcut
+      # and an uninstaller.
+      - name: Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" rust\installer\cloakiq-rust.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist-rust | Select-Object Name, Length | Format-Table -AutoSize
+
       - name: Upload the build
         uses: actions/upload-artifact@v4
         with:
           name: cloakiq-windows-installer-rust
-          path: dist-rust/*.zip
+          path: dist-rust/*
           if-no-files-found: error
 
-      # The tag's release gains the Rust zip next to the Electron installer.
+      # The tag's release gains the Rust installer and zip next to the
+      # Electron installer.
       - name: Publish the Rust build
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist-rust/*.zip
+          files: |
+            dist-rust/*.zip
+            dist-rust/*-setup.exe

@@ -1223,6 +1223,12 @@ release*.
   from Settings (the first run already read that store), the CloakIQ
   logo in the header, and the home and setup screens tightened so nothing
   floats in dead space.
+- **An installer for the Rust build.** The portable zip was invisible to
+  Windows — not under Settings → Apps, not in the Start menu — because a
+  zip registers nothing. `rust/installer/cloakiq-rust.iss` (Inno Setup, built
+  by both workflows beside the zip) installs per-user with a Start-menu
+  shortcut, the app's icon and a real uninstaller entry, so the Rust app
+  shows up in Installed apps like the Electron one does.
 
 The release itself — tagging `v4.1.0` and publishing the draft release
 text — is left to the maintainer: everything the tag needs is built and

@@ -12,6 +12,11 @@
   behind Windows Data Protection, offers to read the Electron app's store
   on first run if it is there, and each app stands alone: installing only
   one of them gives the whole product.
+- **The Rust app has an installer now.** `CloakIQ-<version>-rust-setup.exe`
+  installs it properly — an entry under *Settings → Apps → Installed apps*
+  with an uninstaller, a Start-menu shortcut you can search for, and its
+  icon — instead of the portable zip, which Windows does not list anywhere.
+  The zip stays for anyone who prefers to run it unpacked.
 - **Your resume fills the profile.** The setup screen's card reads a PDF,
   Word or text file — or a photo of one — on your device with your own AI
   key and writes what it finds into the profile form; only the provider

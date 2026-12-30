@@ -5,6 +5,9 @@ import { NvidiaProvider } from "./nvidia";
 import { OpenAIProvider } from "./openai";
 import { AnthropicProvider } from "./anthropic";
 import { GrokProvider } from "./grok";
+import { RequestyProvider } from "./requesty";
+import { CohereProvider } from "./cohere";
+import { HuggingFaceProvider } from "./huggingface";
 import type { AIProvider, AIRequestOptions, ProviderName } from "./types";
 import { isRateLimitError, apiErrorStatus } from "./types";
 import { failureFingerprint, isStickyStatus, isUnhealthy, markUnhealthy } from "./health";
@@ -18,6 +21,9 @@ const providers: Record<ProviderName, AIProvider> = {
   gemini:      new GeminiProvider(),
   openrouter:  new OpenRouterProvider(),
   nvidia:      new NvidiaProvider(),
+  requesty:   new RequestyProvider(),
+  cohere:      new CohereProvider(),
+  huggingface: new HuggingFaceProvider(),
   openai:      new OpenAIProvider(),
   anthropic:   new AnthropicProvider(),
   grok:        new GrokProvider(),
@@ -38,14 +44,15 @@ export function getAllProviders(): Record<ProviderName, AIProvider> {
 // Fixed preference order for auto-fallback — free/generous-tier providers
 // first, since that's who most users have configured and who's most likely
 // to actually be hit for quota.
-const FALLBACK_ORDER: ProviderName[] = ["gemini", "groq", "openrouter", "nvidia", "openai", "anthropic", "grok"];
-// Groq and NVIDIA have no vision-capable model — both already degrade
-// gracefully (see groq.ts/nvidia.ts) rather than erroring, but falling back
+const FALLBACK_ORDER: ProviderName[] = ["gemini", "groq", "openrouter", "nvidia", "requesty", "cohere", "huggingface", "openai", "anthropic", "grok"];
+// Groq, NVIDIA, Requesty, Cohere and Hugging Face have no vision-capable model in our
+// catalogs — all five already degrade gracefully (see groq.ts, nvidia.ts,
+// requesty.ts, cohere.ts, huggingface.ts) rather than erroring, but falling back
 // to a screenshot-blind provider for a Screen Analysis answer is a worse
 // answer than falling back to one that can actually see the image. For a
 // request that carries an image, every provider that CAN see it is tried
 // before any that cannot.
-const VISION_INCAPABLE: ReadonlySet<ProviderName> = new Set(["groq", "nvidia"]);
+const VISION_INCAPABLE: ReadonlySet<ProviderName> = new Set(["groq", "nvidia", "requesty", "cohere", "huggingface"]);
 
 /** Which provider and model a request was actually handed to. */
 export interface AttemptInfo {
@@ -98,7 +105,18 @@ export function describeFailure(event: FallbackEvent): string {
   const label = event.from.charAt(0).toUpperCase() + event.from.slice(1);
   if (event.reason === "quota") return `${label} hit a rate limit`;
   if (event.status === 0) return `${label} could not be reached`;
-  if (event.status) return `${label} error ${event.status}`;
+  if (event.status) {
+    const base = `${label} error ${event.status}`;
+    // 402 (out of credits), 403 (the key or its project is refused) and
+    // 410 (the model has retired) are the failures the user has to act
+    // on, and the provider's own words are the only clue which act:
+    // Hugging Face's empty credit balance, Google's free-tier refusal,
+    // NVIDIA's end-of-life date. Show them; every other status stays short.
+    if ((event.status === 402 || event.status === 403 || event.status === 410) && event.message) {
+      return `${base} — ${oneLine(event.message)}`;
+    }
+    return base;
+  }
   return `${label} failed`;
 }
 
@@ -108,9 +126,10 @@ export function describeFailure(event: FallbackEvent): string {
  *
  * A different provider answers in exactly two situations:
  *
- * 1. VISION RESCUE — Groq and NVIDIA have no vision-capable model at all.
+ * 1. VISION RESCUE — Groq, NVIDIA, Requesty, Cohere and Hugging Face have no
+ *    vision-capable model at all.
  *    Asking one of them to look at a screenshot isn't an error it can fail
- *    loudly on: both providers quietly tell the model "you can't see images,"
+ *    loudly on: each of them quietly tells the model "you can't see images,"
  *    and the model dutifully answers "I can't view the screenshot, please
  *    describe it" — a real, successfully-streamed response that no catch-based
  *    retry ever triggers on, since nothing threw. When the request carries an
@@ -521,6 +540,9 @@ const WARM_HOSTS: Record<ProviderName, string> = {
   anthropic:  "https://api.anthropic.com/",
   openrouter: "https://openrouter.ai/",
   nvidia:     "https://integrate.api.nvidia.com/",
+  requesty:  "https://router.requesty.ai/",
+  cohere:     "https://api.cohere.ai/",
+  huggingface: "https://router.huggingface.co/",
   grok:       "https://api.x.ai/",
 };
 

@@ -1,4 +1,4 @@
-export type ProviderName = "groq" | "gemini" | "openrouter" | "nvidia" | "openai" | "anthropic" | "grok";
+export type ProviderName = "groq" | "gemini" | "openrouter" | "nvidia" | "requesty" | "cohere" | "huggingface" | "openai" | "anthropic" | "grok";
 
 export interface AIMessage {
   role: "user" | "assistant";

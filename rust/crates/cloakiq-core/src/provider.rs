@@ -264,6 +264,9 @@ pub fn stream_answer(
         Provider::OpenRouter => openrouter(http, request, cancel, on_text),
         Provider::Grok => grok(http, request, cancel, on_text),
         Provider::Nvidia => nvidia(http, request, cancel, on_text),
+        Provider::Requesty => requesty(http, request, cancel, on_text),
+        Provider::Cohere => cohere(http, request, cancel, on_text),
+        Provider::HuggingFace => hugging_face(http, request, cancel, on_text),
         Provider::Anthropic => anthropic(http, request, cancel, on_text),
     }
 }
@@ -1125,6 +1128,62 @@ fn nvidia(
     cancel: &Cancel,
     on_text: &mut dyn FnMut(&str) -> bool,
 ) -> Result<(), ProviderError> {
+    proxied_openai(http, request, cancel, on_text, NVIDIA_URL, "NVIDIA")
+}
+
+/// The address the Electron app's Requesty proxy posts to.
+pub const REQUESTY_URL: &str = "https://router.requesty.ai/v1/chat/completions";
+
+fn requesty(
+    http: &dyn Http,
+    request: &AnswerRequest,
+    cancel: &Cancel,
+    on_text: &mut dyn FnMut(&str) -> bool,
+) -> Result<(), ProviderError> {
+    proxied_openai(http, request, cancel, on_text, REQUESTY_URL, "Requesty")
+}
+
+/// The address the Electron app's Cohere proxy posts to.
+pub const COHERE_URL: &str = "https://api.cohere.ai/compatibility/v1/chat/completions";
+
+fn cohere(
+    http: &dyn Http,
+    request: &AnswerRequest,
+    cancel: &Cancel,
+    on_text: &mut dyn FnMut(&str) -> bool,
+) -> Result<(), ProviderError> {
+    proxied_openai(http, request, cancel, on_text, COHERE_URL, "Cohere")
+}
+
+/// The address the Electron app's Hugging Face proxy posts to.
+pub const HUGGINGFACE_URL: &str = "https://router.huggingface.co/v1/chat/completions";
+
+fn hugging_face(
+    http: &dyn Http,
+    request: &AnswerRequest,
+    cancel: &Cancel,
+    on_text: &mut dyn FnMut(&str) -> bool,
+) -> Result<(), ProviderError> {
+    proxied_openai(
+        http,
+        request,
+        cancel,
+        on_text,
+        HUGGINGFACE_URL,
+        "Hugging Face",
+    )
+}
+
+/// An OpenAI-shaped provider reached through the Electron main-process
+/// proxy: one whole-body answer, never streamed.
+fn proxied_openai(
+    http: &dyn Http,
+    request: &AnswerRequest,
+    cancel: &Cancel,
+    on_text: &mut dyn FnMut(&str) -> bool,
+    url: &str,
+    label: &str,
+) -> Result<(), ProviderError> {
     let prompt = if request.has_image() {
         format!("{NVIDIA_NOTE}\n\n{}", request.prompt)
     } else {
@@ -1145,22 +1204,22 @@ fn nvidia(
     ]);
     let mut response = send(
         http,
-        NVIDIA_URL,
+        url,
         vec![
             header("Content-Type", "application/json"),
             header("Authorization", &format!("Bearer {}", request.key())),
         ],
         body.to_json().into_bytes(),
         cancel,
-        "NVIDIA",
+        label,
     )?;
     let status = response.status();
     // The proxy hands the whole body over at once: a failure while it is
     // read is a failure of the request.
-    let data = read_all(response.as_mut()).map_err(|error| transport_error(error, "NVIDIA"))?;
+    let data = read_all(response.as_mut()).map_err(|error| transport_error(error, label))?;
     if !is_ok(status) {
         return Err(ProviderError {
-            message: extract_api_error_message(&data, "NVIDIA", status),
+            message: extract_api_error_message(&data, label, status),
             status: Some(status),
             aborted: false,
         });
@@ -1185,7 +1244,9 @@ fn nvidia(
                 Err(ProviderError::aborted())
             }
         }
-        _ => Err(ProviderError::plain("No content in NVIDIA response")),
+        _ => Err(ProviderError::plain(&format!(
+            "No content in {label} response"
+        ))),
     }
 }
 

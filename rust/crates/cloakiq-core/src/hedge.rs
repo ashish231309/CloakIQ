@@ -908,6 +908,9 @@ mod tests {
             "https://api.openai.com/v1/chat/completions",
             provider::ANTHROPIC_URL,
             "https://api.x.ai/v1/chat/completions",
+            provider::REQUESTY_URL,
+            provider::COHERE_URL,
+            provider::HUGGINGFACE_URL,
         ]
         .into_iter()
         .map(|url| (url, vec![Script::fails("boom")]))
@@ -935,7 +938,7 @@ mod tests {
             other => panic!("every provider failed, got {other:?}"),
         }
         assert!(seen.chunks.is_empty());
-        assert_eq!(http.sent().len(), 7);
+        assert_eq!(http.sent().len(), 10);
     }
 
     #[test]

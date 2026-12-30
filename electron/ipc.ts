@@ -253,6 +253,149 @@ export function registerIpcHandlers(): void {
             resolve({ ok: false, status: res.statusCode, data });
           }
         });
+
+  // Requesty API proxy - bypass CORS (same shape as the NVIDIA proxy above)
+  ipcMain.handle("cloakiq:requesty-api-call", async (_event, { apiKey, body }: { apiKey: string; body: any }) => {
+    return new Promise((resolve, reject) => {
+      const postData = JSON.stringify(body);
+      const options = {
+        hostname: "router.requesty.ai",
+        port: 443,
+        path: "/v1/chat/completions",
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${apiKey}`,
+          "Content-Length": Buffer.byteLength(postData),
+        },
+      };
+
+      const req = https.request(options, (res) => {
+        let data = "";
+        res.on("data", (chunk) => { data += chunk; });
+        res.on("end", () => {
+          if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+            resolve({ ok: true, status: res.statusCode, data });
+          } else {
+            resolve({ ok: false, status: res.statusCode, data });
+          }
+        });
+      });
+
+      req.on("error", (error) => {
+        reject(error);
+      });
+      req.setTimeout(30000, () => req.destroy(new Error("Requesty request timed out after 30s")));
+
+      req.write(postData);
+      req.end();
+    });
+  });
+
+
+  // Hugging Face API proxy - bypass CORS (same shape as the NVIDIA proxy above)
+  ipcMain.handle("cloakiq:huggingface-api-call", async (_event, { apiKey, body }: { apiKey: string; body: any }) => {
+    return new Promise((resolve, reject) => {
+      const postData = JSON.stringify(body);
+      const options = {
+        hostname: "router.huggingface.co",
+        port: 443,
+        path: "/v1/chat/completions",
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${apiKey}`,
+          "Content-Length": Buffer.byteLength(postData),
+        },
+      };
+
+      const req = https.request(options, (res) => {
+        let data = "";
+        res.on("data", (chunk) => { data += chunk; });
+        res.on("end", () => {
+          if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+            resolve({ ok: true, status: res.statusCode, data });
+          } else {
+            resolve({ ok: false, status: res.statusCode, data });
+          }
+        });
+      });
+
+      req.on("error", (error) => {
+        reject(error);
+      });
+      req.setTimeout(30000, () => req.destroy(new Error("Hugging Face request timed out after 30s")));
+
+      req.write(postData);
+      req.end();
+    });
+  });
+
+  // Hugging Face key test \u2014 a models listing, no inference credits spent (like NVIDIA's test above)
+  ipcMain.handle("cloakiq:huggingface-test-key", async (_event, { apiKey }: { apiKey: string }) => {
+    return new Promise((resolve, reject) => {
+      const options = {
+        hostname: "router.huggingface.co",
+        port: 443,
+        path: "/v1/models",
+        method: "GET",
+        headers: { "Authorization": `Bearer ${apiKey}` },
+      };
+
+      const req = https.request(options, (res) => {
+        let data = "";
+        res.on("data", (chunk) => { data += chunk; });
+        res.on("end", () => {
+          if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+            resolve({ ok: true, status: res.statusCode, data });
+          } else {
+            resolve({ ok: false, status: res.statusCode, data });
+          }
+        });
+      });
+
+      req.on("error", (error) => reject(error));
+      req.setTimeout(15000, () => req.destroy(new Error("Hugging Face key test timed out after 15s")));
+      req.end();
+    });
+  });
+  // Cohere API proxy - bypass CORS (same shape as the NVIDIA proxy above)
+  ipcMain.handle("cloakiq:cohere-api-call", async (_event, { apiKey, body }: { apiKey: string; body: any }) => {
+    return new Promise((resolve, reject) => {
+      const postData = JSON.stringify(body);
+      const options = {
+        hostname: "api.cohere.ai",
+        port: 443,
+        path: "/compatibility/v1/chat/completions",
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${apiKey}`,
+          "Content-Length": Buffer.byteLength(postData),
+        },
+      };
+
+      const req = https.request(options, (res) => {
+        let data = "";
+        res.on("data", (chunk) => { data += chunk; });
+        res.on("end", () => {
+          if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+            resolve({ ok: true, status: res.statusCode, data });
+          } else {
+            resolve({ ok: false, status: res.statusCode, data });
+          }
+        });
+      });
+
+      req.on("error", (error) => {
+        reject(error);
+      });
+      req.setTimeout(30000, () => req.destroy(new Error("Cohere request timed out after 30s")));
+
+      req.write(postData);
+      req.end();
+    });
+  });
       });
 
       req.on("error", (error) => {

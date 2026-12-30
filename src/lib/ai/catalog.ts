@@ -34,6 +34,13 @@ export const MODEL_QUALITY: Record<ProviderName, Record<string, ModelQuality>> =
   },
   // NVIDIA's three models are all standard general models.
   nvidia: {},
+  // Requesty's free models are all standard general models.
+  requesty: {},
+  cohere: {
+    "north-mini-code-1-0": 1,
+  },
+  // Hugging Face's router models are all standard general models.
+  huggingface: {},
   openai: {
     "gpt-5.6-sol": 3,
     "gpt-5.6-terra": 2,

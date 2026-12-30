@@ -380,10 +380,11 @@ pub fn failure_fingerprint(api_key: &str, model: &str) -> String {
     format!("{}\0{}", text::trim(api_key), model)
 }
 
-/// 401 and 403 (bad key, no access) and 404 (model gone) are the failures
-/// that will still be failures ten minutes from now.
+/// 401 and 403 (bad key, no access), 404 (model gone) and 410 (model
+/// retired) are the failures that will still be failures ten minutes
+/// from now.
 pub fn is_sticky_status(status: Option<u16>) -> bool {
-    matches!(status, Some(401 | 403 | 404))
+    matches!(status, Some(401 | 403 | 404 | 410))
 }
 
 /// The providers whose last failure will still be a failure ten minutes
@@ -692,7 +693,23 @@ pub fn describe_failure(event: &FallbackEvent) -> String {
         FallbackReason::Quota => format!("{label} hit a rate limit"),
         _ => match event.status {
             Some(0) => format!("{label} could not be reached"),
-            Some(status) => format!("{label} error {status}"),
+            Some(status) => {
+                let base = format!("{label} error {status}");
+                // 402 (out of credits), 403 (the key or its project is
+                // refused) and 410 (the model has retired) are the failures
+                // the user has to act on, and the provider's own words are
+                // the only clue which act: Hugging Face's empty credit
+                // balance, Google's free-tier refusal, NVIDIA's end-of-life
+                // date. Show them; every other status stays short.
+                if matches!(status, 402 | 403 | 410) {
+                    if let Some(message) = &event.message {
+                        if !message.is_empty() {
+                            return format!("{base} — {}", one_line(message));
+                        }
+                    }
+                }
+                base
+            }
             None => format!("{label} failed"),
         },
     }

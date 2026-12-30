@@ -161,12 +161,12 @@ function proxy(name) {
   };
 }
 globalThis.window = {
-  cloakiq: { nvidiaApiCall: proxy("nvidia"), anthropicApiCall: proxy("anthropic") },
+  cloakiq: { nvidiaApiCall: proxy("nvidia"), anthropicApiCall: proxy("anthropic"), requestyApiCall: proxy("requesty"), cohereApiCall: proxy("cohere"), huggingfaceApiCall: proxy("huggingface") },
 };
 
 // --- Scenarios ---------------------------------------------------------------
 const records = [];
-const ALL = ["groq", "gemini", "openrouter", "nvidia", "openai", "anthropic", "grok"];
+const ALL = ["groq", "gemini", "openrouter", "nvidia", "requesty", "cohere", "huggingface", "openai", "anthropic", "grok"];
 const keysOf = (names) => Object.fromEntries(names.map((name) => [name, `k-${name}`]));
 const ALL_KEYS = keysOf(ALL);
 
@@ -315,20 +315,28 @@ const MODELS = {
   groq: "openai/gpt-oss-120b",
   gemini: "gemini-3.6-flash",
   openrouter: "openrouter/auto",
-  nvidia: "openai/gpt-oss-20b",
+  nvidia: "z-ai/glm-5.3-flash",
+  requesty: "nvidia/nemotron-3-ultra-550b-a55b",
+  cohere: "command-a-plus-05-2026",
+  huggingface: "zai-org/GLM-5.3-Flash",
   openai: "gpt-5.6-sol",
   anthropic: "claude-sonnet-5",
   grok: "grok-4.6",
 };
+const isProxy = (p) => p === "nvidia" || p === "anthropic" || p === "requesty" || p === "cohere" || p === "huggingface";
+
 const NON_STREAM_BODIES = {
   nvidia: JSON.stringify({ choices: [{ message: { content: "Hello — 日本語 🎯" } }] }),
+  requesty: JSON.stringify({ choices: [{ message: { content: "Hello — 日本語 🎯" } }] }),
+  cohere: JSON.stringify({ choices: [{ message: { content: "Hello — 日本語 🎯" } }] }),
+  huggingface: JSON.stringify({ choices: [{ message: { content: "Hello — 日本語 🎯" } }] }),
   anthropic: JSON.stringify({ content: [{ type: "text", text: "Hello — 日本語 🎯" }] }),
 };
 
 for (const p of ALL) {
   const model = MODELS[p];
   const keys = { [p]: `k-${p}` };
-  const streaming = p !== "nvidia" && p !== "anthropic";
+  const streaming = !isProxy(p);
   const body = !streaming ? NON_STREAM_BODIES[p] : p === "gemini" ? GEMINI_BODY : STREAM_BODY;
 
   await run({
@@ -353,7 +361,7 @@ for (const p of ALL) {
     primary: p,
     model: `  ${model.replace("/", " / ")}\t`,
     keys,
-    responses: [ok(body)],
+    responses: [ok(body, streaming ? { cuts: oddCuts(body) } : {})],
   });
 
   // What the provider says when it refuses.
@@ -538,7 +546,7 @@ for (const p of ALL) {
       model,
       keys,
       image,
-      responses: [ok(body)],
+      responses: [ok(body, streaming ? { cuts: oddCuts(body) } : {})],
     });
   }
   await run({
@@ -548,7 +556,7 @@ for (const p of ALL) {
     keys,
     image: "data:image/webp;base64,UklGRg==",
     mimeType: "image/webp",
-    responses: [ok(body)],
+    responses: [ok(body, streaming ? { cuts: oddCuts(body) } : {})],
   });
 }
 
@@ -843,11 +851,10 @@ for (const p of ["nvidia", "anthropic"]) {
 }
 
 // --- The chain ---------------------------------------------------------------
-const isProxy = (p) => p === "nvidia" || p === "anthropic";
 const answer = (p, text) =>
   p === "gemini"
     ? ok(sse([geminiChunk(text)]))
-    : p === "nvidia"
+    : isProxy(p) && p !== "anthropic"
       ? ok(JSON.stringify({ choices: [{ message: { content: text } }] }))
       : p === "anthropic"
         ? ok(JSON.stringify({ content: [{ type: "text", text }] }))

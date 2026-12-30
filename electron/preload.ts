@@ -149,6 +149,16 @@ contextBridge.exposeInMainWorld("cloakiq", {
   anthropicApiCall: (apiKey: string, body: any): Promise<{ ok: boolean; status: number; data: string }> =>
     ipcRenderer.invoke("cloakiq:anthropic-api-call", { apiKey, body }),
 
+  // Requesty / Cohere API proxies (same CORS bypass as NVIDIA above)
+  requestyApiCall: (apiKey: string, body: any): Promise<{ ok: boolean; status: number; data: string }> =>
+    ipcRenderer.invoke("cloakiq:requesty-api-call", { apiKey, body }),
+  cohereApiCall: (apiKey: string, body: any): Promise<{ ok: boolean; status: number; data: string }> =>
+    ipcRenderer.invoke("cloakiq:cohere-api-call", { apiKey, body }),
+  huggingfaceApiCall: (apiKey: string, body: any): Promise<{ ok: boolean; status: number; data: string }> =>
+    ipcRenderer.invoke("cloakiq:huggingface-api-call", { apiKey, body }),
+  huggingfaceTestKey: (apiKey: string): Promise<{ ok: boolean; status: number; data: string }> =>
+    ipcRenderer.invoke("cloakiq:huggingface-test-key", { apiKey }),
+
   // Keyboard shortcuts
   getShortcuts: (): Promise<Record<string, string>> => ipcRenderer.invoke("cloakiq:get-shortcuts"),
   updateShortcuts: (bindings: Record<string, string>): Promise<{ ok: boolean; failed: string[] }> =>

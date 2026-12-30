@@ -58,6 +58,9 @@ await build({
       'export { MODEL_QUALITY } from "./src/lib/ai/catalog";',
       'export { OPENROUTER_FREE_MODELS } from "./src/lib/ai/openrouter";',
       'export { NVIDIA_MODELS } from "./src/lib/ai/nvidia";',
+      'export { REQUESTY_MODELS } from "./src/lib/ai/requesty";',
+      'export { COHERE_MODELS } from "./src/lib/ai/cohere";',
+      'export { HUGGINGFACE_MODELS } from "./src/lib/ai/huggingface";',
       'export { MAX_MODELS } from "./src/lib/ai/measure";',
     ].join("\n"),
     resolveDir: root,
@@ -106,6 +109,9 @@ const {
   MODEL_QUALITY,
   OPENROUTER_FREE_MODELS,
   NVIDIA_MODELS,
+  REQUESTY_MODELS,
+  COHERE_MODELS,
+  HUGGINGFACE_MODELS,
   UNHEALTHY_WINDOW_MS,
   FAST_MAX_MS,
   BALANCED_MAX_MS,
@@ -115,7 +121,7 @@ const {
 // The rules read the clock; the fixture has one instant.
 Date.now = () => NOW;
 
-const ALL = ["groq", "gemini", "openrouter", "nvidia", "openai", "anthropic", "grok"];
+const ALL = ["groq", "gemini", "openrouter", "nvidia", "requesty", "cohere", "huggingface", "openai", "anthropic", "grok"];
 // Filled in by the catalog loop: the providers that cannot look at a screenshot.
 const blind = new Set();
 const modelsOf = (p) => providers[p].listModels();
@@ -125,6 +131,9 @@ const modelsOf = (p) => providers[p].listModels();
 const namedByProvider = {
   openrouter: new Map(OPENROUTER_FREE_MODELS.map((m) => [m.id, m])),
   nvidia: new Map(NVIDIA_MODELS.map((m) => [m.id, m])),
+  requesty: new Map(REQUESTY_MODELS.map((m) => [m.id, m])),
+  cohere: new Map(COHERE_MODELS.map((m) => [m.id, m])),
+  huggingface: new Map(HUGGINGFACE_MODELS.map((m) => [m.id, m])),
 };
 
 const records = [];
@@ -624,7 +633,7 @@ for (const [key, model] of fingerprintCases) {
   emit({ k: "fingerprint", key, model, out: failureFingerprint(key, model) });
 }
 
-const statuses = [401, 403, 404, 429, 500, 502, 503, 0, 200, 400, 401.5, null, undefined, "401"];
+const statuses = [401, 403, 404, 410, 429, 500, 502, 503, 0, 200, 400, 401.5, null, undefined, "401"];
 emit({ k: "sticky", statuses, out: statuses.map((status) => isStickyStatus(status)) });
 
 const healthSteps = [
@@ -687,10 +696,26 @@ for (const steps of healthSteps) {
 // --- Notices and the error every provider failing leaves behind ------------
 for (const from of ALL) {
   for (const reason of ["vision", "quota", "error"]) {
-    for (const status of [undefined, null, 0, 401, 403, 404, 429, 500, 503]) {
+    for (const status of [undefined, null, 0, 401, 402, 403, 404, 410, 429, 500, 503]) {
       const event = { from, to: "gemini", reason };
       if (status !== undefined) event.status = status;
-      emit({ k: "describe", from, to: "gemini", reason, status, out: describeFailure(event) });
+      // 402, 403 and 410 are the failures whose provider wording is
+      // shown; the 500 case carries a message too, to prove it stays
+      // hidden there.
+      const message =
+        status === 402
+          ? "Payment required: this Hugging Face account has no inference credits left. Buy credits or upgrade to continue."
+          : status === 403
+          ? "The Gemini API free tier is not available for this project. To continue, please verify your project and enable billing."
+          : status === 410
+            ? "deepseek-ai/deepseek-v4.1-flash has reached its end of life on 2026-11-16T08:00:00Z and is no longer available. Please switch to a non-deprecated model."
+            : status === 500
+              ? "Internal error. Please try again later."
+              : undefined;
+      if (message !== undefined) event.message = message;
+      const record = { k: "describe", from, to: "gemini", reason, status, out: describeFailure(event) };
+      if (message !== undefined) record.message = message;
+      emit(record);
     }
   }
 }

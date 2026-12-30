@@ -1287,6 +1287,38 @@ release*.
   on both Groq and NVIDIA. Gates: rustfmt, workspace tests (536),
   clippy `-D warnings`; `npm test` (193), typecheck, fixtures current.
 
+- **Retest of the last build: NVIDIA 410, Gemini 403 — and three new
+  providers (Requesty, Cohere, Hugging Face).** NVIDIA's shipped default
+  `openai/gpt-oss-20b` was retired 2026-11-18: the catalog swaps it for
+  `google/gemma-4-31b-it`, 410 joins the sticky statuses (401/403/404/410)
+  in `health.ts`/`ai.rs`, and 402/403/410 now surface the provider's own
+  message in notices and key-test results (both apps) — a Gemini 403 is a
+  project-level refusal (free-tier verification, billing, leaked key)
+  that Google's wording alone distinguishes, and the old Gemini key test
+  truncated any message over 25 characters to "Invalid Gemini Key"; the
+  full message is shown now. New providers, both apps: **Requesty**
+  (`router.requesty.ai/v1`, email signup, no card, 200 free requests/day
+  over 12 $0 models; catalog: nemotron-3-ultra-550b, nemotron-3-super-120b,
+  nemotron-3.5-lightning-30b, gemma-4-31b-it — a SambaNova-shaped first
+  draft was renamed because the maintainer verified SambaNova itself asks
+  for a card), **Cohere** (`api.cohere.ai/compatibility/v1`, trial key:
+  1,000 calls/month, no card; catalog: command-a-plus-05-2026,
+  command-a-03-2025, north-mini-code-1-0), and **Hugging Face**
+  (`router.huggingface.co/v1`, OpenAI-compatible; free accounts carry NO
+  inference credits — calls 402 until credits are bought, PRO $9/mo
+  includes $2 — so it is badged CREDITS and its key test is the models
+  listing, which spends nothing; catalog: GLM-5.3-Flash,
+  DeepSeek-V4-Flash-0731, Qwen3.8-27B, gpt-oss-120b). AMD Radeon Cloud
+  was wired and then removed: the maintainer checked first-hand that it
+  does not work. The chain is now gemini, groq, openrouter, nvidia,
+  requesty, cohere, huggingface, openai, anthropic, grok; the three new
+  ones are text-only v1. Fixture generators updated per provider (the
+  stream generator's generic SSE body is not valid for non-streaming
+  providers — they take whole-JSON bodies) and the hedge suite's scripted
+  routes extended to the new URLs; the vision enumeration test and the
+  Gemini full-message unit test updated. Gates: rustfmt, workspace tests
+  (536), clippy; `npm test`, typecheck, fixtures current.
+
 
 The release itself — tagging `v4.1.0` and publishing the draft release
 text — is left to the maintainer: everything the tag needs is built and

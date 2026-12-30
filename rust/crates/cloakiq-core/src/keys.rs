@@ -1,7 +1,7 @@
 //! Testing an API key.
 //!
-//! Ported from `testApiKey` in `src/pages/ApiSetupPage.tsx`, with the two
-//! tests that the Electron app sends through its main process (NVIDIA and
+//! Ported from `testApiKey` in `src/pages/ApiSetupPage.tsx`, with the five
+//! tests that the Electron app sends through its main process (NVIDIA, Requesty, Cohere, Hugging Face and
 //! Anthropic, which a browser may not call directly) made directly, as the
 //! proxies in `electron/ipc.ts` make them.
 //!
@@ -27,6 +27,12 @@ pub const TIMEOUT: Duration = Duration::from_secs(10);
 pub const NVIDIA_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long the Anthropic test may take.
 pub const ANTHROPIC_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long the Requesty test may take: its Electron proxy's limit.
+pub const REQUESTY_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long the Cohere test may take: its Electron proxy's limit.
+pub const COHERE_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long the Hugging Face listing test may take (its proxy's limit).
+pub const HUGGINGFACE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Where the speech key is tried.
 pub const DEEPGRAM_URL: &str = "https://api.deepgram.com/v1/listen?model=nova-2";
@@ -39,15 +45,22 @@ pub const NVIDIA_MODELS_URL: &str = "https://integrate.api.nvidia.com/v1/models"
 pub const OPENAI_URL: &str = "https://api.openai.com/v1/chat/completions";
 pub const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1/messages";
 pub const GROK_URL: &str = "https://api.x.ai/v1/chat/completions";
+pub const REQUESTY_URL: &str = "https://router.requesty.ai/v1/chat/completions";
+pub const COHERE_URL: &str = "https://api.cohere.ai/compatibility/v1/chat/completions";
+/// Where a Hugging Face token is tried: the router's model listing,
+/// which needs no inference credits (a free account has none).
+pub const HUGGINGFACE_MODELS_URL: &str = "https://router.huggingface.co/v1/models";
 
 /// The model each provider is asked when the user has not chosen one.
 /// Gemini is not in it: its key is tried with a models listing, which
 /// needs no model at all.
-const DEFAULT_MODELS: [(&str, &str); 4] = [
+const DEFAULT_MODELS: [(&str, &str); 6] = [
     ("groq", "openai/gpt-oss-120b"),
     ("openai", "gpt-4o"),
     ("anthropic", "claude-haiku-4-5-20251001"),
     ("grok", "grok-4.6"),
+    ("requesty", "nvidia/nemotron-3-ultra-550b-a55b"),
+    ("cohere", "command-a-plus-05-2026"),
 ];
 
 /// A second of silence, as a WAV file: what the speech key is tried with.
@@ -98,12 +111,15 @@ pub enum KeyTarget {
 
 impl KeyTarget {
     /// Every key, in the order the setup screen lists them.
-    pub const ALL: [KeyTarget; 8] = [
+    pub const ALL: [KeyTarget; 11] = [
         KeyTarget::Deepgram,
         KeyTarget::Ai(Provider::Groq),
         KeyTarget::Ai(Provider::Gemini),
         KeyTarget::Ai(Provider::OpenRouter),
         KeyTarget::Ai(Provider::Nvidia),
+        KeyTarget::Ai(Provider::Requesty),
+        KeyTarget::Ai(Provider::Cohere),
+        KeyTarget::Ai(Provider::HuggingFace),
         KeyTarget::Ai(Provider::OpenAi),
         KeyTarget::Ai(Provider::Anthropic),
         KeyTarget::Ai(Provider::Grok),
@@ -139,6 +155,9 @@ impl KeyTarget {
         match self {
             KeyTarget::Ai(Provider::Nvidia) => NVIDIA_TIMEOUT,
             KeyTarget::Ai(Provider::Anthropic) => ANTHROPIC_TIMEOUT,
+            KeyTarget::Ai(Provider::Requesty) => REQUESTY_TIMEOUT,
+            KeyTarget::Ai(Provider::Cohere) => COHERE_TIMEOUT,
+            KeyTarget::Ai(Provider::HuggingFace) => HUGGINGFACE_TIMEOUT,
             KeyTarget::Deepgram
             | KeyTarget::Ai(Provider::Groq)
             | KeyTarget::Ai(Provider::Gemini)
@@ -148,19 +167,22 @@ impl KeyTarget {
         }
     }
 
-    /// What the user is told when the test takes too long. The two tests
+    /// What the user is told when the test takes too long. The tests
     /// that go through the Electron main process say what their proxy
     /// says; the others have no message of their own in the Electron app
     /// (it shows whatever the browser says), so they say this.
     pub fn timed_out(self) -> String {
         let what = match self {
-            KeyTarget::Ai(Provider::Anthropic) => "request",
+            KeyTarget::Ai(Provider::Anthropic)
+            | KeyTarget::Ai(Provider::Requesty)
+            | KeyTarget::Ai(Provider::Cohere) => "request",
             KeyTarget::Deepgram
             | KeyTarget::Ai(Provider::Groq)
             | KeyTarget::Ai(Provider::Gemini)
             | KeyTarget::Ai(Provider::OpenRouter)
             | KeyTarget::Ai(Provider::Nvidia)
             | KeyTarget::Ai(Provider::OpenAi)
+            | KeyTarget::Ai(Provider::HuggingFace)
             | KeyTarget::Ai(Provider::Grok) => "key test",
         };
         format!(
@@ -317,6 +339,13 @@ fn request(target: KeyTarget, key: &str, model: Option<&str>, cancel: &Cancel) -
             body: Vec::new(),
             cancel: cancel.clone(),
         },
+        KeyTarget::Ai(Provider::HuggingFace) => HttpRequest {
+            method: "GET",
+            url: HUGGINGFACE_MODELS_URL.to_string(),
+            headers: vec![bearer()],
+            body: Vec::new(),
+            cancel: cancel.clone(),
+        },
         KeyTarget::Ai(Provider::OpenAi) => chat(OPENAI_URL, "openai"),
         KeyTarget::Ai(Provider::Anthropic) => HttpRequest {
             method: "POST",
@@ -336,6 +365,8 @@ fn request(target: KeyTarget, key: &str, model: Option<&str>, cancel: &Cancel) -
             cancel: cancel.clone(),
         },
         KeyTarget::Ai(Provider::Grok) => chat(GROK_URL, "grok"),
+        KeyTarget::Ai(Provider::Requesty) => chat(REQUESTY_URL, "requesty"),
+        KeyTarget::Ai(Provider::Cohere) => chat(COHERE_URL, "cohere"),
     }
 }
 
@@ -367,13 +398,10 @@ fn judge(target: KeyTarget, status: u16, body: &str) -> KeyTest {
                 Some(message) if truthy(message) => display(message),
                 _ => format!("Invalid Key (HTTP {status})"),
             };
-            // A long message is the provider's own wording of a refusal,
-            // which says nothing the user needs: it is replaced.
-            if text::utf16_len(&message) > 25 {
-                KeyTest::invalid("Invalid Gemini Key")
-            } else {
-                KeyTest::invalid(&message)
-            }
+            // Google's own words, however long: a free-tier refusal looks
+            // nothing like a bad key, and replacing it with "Invalid
+            // Gemini Key" sends the user to mint keys that fail the same way.
+            KeyTest::invalid(&message)
         }
         KeyTarget::Ai(Provider::Groq) => {
             if ok {
@@ -414,6 +442,27 @@ fn judge(target: KeyTarget, status: u16, body: &str) -> KeyTest {
         KeyTarget::Ai(Provider::Grok) => {
             if ok {
                 KeyTest::valid("Grok Key Valid! ⬛")
+            } else {
+                refused()
+            }
+        }
+        KeyTarget::Ai(Provider::Requesty) => {
+            if ok {
+                KeyTest::valid("Requesty Key Valid! 🔶")
+            } else {
+                refused()
+            }
+        }
+        KeyTarget::Ai(Provider::Cohere) => {
+            if ok {
+                KeyTest::valid("Cohere Key Valid! 🔷")
+            } else {
+                refused()
+            }
+        }
+        KeyTarget::Ai(Provider::HuggingFace) => {
+            if ok {
+                KeyTest::valid("Hugging Face Key Valid! 🤗")
             } else {
                 refused()
             }
@@ -768,7 +817,7 @@ mod tests {
     }
 
     #[test]
-    fn gemini_says_what_its_error_says_when_that_is_short() {
+    fn gemini_says_what_its_error_says_however_long_it_is() {
         let gemini = |body: &str| {
             let fake = Fake::answering(400, body);
             test_api_key(&fake, "gemini", "k", None)
@@ -777,30 +826,16 @@ mod tests {
             gemini(r#"{"error":{"message":"API key not valid"}}"#),
             KeyTest::invalid("API key not valid")
         );
-        // Twenty-five characters are shown, twenty-six are not.
-        assert_eq!(
-            gemini(&format!(
-                r#"{{"error":{{"message":"{}"}}}}"#,
-                "a".repeat(25)
-            )),
-            KeyTest::invalid(&"a".repeat(25))
-        );
+        // Shown in full, however long: Google's own wording of a refusal
+        // (a free-tier refusal, say) is exactly what the user needs.
         assert_eq!(
             gemini(&format!(
                 r#"{{"error":{{"message":"{}"}}}}"#,
                 "a".repeat(26)
             )),
-            KeyTest::invalid("Invalid Gemini Key")
+            KeyTest::invalid(&"a".repeat(26))
         );
-        // The length is counted the way JavaScript counts it: an emoji is
-        // two, so thirteen of them are already too many.
         let emoji: String = "😀".repeat(13);
-        assert_eq!(emoji.chars().count(), 13);
-        assert_eq!(
-            gemini(&format!(r#"{{"error":{{"message":"{emoji}"}}}}"#)),
-            KeyTest::invalid("Invalid Gemini Key")
-        );
-        let emoji: String = "😀".repeat(12);
         assert_eq!(
             gemini(&format!(r#"{{"error":{{"message":"{emoji}"}}}}"#)),
             KeyTest::invalid(&emoji)
@@ -1026,6 +1061,8 @@ mod tests {
                 ("openai", "gpt-4o"),
                 ("anthropic", "claude-haiku-4-5-20251001"),
                 ("grok", "grok-4.6"),
+                ("requesty", "nvidia/nemotron-3-ultra-550b-a55b"),
+                ("cohere", "command-a-plus-05-2026"),
             ]
         );
     }

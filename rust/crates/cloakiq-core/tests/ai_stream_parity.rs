@@ -160,7 +160,11 @@ impl Http for Replay {
         // The two providers the Electron app calls through its main process
         // answer with the whole body at once, and a failure is a failure of
         // the call itself.
-        let proxied = request.url == provider::NVIDIA_URL || request.url == provider::ANTHROPIC_URL;
+        let proxied = request.url == provider::NVIDIA_URL
+            || request.url == provider::ANTHROPIC_URL
+            || request.url == provider::REQUESTY_URL
+            || request.url == provider::COHERE_URL
+            || request.url == provider::HUGGINGFACE_URL;
         if proxied {
             if let Some(thrown) = spec.thrown {
                 return Err(thrown.error());
@@ -244,9 +248,22 @@ fn header<'a>(request: &'a HttpRequest, name: &str) -> &'a str {
 /// body. The two proxied providers are shown with the key the proxy is
 /// given, the way the fixture records them.
 fn shown_request(request: &HttpRequest) -> String {
-    let via = if request.url == provider::NVIDIA_URL {
+    let via = if request.url == provider::NVIDIA_URL
+        || request.url == provider::REQUESTY_URL
+        || request.url == provider::COHERE_URL
+        || request.url == provider::HUGGINGFACE_URL
+    {
         return format!(
-            "nvidia {} {} {}",
+            "{} {} {} {}",
+            if request.url == provider::NVIDIA_URL {
+                "nvidia"
+            } else if request.url == provider::REQUESTY_URL {
+                "requesty"
+            } else if request.url == provider::COHERE_URL {
+                "cohere"
+            } else {
+                "huggingface"
+            },
             header(request, "Authorization"),
             header(request, "Content-Type"),
             String::from_utf8_lossy(&request.body)
@@ -279,13 +296,14 @@ fn shown_request(request: &HttpRequest) -> String {
 
 fn expected_request(record: &Value) -> String {
     match record.str_at("via") {
-        "nvidia" => {
+        "nvidia" | "requesty" | "cohere" | "huggingface" => {
+            let via = record.str_at("via");
             let key = record
                 .get("key")
                 .and_then(Value::as_str)
                 .unwrap_or("undefined");
             format!(
-                "nvidia Bearer {key} application/json {}",
+                "{via} Bearer {key} application/json {}",
                 record.str_at("body")
             )
         }

@@ -199,6 +199,20 @@ fn every_test_makes_the_same_request_and_gives_the_same_answer() {
                 assert!(sent.body.is_empty(), "{shown}");
                 assert_eq!(target.timeout(), keys::NVIDIA_TIMEOUT, "{shown}");
             }
+            "huggingface" => {
+                assert_eq!(sent.method, "GET", "{shown}");
+                assert_eq!(sent.url, keys::HUGGINGFACE_MODELS_URL, "{shown}");
+                assert_eq!(
+                    headers_of(sent),
+                    vec![(
+                        "authorization".to_string(),
+                        format!("Bearer {}", request.str_at("key"))
+                    )],
+                    "{shown}"
+                );
+                assert!(sent.body.is_empty(), "{shown}");
+                assert_eq!(target.timeout(), keys::HUGGINGFACE_TIMEOUT, "{shown}");
+            }
             "anthropic" => {
                 assert_eq!(sent.method, "POST", "{shown}");
                 assert_eq!(sent.url, keys::ANTHROPIC_URL, "{shown}");
@@ -213,6 +227,27 @@ fn every_test_makes_the_same_request_and_gives_the_same_answer() {
                 );
                 assert_eq!(sent.body, request.str_at("body").as_bytes(), "{shown}");
                 assert_eq!(target.timeout(), keys::ANTHROPIC_TIMEOUT, "{shown}");
+            }
+            "requesty" | "cohere" => {
+                let (url, timeout) = match request.str_at("via") {
+                    "requesty" => (keys::REQUESTY_URL, keys::REQUESTY_TIMEOUT),
+                    _ => (keys::COHERE_URL, keys::COHERE_TIMEOUT),
+                };
+                assert_eq!(sent.method, "POST", "{shown}");
+                assert_eq!(sent.url, url, "{shown}");
+                assert_eq!(
+                    headers_of(sent),
+                    vec![
+                        (
+                            "authorization".to_string(),
+                            format!("Bearer {}", request.str_at("key"))
+                        ),
+                        ("content-type".to_string(), "application/json".to_string()),
+                    ],
+                    "{shown}"
+                );
+                assert_eq!(sent.body, request.str_at("body").as_bytes(), "{shown}");
+                assert_eq!(target.timeout(), timeout, "{shown}");
             }
             other => panic!("a request through {other:?} in {shown}"),
         }

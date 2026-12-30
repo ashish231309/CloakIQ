@@ -4,6 +4,9 @@ import { useStore } from "../store/useStore";
 import type { ProviderName } from "../lib/ai";
 import { MODEL_QUALITY } from "../lib/ai/catalog";
 import { NVIDIA_MODELS } from "../lib/ai/nvidia";
+import { REQUESTY_MODELS } from "../lib/ai/requesty";
+import { COHERE_MODELS } from "../lib/ai/cohere";
+import { HUGGINGFACE_MODELS } from "../lib/ai/huggingface";
 import { OPENROUTER_FREE_MODELS } from "../lib/ai/openrouter";
 import { withoutDisabled } from "../lib/providerState";
 import { getModelSpeed, groupModelsByTier, hasMeasurements, pickFastestGood, speedLabel } from "../lib/ai/speed";
@@ -73,6 +76,29 @@ export const AI_PROVIDERS: AIProviderConfig[] = [
     url: "https://build.nvidia.com/", ph: "nvapi-…",
     models: NVIDIA_MODELS.map(m => m.id),
     modelLabels: Object.fromEntries(NVIDIA_MODELS.map(m => [m.id, `${m.name} — FREE`])),
+  },
+  {
+    // 200 requests a day across the $0 models, no card — see lib/ai/requesty.ts.
+    id: "requesty", label: "Requesty", icon: "🔶", badge: "FREE", badgeColor: "rgba(249,115,22,0.12)", badgeBorder: "rgba(249,115,22,0.3)", badgeText: "#fb923c",
+    url: "https://app.requesty.ai/api-keys", ph: "Requesty key…",
+    models: REQUESTY_MODELS.map(m => m.id),
+    modelLabels: Object.fromEntries(REQUESTY_MODELS.map(m => [m.id, `${m.name} — FREE`])),
+  },
+  {
+    // Trial key: free, no card — 1,000 calls a month (see lib/ai/cohere.ts).
+    id: "cohere", label: "Cohere", icon: "🔷", badge: "FREE TRIAL", badgeColor: "rgba(45,212,191,0.12)", badgeBorder: "rgba(45,212,191,0.3)", badgeText: "#5eead4",
+    url: "https://dashboard.cohere.com/api-keys", ph: "Cohere key…",
+    models: COHERE_MODELS.map(m => m.id),
+    modelLabels: Object.fromEntries(COHERE_MODELS.map(m => [m.id, `${m.name} — FREE TRIAL`])),
+  },
+  {
+    // One token for the whole router, but free accounts get no inference
+    // credits: calls answer 402 until credits are bought (or PRO).
+    // See lib/ai/huggingface.ts.
+    id: "huggingface", label: "Hugging Face", icon: "🤗", badge: "CREDITS", badgeColor: "rgba(234,179,8,0.12)", badgeBorder: "rgba(234,179,8,0.3)", badgeText: "#facc15",
+    url: "https://huggingface.co/settings/tokens", ph: "hf_…",
+    models: HUGGINGFACE_MODELS.map(m => m.id),
+    modelLabels: Object.fromEntries(HUGGINGFACE_MODELS.map(m => [m.id, `${m.name} — CREDITS`])),
   },
   {
     id: "openai", label: "OpenAI", icon: "🟣", badge: "PAID", badgeColor: "rgba(168,85,247,0.12)", badgeBorder: "rgba(168,85,247,0.3)", badgeText: "#c084fc",
@@ -147,7 +173,11 @@ export async function testApiKey(
       if (res.ok) return { status: "valid", message: "Gemini Key Valid! 🔵" };
       const errData = await res.json().catch(() => ({}));
       const errMsg = errData.error?.message || `Invalid Key (HTTP ${res.status})`;
-      return { status: "invalid", message: errMsg.length > 25 ? "Invalid Gemini Key" : errMsg };
+      // Google's own words, however long: a free-tier refusal ("The Gemini
+      // API free tier is not available for this project") looks nothing like
+      // a bad key, and hiding it behind "Invalid Gemini Key" sends the user
+      // to mint new keys that fail in exactly the same way.
+      return { status: "invalid", message: errMsg };
     }
     if (providerId === "groq") {
       const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -176,6 +206,34 @@ export async function testApiKey(
       const result = await window.cloakiq.nvidiaTestKey(key);
       return result.ok
         ? { status: "valid", message: "NVIDIA Key Valid! 🟢" }
+        : { status: "invalid", message: `Invalid Key (HTTP ${result.status})` };
+    }
+    if (providerId === "requesty" || providerId === "cohere") {
+      // Neither vendor allows direct browser-origin calls (CORS) —
+      // through the same Electron main-process proxy the real providers
+      // use. The test is a one-token answer from the chosen (or default)
+      // model.
+      const label = providerId === "requesty" ? "Requesty" : "Cohere";
+      const call = providerId === "requesty" ? window.cloakiq.requestyApiCall : window.cloakiq.cohereApiCall;
+      const result = await call(key, {
+        model: selectedModel || (providerId === "requesty" ? "nvidia/nemotron-3-ultra-550b-a55b" : "command-a-plus-05-2026"),
+        messages: [{ role: "user", content: "hi" }],
+        max_tokens: 1,
+      });
+      const icon = providerId === "requesty" ? "🔶" : "🔷";
+      return result.ok
+        ? { status: "valid", message: `${label} Key Valid! ${icon}` }
+        : { status: "invalid", message: `Invalid Key (HTTP ${result.status})` };
+    }
+    if (providerId === "huggingface") {
+      // The listing, not a one-token answer: a free account has no
+      // inference credits, so an answer would 402 however good the token
+      // is. The listing validates the token itself and costs nothing —
+      // the same reason NVIDIA's test is a listing. Through the Electron
+      // proxy, like the real provider.
+      const result = await window.cloakiq.huggingfaceTestKey(key);
+      return result.ok
+        ? { status: "valid", message: "Hugging Face Key Valid! 🤗" }
         : { status: "invalid", message: `Invalid Key (HTTP ${result.status})` };
     }
     if (providerId === "openai") {

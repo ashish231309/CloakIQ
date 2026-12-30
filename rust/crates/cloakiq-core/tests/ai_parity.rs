@@ -437,7 +437,10 @@ fn check_record(line: usize, record: &Value) -> Option<Check> {
                 to: provider(record.str_at("to")),
                 reason: FallbackReason::from_name(record.str_at("reason"))
                     .unwrap_or_else(|| panic!("line {line}: unknown reason")),
-                message: None,
+                message: record
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
                 status: status(record.get("status")),
             };
             same_text(

@@ -12,11 +12,15 @@ export const NVIDIA_MODELS = [
   // deepseek-v4.1-flash: listed, no answer within 150 s in the same probe.
   // Before those, three more IDs had EOL'd outright (410):
   // nemotron-super-49b-v1.5 and llama-3.3-70b-instruct on 2026-08-26,
-  // mixtral-8x7b-instruct-v0.1 on 2026-07-27.
+  // mixtral-8x7b-instruct-v0.1 on 2026-07-27. openai/gpt-oss-20b answered
+  // in the probe below but its free endpoint was retired on 2026-11-18 —
+  // it answers 410 end-of-life now, which is the error this catalog swap
+  // fixes; google/gemma-4-31b-it is on the December 2026 Free Endpoint
+  // catalog instead.
   // The three below each answered a live chat request (HTTP 200) in that
   // 2026-10-24 probe. NIM still stalls intermittently on free keys; the
   // proxy's 30 s timeout plus provider fallback cover a stall.
-  { id: "openai/gpt-oss-20b", name: "GPT-OSS 20B" },
+  { id: "google/gemma-4-31b-it", name: "Gemma 4 31B" },
   { id: "z-ai/glm-5.3-flash", name: "GLM 5.3 Flash" },
   { id: "nvidia/nemotron-3.5-lightning-30b-a3b", name: "Nemotron 3.5 Lightning 30B" },
 ];

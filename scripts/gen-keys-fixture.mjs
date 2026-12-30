@@ -120,11 +120,38 @@ globalThis.window = {
         data: current.body,
       };
     },
+    requestyApiCall: async (apiKey, body) => {
+      calls.push({ via: "requesty", key: apiKey, body: JSON.stringify(body) });
+      if (current.network) throw new Error("getaddrinfo ENOTFOUND router.requesty.ai");
+      return {
+        ok: current.status >= 200 && current.status < 300,
+        status: current.status,
+        data: current.body,
+      };
+    },
+    cohereApiCall: async (apiKey, body) => {
+      calls.push({ via: "cohere", key: apiKey, body: JSON.stringify(body) });
+      if (current.network) throw new Error("getaddrinfo ENOTFOUND api.cohere.ai");
+      return {
+        ok: current.status >= 200 && current.status < 300,
+        status: current.status,
+        data: current.body,
+      };
+    },
+    huggingfaceTestKey: async (apiKey) => {
+      calls.push({ via: "huggingface", key: apiKey });
+      if (current.network) throw new Error("getaddrinfo ENOTFOUND router.huggingface.co");
+      return {
+        ok: current.status >= 200 && current.status < 300,
+        status: current.status,
+        data: current.body,
+      };
+    },
   },
 };
 
 // --- The cases -----------------------------------------------------------------
-const ALL = ["deepgram", "groq", "gemini", "openrouter", "nvidia", "openai", "anthropic", "grok"];
+const ALL = ["deepgram", "groq", "gemini", "openrouter", "nvidia", "requesty", "cohere", "huggingface", "openai", "anthropic", "grok"];
 const KEY = "k-test-123";
 
 // What each provider answers with when the key is good.
@@ -134,6 +161,9 @@ const GOOD = {
   gemini: '{"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}',
   openrouter: '{"data":{"label":"sk-or-v1-test","usage":0,"limit":null}}',
   nvidia: '{"object":"list","data":[{"id":"meta/llama-3.1-8b-instruct"}]}',
+  requesty: '{"choices":[{"message":{"role":"assistant","content":"hi"}}]}',
+  cohere: '{"choices":[{"message":{"role":"assistant","content":"hi"}}]}',
+  huggingface: '{"object":"list","data":[{"id":"zai-org/GLM-5.3-Flash"}]}',
   openai: '{"choices":[{"message":{"role":"assistant","content":"hi"}}]}',
   anthropic: '{"content":[{"type":"text","text":"hi"}]}',
   grok: '{"choices":[{"message":{"role":"assistant","content":"hi"}}]}',

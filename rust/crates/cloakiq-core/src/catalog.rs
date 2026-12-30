@@ -163,12 +163,15 @@ const NVIDIA: &[Model] = &[
     // deepseek-v4.1-flash: listed, no answer within 150 s in the same probe.
     // Before those, three more IDs had EOL'd outright (410):
     // nemotron-super-49b-v1.5 and llama-3.3-70b-instruct on 2026-08-26,
-    // mixtral-8x7b-instruct-v0.1 on 2026-07-27.
-    // The three below each answered a live chat request (HTTP 200) in that
-    // 2026-10-24 probe. NIM still stalls intermittently on free keys; the
-    // request timeout plus provider fallback cover a stall.
+    // mixtral-8x7b-instruct-v0.1 on 2026-07-27. openai/gpt-oss-20b answered
+    // in that probe but its free endpoint was retired on 2026-11-18, so it
+    // answers 410 end-of-life now.
+    // glm-5.3-flash and nemotron-3.5-lightning each answered a live chat
+    // request (HTTP 200) in that probe; gemma-4-31b-it is on the December
+    // 2026 Free Endpoint catalog. NIM still stalls intermittently on free
+    // keys; the request timeout plus provider fallback cover a stall.
     // Mirrors NVIDIA_MODELS in src/lib/ai/nvidia.ts.
-    Model::named("openai/gpt-oss-20b", "GPT-OSS 20B", "", 2),
+    Model::named("google/gemma-4-31b-it", "Gemma 4 31B", "", 2),
     Model::named("z-ai/glm-5.3-flash", "GLM 5.3 Flash", "", 2),
     Model::named(
         "nvidia/nemotron-3.5-lightning-30b-a3b",
@@ -176,6 +179,56 @@ const NVIDIA: &[Model] = &[
         "",
         2,
     ),
+];
+
+const REQUESTY: &[Model] = &[
+    // The $0 models on Requesty's gateway: 200 requests a day shared
+    // across them, no card (checked December 2026). Only the $0 ids are
+    // free; the rest of the catalogue is pay-as-you-go.
+    // Mirrors REQUESTY_MODELS in src/lib/ai/requesty.ts.
+    Model::named(
+        "nvidia/nemotron-3-ultra-550b-a55b",
+        "Nemotron 3 Ultra 550B",
+        "",
+        2,
+    ),
+    Model::named(
+        "nvidia/nemotron-3-super-120b-a12b",
+        "Nemotron 3 Super 120B",
+        "",
+        2,
+    ),
+    Model::named(
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "Nemotron 3.5 Lightning 30B",
+        "",
+        2,
+    ),
+    Model::named("google/gemma-4-31b-it", "Gemma 4 31B", "", 2),
+];
+
+const COHERE: &[Model] = &[
+    // Trial keys are free with no card: 1,000 calls a month (checked
+    // December 2026). Mirrors COHERE_MODELS in src/lib/ai/cohere.ts.
+    Model::named("command-a-plus-05-2026", "Command A+", "", 2),
+    Model::named("command-a-03-2025", "Command A", "", 2),
+    Model::named("north-mini-code-1-0", "North Mini Code", "", 1),
+];
+
+const HUGGINGFACE: &[Model] = &[
+    // One token reaches the whole Inference Providers router, but free
+    // accounts get no inference credits (checked December 2026): calls
+    // answer 402 until credits are bought or the account is PRO.
+    // Mirrors HUGGINGFACE_MODELS in src/lib/ai/huggingface.ts.
+    Model::named("zai-org/GLM-5.3-Flash", "GLM 5.3 Flash", "", 2),
+    Model::named(
+        "deepseek-ai/DeepSeek-V4-Flash-0731",
+        "DeepSeek V4 Flash",
+        "",
+        2,
+    ),
+    Model::named("Qwen/Qwen3.8-27B", "Qwen 3.8 27B", "", 2),
+    Model::named("openai/gpt-oss-120b", "GPT-OSS 120B", "", 2),
 ];
 
 const OPENAI: &[Model] = &[
@@ -205,6 +258,9 @@ pub enum Provider {
     Gemini,
     OpenRouter,
     Nvidia,
+    Requesty,
+    Cohere,
+    HuggingFace,
     OpenAi,
     Anthropic,
     Grok,
@@ -212,11 +268,14 @@ pub enum Provider {
 
 /// The order fallback candidates are considered in before any speed
 /// measurement is taken into account.
-pub const FALLBACK_ORDER: [Provider; 7] = [
+pub const FALLBACK_ORDER: [Provider; 10] = [
     Provider::Gemini,
     Provider::Groq,
     Provider::OpenRouter,
     Provider::Nvidia,
+    Provider::Requesty,
+    Provider::Cohere,
+    Provider::HuggingFace,
     Provider::OpenAi,
     Provider::Anthropic,
     Provider::Grok,
@@ -224,11 +283,14 @@ pub const FALLBACK_ORDER: [Provider; 7] = [
 
 impl Provider {
     /// Every provider, in the order the settings screen lists them.
-    pub const ALL: [Provider; 7] = [
+    pub const ALL: [Provider; 10] = [
         Provider::Groq,
         Provider::Gemini,
         Provider::OpenRouter,
         Provider::Nvidia,
+        Provider::Requesty,
+        Provider::Cohere,
+        Provider::HuggingFace,
         Provider::OpenAi,
         Provider::Anthropic,
         Provider::Grok,
@@ -241,6 +303,9 @@ impl Provider {
             Provider::Gemini => "gemini",
             Provider::OpenRouter => "openrouter",
             Provider::Nvidia => "nvidia",
+            Provider::Requesty => "requesty",
+            Provider::Cohere => "cohere",
+            Provider::HuggingFace => "huggingface",
             Provider::OpenAi => "openai",
             Provider::Anthropic => "anthropic",
             Provider::Grok => "grok",
@@ -261,6 +326,9 @@ impl Provider {
             Provider::Gemini => "Gemini",
             Provider::OpenRouter => "OpenRouter",
             Provider::Nvidia => "NVIDIA",
+            Provider::Requesty => "Requesty",
+            Provider::Cohere => "Cohere",
+            Provider::HuggingFace => "Hugging Face",
             Provider::OpenAi => "OpenAI",
             Provider::Anthropic => "Anthropic",
             Provider::Grok => "Grok",
@@ -274,6 +342,9 @@ impl Provider {
             Provider::Gemini => GEMINI,
             Provider::OpenRouter => OPENROUTER,
             Provider::Nvidia => NVIDIA,
+            Provider::Requesty => REQUESTY,
+            Provider::Cohere => COHERE,
+            Provider::HuggingFace => HUGGINGFACE,
             Provider::OpenAi => OPENAI,
             Provider::Anthropic => ANTHROPIC,
             Provider::Grok => GROK,
@@ -299,7 +370,14 @@ impl Provider {
 
     /// Whether the provider's models can look at a screenshot.
     pub fn sees_images(self) -> bool {
-        !matches!(self, Provider::Groq | Provider::Nvidia)
+        !matches!(
+            self,
+            Provider::Groq
+                | Provider::Nvidia
+                | Provider::Requesty
+                | Provider::Cohere
+                | Provider::HuggingFace
+        )
     }
 
     /// The address a connection is opened to before timing a model.
@@ -311,6 +389,9 @@ impl Provider {
             Provider::Anthropic => "https://api.anthropic.com/",
             Provider::OpenRouter => "https://openrouter.ai/",
             Provider::Nvidia => "https://integrate.api.nvidia.com/",
+            Provider::Requesty => "https://router.requesty.ai/",
+            Provider::Cohere => "https://api.cohere.ai/",
+            Provider::HuggingFace => "https://router.huggingface.co/",
             Provider::Grok => "https://api.x.ai/",
         }
     }
@@ -335,7 +416,7 @@ mod tests {
     }
 
     #[test]
-    fn the_fallback_order_is_the_seven_providers_once_each() {
+    fn the_fallback_order_is_every_provider_once_each() {
         let mut seen = Provider::ALL.to_vec();
         for provider in FALLBACK_ORDER {
             let at = seen
@@ -363,11 +444,20 @@ mod tests {
     }
 
     #[test]
-    fn only_groq_and_nvidia_cannot_see_images() {
+    fn only_the_text_only_providers_cannot_see_images() {
         let blind: Vec<Provider> = Provider::ALL
             .into_iter()
             .filter(|provider| !provider.sees_images())
             .collect();
-        assert_eq!(blind, [Provider::Groq, Provider::Nvidia]);
+        assert_eq!(
+            blind,
+            [
+                Provider::Groq,
+                Provider::Nvidia,
+                Provider::Requesty,
+                Provider::Cohere,
+                Provider::HuggingFace,
+            ]
+        );
     }
 }

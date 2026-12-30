@@ -29,6 +29,31 @@
   found. It is off by default, stays on this machine and is never sent
   anywhere; the list can be copied or cleared from the same place.
 
+
+- **Three more ways to bring your own key: Requesty, Cohere and Hugging Face.**
+  Requesty (router.requesty.ai) and Cohere's compatibility endpoint answer
+  OpenAI-shaped chat requests with a key you can get by email signup — no
+  card. Requesty's free models cover 200 requests a day; Cohere's trial
+  key allows 1,000 calls a month. Hugging Face's inference router is
+  OpenAI-compatible too, but its free accounts carry no inference credits:
+  calls answer until the balance you bought is spent, so it is badged
+  CREDITS in Settings and its key is checked against the models listing
+  (which spends nothing) rather than with a real request. All three join
+  the answer chain after Groq, OpenRouter and NVIDIA and answer without
+  pictures. (AMD Radeon Cloud and SambaNova were considered and dropped:
+  the first does not work in practice and the second asks for a card.)
+- **A provider that says the model is gone is skipped like a bad key.**
+  NVIDIA retired its default model (`openai/gpt-oss-20b`, end-of-life
+  mid-November 2026) and kept answering 410 "model retired" — the app
+  treated that as a temporary fault and asked again on the next
+  question. 410 now sticks with 401/403/404 (key, model and account
+  fingerprint stays unhealthy for ten minutes) and the catalog carries
+  `google/gemma-4-31b-it` in its place. For 402, 403 and 410 the
+  provider's own message is now shown in the notice and the key test —
+  a Gemini 403 is a project-level refusal (free tier not enabled for
+  the project, verification or billing) and Google's wording of it is
+  the only thing that tells you which of those it is, where the old
+  message just said the key was invalid.
 ### Changed
 
 - **Shortcuts are recorded, not typed.** Click a shortcut in Settings and
@@ -72,6 +97,12 @@
   again before the answer begins, it waits for the new words.
 
 ### Fixed
+
+- **NVIDIA's retired model no longer fails every answer with 410.**
+  The shipped default (`openai/gpt-oss-20b`) was retired by NVIDIA in
+  November 2026; the catalog now leads with `google/gemma-4-31b-it`,
+  and a 410 is remembered like a bad key so the next question goes to
+  another model or provider instead of asking the retired one again.
 
 - **Gemini and NVIDIA answer again when their key is the chosen one.**
   Testing a key proved only that the key exists; answering with it went

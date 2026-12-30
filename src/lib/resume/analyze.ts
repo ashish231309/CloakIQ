@@ -18,13 +18,13 @@ import type { CandidateProfile, ExtractedResume } from "./types";
 import { ResumeError } from "./types";
 
 export const PROVIDER_LABELS: Record<ProviderName, string> = {
-  groq: "Groq", gemini: "Gemini", openrouter: "OpenRouter", nvidia: "NVIDIA",
+  groq: "Groq", gemini: "Gemini", openrouter: "OpenRouter", nvidia: "NVIDIA", requesty: "Requesty", cohere: "Cohere", huggingface: "Hugging Face",
   openai: "OpenAI", anthropic: "Anthropic", grok: "Grok",
 };
 // Mirrors VISION_INCAPABLE in lib/ai/index.ts (not exported there): these have no image-capable model.
-const TEXT_ONLY: ReadonlySet<string> = new Set(["groq", "nvidia"]);
+const TEXT_ONLY: ReadonlySet<string> = new Set(["groq", "nvidia", "requesty", "cohere", "huggingface"]);
 // Same preference order as lib/ai/index.ts FALLBACK_ORDER (free/generous tiers first).
-const ORDER: ProviderName[] = ["gemini", "groq", "openrouter", "nvidia", "openai", "anthropic", "grok"];
+const ORDER: ProviderName[] = ["gemini", "groq", "openrouter", "nvidia", "requesty", "cohere", "huggingface", "openai", "anthropic", "grok"];
 const MAX_TOKENS = 4096; // lowest common ceiling across the providers a fallback might land on
 
 const labelOf = (id: string) => PROVIDER_LABELS[id as ProviderName] ?? id;

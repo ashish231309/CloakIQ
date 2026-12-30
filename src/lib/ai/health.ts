@@ -1,5 +1,6 @@
 // Remembers providers whose last failure will still be a failure ten minutes
-// from now — a bad key (401/403) or a model that does not exist (404) — so the
+// from now — a bad key (401/403), a model that does not exist (404) or one
+// that has retired (410) — so the
 // next answers do not pay the same doomed request before reaching a provider
 // that works.
 //
@@ -55,9 +56,10 @@ export function clearUnhealthy(name?: ProviderName): void {
   else unhealthy.clear();
 }
 
-/** 401/403 (bad key, no access) and 404 (model gone) are the sticky ones. */
+/** 401/403 (bad key, no access), 404 (model gone) and 410 (model retired —
+ * NVIDIA's end-of-life answer) are the sticky ones. */
 export function isStickyStatus(status: number | undefined): boolean {
-  return status === 401 || status === 403 || status === 404;
+  return status === 401 || status === 403 || status === 404 || status === 410;
 }
 
 export const UNHEALTHY_WINDOW_MS = UNHEALTHY_MS;

@@ -98,6 +98,24 @@
 
 ### Fixed
 
+- **Requesty, Cohere and Hugging Face keys test and answer in the Electron
+  app now.** Their main-process proxies had been registered inside the
+  Anthropic handler's response callback, so they only existed after an
+  Anthropic call happened to finish — testing one of those keys first
+  failed with "No handler registered for cloakiq:requesty-api-call".
+  They are registered at startup like every other channel, and a unit
+  test now checks that no handler is ever nested inside another.
+- **A missing NVIDIA or Gemini model is replaced from the account's own
+  listing instead of failing the answer.** Both catalogs are snapshots
+  and models retire without notice (NVIDIA's free endpoints answer 410;
+  a model this account never had answers 404). When the chosen model
+  answers 404 or 410, the app reads the provider's models listing — the
+  same read the key test makes — picks a stand-in (a catalog model this
+  account actually lists first, then the first listed chat/flash model)
+  and asks that once. A Gemini 403 is a project-level refusal (free tier
+  not enabled for the project, verification, billing) that no model
+  choice cures; its full message is still shown.
+
 - **NVIDIA's retired model no longer fails every answer with 410.**
   The shipped default (`openai/gpt-oss-20b`) was retired by NVIDIA in
   November 2026; the catalog now leads with `google/gemma-4-31b-it`,

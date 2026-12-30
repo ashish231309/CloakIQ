@@ -24,6 +24,42 @@ function thinkingConfigFor(model: string): Record<string, unknown> | undefined {
   return { thinkingBudget: 0 };
 }
 
+const GEMINI_MODELS = ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.1-flash-lite"];
+
+const GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models";
+
+// Which models this key can actually see (the listing the key test reads),
+// mined for a stand-in when chat answers 404/410 for the chosen model.
+// Catalog models first — the confirmed free-tier ones — then the first
+// listed Flash model. Any failure yields undefined and the original error
+// stands; the 403 project refusals never reach this code.
+async function discoverGeminiModel(
+  apiKey: string,
+  failed: string,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  try {
+    const response = await fetch(GEMINI_MODELS_URL, {
+      method: "GET",
+      headers: { "x-goog-api-key": apiKey },
+      signal,
+    });
+    if (!response.ok) return undefined;
+    const parsed = await response.json().catch(() => null);
+    const listed: string[] = (Array.isArray(parsed?.models) ? parsed.models : [])
+      .map((m: any) => (typeof m?.name === "string" ? m.name.replace(/^models\//, "") : undefined))
+      .filter((id: unknown): id is string => typeof id === "string" && id.length > 0);
+    const pool = listed.filter((id) => id !== failed && id.startsWith("gemini-"));
+    for (const id of GEMINI_MODELS) {
+      if (pool.includes(id)) return id;
+    }
+    return pool.find((id) => /flash/i.test(id)) ?? pool[0];
+  } catch {
+    return undefined;
+  }
+}
+
+
 export class GeminiProvider implements AIProvider {
   name = "gemini";
 
@@ -36,11 +72,7 @@ export class GeminiProvider implements AIProvider {
     // on that same page AND confirmed free-tier (ai.google.dev/gemini-api/docs/
     // pricing lists "Free of charge" for both, unlike e.g. gemini-3.1-pro-preview
     // which is paid-only) — matching this app's "FREE" badge on every option here.
-    return [
-      "gemini-3.6-flash",
-      "gemini-3.8-flash",
-      "gemini-3.1-flash-lite",
-    ];
+    return [...GEMINI_MODELS];
   }
 
   async *streamSolution(options: AIRequestOptions): AsyncGenerator<string> {
@@ -58,13 +90,6 @@ export class GeminiProvider implements AIProvider {
     // Clean model name
     model = model.trim().replace(/\s+/g, "");
 
-    // Passing the key via `?key=` query param returns
-    // "401 ACCESS_TOKEN_TYPE_UNSUPPORTED" for the newer "AQ."-prefixed Auth Keys
-    // that Google AI Studio now issues by default (legacy "AIza" Standard keys
-    // are being phased out entirely by Sept 2026). The `x-goog-api-key` header
-    // is Google's current documented method and works with both key formats.
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`;
-
     // Strip data URL prefix if present
     const imageData = base64Image?.includes(",")
       ? base64Image.split(",")[1]
@@ -76,7 +101,7 @@ export class GeminiProvider implements AIProvider {
     for (const msg of messages) {
       contents.push({
         role: msg.role === "assistant" ? "model" : "user",
-        parts: [{ text: msg.content }]
+        parts: [{ text: msg.content }],
       });
     }
 
@@ -97,108 +122,136 @@ export class GeminiProvider implements AIProvider {
       parts,
     });
 
-    const thinking = thinkingConfigFor(model);
-    const generationConfig: Record<string, unknown> = {
-      maxOutputTokens: maxTokens,
-      temperature: 0.4,
-      topP: 0.95,
-      topK: 40,
-      ...(thinking ? { thinkingConfig: thinking } : {}),
-    };
-    const body = { contents, generationConfig };
+    // One attempt with one model: send (with the 400 step-downs below) and
+    // stream the answer. A 404/410 from Google names the model id itself as
+    // wrong or retired; the caller answers that by asking the listing for
+    // another model and trying once more.
+    const attempt = async function* (forModel: string): AsyncGenerator<string> {
+      // Passing the key via `?key=` query param returns
+      // "401 ACCESS_TOKEN_TYPE_UNSUPPORTED" for the newer "AQ."-prefixed Auth
+      // Keys that Google AI Studio now issues by default (legacy "AIza"
+      // Standard keys are being phased out entirely by Sept 2026). The
+      // `x-goog-api-key` header is Google's current documented method and
+      // works with both key formats.
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${forModel}:streamGenerateContent?alt=sse`;
 
-    const send = async () => {
-      try {
-        return await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-          body: JSON.stringify(body),
-          signal,
-        });
-      } catch (err) {
-        throw toTransportError(err, "Gemini");
+      const thinking = thinkingConfigFor(forModel);
+      const generationConfig: Record<string, unknown> = {
+        maxOutputTokens: maxTokens,
+        temperature: 0.4,
+        topP: 0.95,
+        topK: 40,
+        ...(thinking ? { thinkingConfig: thinking } : {}),
+      };
+      const body = { contents, generationConfig };
+
+      const send = async () => {
+        try {
+          return await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+            body: JSON.stringify(body),
+            signal,
+          });
+        } catch (err) {
+          throw toTransportError(err, "Gemini");
+        }
+      };
+
+      let response = await send();
+
+      // A model variant that rejects the thinking config — or, on the newest
+      // models, the deprecated sampling parameters — must not break the
+      // answer: step down and retry. Google's 400 for a refused
+      // thinkingBudget does not name the field ("Request contains an invalid
+      // argument"), so this keys on the status alone; a 400 from something
+      // else simply fails again below after one extra round-trip.
+      if (response.status === 400 && thinking) {
+        delete generationConfig.thinkingConfig;
+        response = await send();
       }
-    };
-
-    let response = await send();
-
-    // A model variant that rejects the thinking config — or, on the newest
-    // models, the deprecated sampling parameters — must not break the
-    // answer: step down and retry. Google's 400 for a refused
-    // thinkingBudget does not name the field ("Request contains an invalid
-    // argument"), so this keys on the status alone; a 400 from something
-    // else simply fails again below after one extra round-trip.
-    if (response.status === 400 && thinking) {
-      delete generationConfig.thinkingConfig;
-      response = await send();
-    }
-    if (response.status === 400) {
-      for (const key of ["temperature", "topP", "topK"]) delete generationConfig[key];
-      response = await send();
-    }
-
-    if (!response.ok) {
-      const err = await response
-        .json()
-        .catch(() => ({ error: { message: response.statusText } }));
-      const rawMessage = err.error?.message || response.statusText;
-      // 429 covers both a real per-day quota AND a much more common per-minute
-      // rate limit on the free tier — Google's own message doesn't always make
-      // that distinction obvious, and users were reading any 429 as "I'm out
-      // for the day" even when it clears in under a minute. Surface which kind
-      // this actually looks like instead of passing the raw text through as-is.
-      if (response.status === 429) {
-        const isDaily = /per[\s-]?day|daily|PerDay/i.test(rawMessage);
-        throw new ApiError(
-          isDaily
-            ? `Gemini free-tier DAILY quota reached for this key. It resets at midnight Pacific Time — another provider answers in the meantime. (${rawMessage})`
-            : `Gemini rate limit hit (too many requests in a short time — this is usually per-MINUTE, not per-day). Wait ~30-60s and try again. (${rawMessage})`,
-          429,
-          "gemini",
-        );
+      if (response.status === 400) {
+        for (const key of ["temperature", "topP", "topK"]) delete generationConfig[key];
+        response = await send();
       }
-      throw new ApiError(`Gemini API error: ${rawMessage}`, response.status, "gemini");
-    }
 
-    // One SSE line → the answer text in it. A chunk can carry several
-    // parts; thought parts are the model's reasoning, never the answer,
-    // and are skipped — taking only parts[0] (as this used to) could
-    // yield a thought as if it were the reply.
-    const textsOf = (line: string): string[] => {
-      try {
-        const data = JSON.parse(line.slice(6));
-        const parts = data.candidates?.[0]?.content?.parts;
-        if (!Array.isArray(parts)) return [];
-        return parts
-          .filter((part) => part && !part.thought && typeof part.text === "string" && part.text.length > 0)
-          .map((part) => part.text as string);
-      } catch {
-        return [];
+      if (!response.ok) {
+        const err = await response
+          .json()
+          .catch(() => ({ error: { message: response.statusText } }));
+        const rawMessage = err.error?.message || response.statusText;
+        // 429 covers both a real per-day quota AND a much more common per-minute
+        // rate limit on the free tier — Google's own message doesn't always make
+        // that distinction obvious, and users were reading any 429 as "I'm out
+        // for the day" even when it clears in under a minute. Surface which kind
+        // this actually looks like instead of passing the raw text through as-is.
+        if (response.status === 429) {
+          const isDaily = /per[\s-]?day|daily|PerDay/i.test(rawMessage);
+          throw new ApiError(
+            isDaily
+              ? `Gemini free-tier DAILY quota reached for this key. It resets at midnight Pacific Time — another provider answers in the meantime. (${rawMessage})`
+              : `Gemini rate limit hit (too many requests in a short time — this is usually per-MINUTE, not per-day). Wait ~30-60s and try again. (${rawMessage})`,
+            429,
+            "gemini",
+          );
+        }
+        throw new ApiError(`Gemini API error: ${rawMessage}`, response.status, "gemini");
       }
-    };
 
-    const reader = response.body!.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
+      // One SSE line → the answer text in it. A chunk can carry several
+      // parts; thought parts are the model's reasoning, never the answer,
+      // and are skipped — taking only parts[0] (as this used to) could
+      // yield a thought as if it were the reply.
+      const textsOf = (line: string): string[] => {
+        try {
+          const data = JSON.parse(line.slice(6));
+          const parts = data.candidates?.[0]?.content?.parts;
+          if (!Array.isArray(parts)) return [];
+          return parts
+            .filter((part) => part && !part.thought && typeof part.text === "string" && part.text.length > 0)
+            .map((part) => part.text as string);
+        } catch {
+          return [];
+        }
+      };
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+      const reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
 
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
 
-      for (const line of lines) {
-        if (line.startsWith("data: ")) {
-          for (const text of textsOf(line)) yield text;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          if (line.startsWith("data: ")) {
+            for (const text of textsOf(line)) yield text;
+          }
         }
       }
-    }
 
-    // Process remaining buffer
-    if (buffer.startsWith("data: ")) {
-      for (const text of textsOf(buffer)) yield text;
+      // Process remaining buffer
+      if (buffer.startsWith("data: ")) {
+        for (const text of textsOf(buffer)) yield text;
+      }
+    };
+
+    try {
+      yield* attempt(model);
+    } catch (error) {
+      // Only a missing/retired model id is worth a second try, against a
+      // model from this key's own listing. A 403 (the project itself is
+      // refused — free tier not enabled, verification, billing) is not
+      // cured by any model choice and keeps its full message.
+      const status = error instanceof ApiError ? error.status : undefined;
+      if (status !== 404 && status !== 410) throw error;
+      const other = await discoverGeminiModel(apiKey, model, signal);
+      if (!other) throw error;
+      yield* attempt(other);
     }
   }
 }

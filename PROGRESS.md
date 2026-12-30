@@ -1319,6 +1319,31 @@ release*.
   Gemini full-message unit test updated. Gates: rustfmt, workspace tests
   (536), clippy; `npm test`, typecheck, fixtures current.
 
+- **Retest: "No handler registered" for the new providers, and Gemini/NVIDIA
+  still failing — handler nesting fix plus listing-based model discovery.**
+  The Requesty/Cohere/Hugging Face `ipcMain.handle` registrations in
+  `electron/ipc.ts` sat inside the Anthropic handler's response callback
+  (a scripted insertion swallowed Anthropic's closing lines into the next
+  blocks), so they registered only after an Anthropic response finished;
+  testing Requesty or Cohere first hit Electron's "No handler registered".
+  The block is moved after Anthropic's proper close (braces now balance at
+  the handler level; typecheck stayed green throughout, which is how it
+  shipped) and `tests/ipcHandlers.test.ts` now asserts every handler is
+  top-level — verified it flags exactly the four nested registrations in
+  the broken commit. For Gemini/NVIDIA: on a 404/410 (model retired or
+  never on this account; catalogs are snapshots) the provider now reads
+  the account's own models listing (NVIDIA via the existing test-key
+  bridge, Gemini via `GET v1beta/models`) and retries once with a stand-in
+  — catalog models the account lists first, then the first listed chat
+  (NVIDIA, embeddings/rerankers skipped) or Flash (Gemini) model — in both
+  apps (`gemini_attempt`/`nvidia` wrappers in Rust, `attempt`/`call` in
+  TS). A Gemini 403 is project-level and untouched by design; its message
+  is shown. Stream fixtures: listings answered out of band in the
+  generator stubs and in `Replay` (600 scenarios, incl. two recovery
+  scenarios and the chain scenario whose Gemini 404 now queues the retry
+  refusal). Gates: `npm test` (+2 guard tests), typecheck, fixtures
+  current; rustfmt, workspace tests (536), clippy.
+
 
 The release itself — tagging `v4.1.0` and publishing the draft release
 text — is left to the maintainer: everything the tag needs is built and

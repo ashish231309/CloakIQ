@@ -25,6 +25,30 @@ export const NVIDIA_MODELS = [
   { id: "nvidia/nemotron-3.5-lightning-30b-a3b", name: "Nemotron 3.5 Lightning 30B" },
 ];
 
+// The account's own models listing (the same read the key test makes),
+// mined for a replacement when the chosen model answers 404/410. Catalog
+// models the account actually lists come first — they are the ones
+// confirmed callable — then the first listed chat model that is not an
+// embedding/rerank model. Any failure (no listing, no candidate) yields
+// undefined and the original error stands.
+async function discoverNvidiaModel(apiKey: string, failed: string): Promise<string | undefined> {
+  try {
+    const result = await window.cloakiq.nvidiaTestKey?.(apiKey);
+    if (!result?.ok) return undefined;
+    const parsed = JSON.parse(result.data);
+    const listed: string[] = (Array.isArray(parsed?.data) ? parsed.data : [])
+      .map((m: any) => m?.id)
+      .filter((id: unknown): id is string => typeof id === "string" && id.length > 0);
+    for (const m of NVIDIA_MODELS) {
+      if (m.id !== failed && listed.includes(m.id)) return m.id;
+    }
+    return listed.find((id) => id !== failed && !/embed|rerank/i.test(id));
+  } catch {
+    return undefined;
+  }
+}
+
+
 export class NvidiaProvider implements AIProvider {
   name = "NVIDIA";
 
@@ -34,14 +58,14 @@ export class NvidiaProvider implements AIProvider {
     // Clean model name
     model = model.trim().replace(/\s+/g, "");
 
-    try {
+    const call = async (forModel: string): Promise<string> => {
       let finalPrompt = prompt;
       if (base64Image) {
         finalPrompt = `[Note: User shared a screenshot but this model doesn't support images. Please ask them to describe what they see.]\n\n${prompt}`;
       }
 
       const body = {
-        model,
+        model: forModel,
         messages: [
           ...messages.map((m) => ({ role: m.role, content: m.content })),
           { role: "user", content: finalPrompt },
@@ -53,7 +77,7 @@ export class NvidiaProvider implements AIProvider {
       };
 
       console.log("[NVIDIA] Calling via Electron proxy");
-      console.log("[NVIDIA] Model:", model);
+      console.log("[NVIDIA] Model:", forModel);
 
       let result: Awaited<ReturnType<typeof window.cloakiq.nvidiaApiCall>>;
       try {
@@ -75,15 +99,31 @@ export class NvidiaProvider implements AIProvider {
 
       const response = JSON.parse(result.data);
       const content = response.choices?.[0]?.message?.content;
-      
-      if (content) {
-        yield content;
-      } else {
-        throw new Error("No content in NVIDIA response");
-      }
+      if (content) return content;
+      throw new Error("No content in NVIDIA response");
+    };
+
+    try {
+      yield await call(model);
     } catch (error) {
-      console.error("[NVIDIA] Provider error:", error);
-      throw error;
+      // A 404/410 says the model is not there (any more) on this account:
+      // NVIDIA retires free-endpoint models without notice and the catalog
+      // above is a snapshot that goes stale. Ask the account's own listing
+      // for a stand-in and ask that instead; anything else (a bad key, a
+      // quota) is the fallback chain's business, as before.
+      const status = error instanceof ApiError ? error.status : undefined;
+      const other =
+        status === 404 || status === 410 ? await discoverNvidiaModel(apiKey, model) : undefined;
+      if (!other) {
+        console.error("[NVIDIA] Provider error:", error);
+        throw error;
+      }
+      try {
+        yield await call(other);
+      } catch (retryError) {
+        console.error("[NVIDIA] Provider error:", retryError);
+        throw retryError;
+      }
     }
   }
 

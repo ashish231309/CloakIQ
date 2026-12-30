@@ -253,6 +253,17 @@ export function registerIpcHandlers(): void {
             resolve({ ok: false, status: res.statusCode, data });
           }
         });
+      });
+
+      req.on("error", (error) => {
+        reject(error);
+      });
+      req.setTimeout(30000, () => req.destroy(new Error("Anthropic request timed out after 30s")));
+
+      req.write(postData);
+      req.end();
+    });
+  });
 
   // Requesty API proxy - bypass CORS (same shape as the NVIDIA proxy above)
   ipcMain.handle("cloakiq:requesty-api-call", async (_event, { apiKey, body }: { apiKey: string; body: any }) => {
@@ -391,17 +402,6 @@ export function registerIpcHandlers(): void {
         reject(error);
       });
       req.setTimeout(30000, () => req.destroy(new Error("Cohere request timed out after 30s")));
-
-      req.write(postData);
-      req.end();
-    });
-  });
-      });
-
-      req.on("error", (error) => {
-        reject(error);
-      });
-      req.setTimeout(30000, () => req.destroy(new Error("Anthropic request timed out after 30s")));
 
       req.write(postData);
       req.end();

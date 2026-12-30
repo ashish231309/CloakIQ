@@ -778,9 +778,6 @@ fn gemini(
     on_text: &mut dyn FnMut(&str) -> bool,
 ) -> Result<(), ProviderError> {
     let model = clean_model(&request.model);
-    let url = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
-    );
     let mut contents: Vec<Value> = request
         .messages
         .iter()
@@ -823,10 +820,36 @@ fn gemini(
         ("parts", Value::Array(parts)),
     ]));
 
+    // A 404/410 names the model id itself as wrong or retired: ask the
+    // listing this key can see for a stand-in and try once more. A 403
+    // (the project is refused) is cured by no model choice and keeps its
+    // message. Mirrors src/lib/ai/gemini.ts.
+    match gemini_attempt(http, request, cancel, on_text, &model, &contents) {
+        Err(error) if matches!(error.status, Some(404) | Some(410)) && !error.aborted => {
+            match pick_gemini_model(&gemini_listed(http, request, cancel), &model) {
+                Some(other) => gemini_attempt(http, request, cancel, on_text, &other, &contents),
+                None => Err(error),
+            }
+        }
+        other => other,
+    }
+}
+
+fn gemini_attempt(
+    http: &dyn Http,
+    request: &AnswerRequest,
+    cancel: &Cancel,
+    on_text: &mut dyn FnMut(&str) -> bool,
+    model: &str,
+    contents: &[Value],
+) -> Result<(), ProviderError> {
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
+    );
     // Gemini 3 Flash models think by default, which costs seconds before
     // the first word; thinking is turned down as far as the model allows.
     // Pro models cannot turn it down and keep their default.
-    let thinking = gemini_thinking(&model);
+    let thinking = gemini_thinking(model);
     let body = |with_thinking: bool, with_sampling: bool| {
         let mut config = vec![(
             "maxOutputTokens",
@@ -843,7 +866,7 @@ fn gemini(
             }
         }
         json::object(vec![
-            ("contents", Value::Array(contents.clone())),
+            ("contents", Value::Array(contents.to_vec())),
             ("generationConfig", json::object(config)),
         ])
         .to_json()
@@ -919,6 +942,75 @@ fn gemini(
         }
     }
     Ok(())
+}
+
+/// A whole-body GET (a models listing) read to a string; None when the
+/// listing cannot be had — discovery is a retry, never a new failure.
+fn get_listing(
+    http: &dyn Http,
+    url: &str,
+    headers: Vec<(String, String)>,
+    cancel: &Cancel,
+) -> Option<String> {
+    let mut response = http
+        .send(&HttpRequest {
+            method: "GET",
+            url: url.to_string(),
+            headers,
+            body: Vec::new(),
+            cancel: cancel.clone(),
+        })
+        .ok()?;
+    if !is_ok(response.status()) {
+        return None;
+    }
+    read_all(response.as_mut()).ok()
+}
+
+/// The model ids Google's listing shows this key (minus the `models/`
+/// prefix the listing puts on every name).
+fn gemini_listed(http: &dyn Http, request: &AnswerRequest, cancel: &Cancel) -> Vec<String> {
+    let body = match get_listing(
+        http,
+        crate::keys::GEMINI_MODELS_URL,
+        vec![header("x-goog-api-key", request.key())],
+        cancel,
+    ) {
+        Some(body) => body,
+        None => return Vec::new(),
+    };
+    match json::parse(&body) {
+        Ok(value) => value
+            .get("models")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.get("name").and_then(Value::as_str))
+                    .map(|name| name.strip_prefix("models/").unwrap_or(name).to_string())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// A stand-in when chat answers 404/410 for the chosen model: a catalog
+/// model this key lists first, then the first listed Flash model.
+fn pick_gemini_model(listed: &[String], failed: &str) -> Option<String> {
+    let pool: Vec<&String> = listed
+        .iter()
+        .filter(|id| id.as_str() != failed && id.starts_with("gemini-"))
+        .collect();
+    for model in Provider::Gemini.models() {
+        if pool.iter().any(|id| id.as_str() == model.id) {
+            return Some(model.id.to_string());
+        }
+    }
+    pool.iter()
+        .find(|id| id.to_lowercase().contains("flash"))
+        .or_else(|| pool.first())
+        .map(|id| id.to_string())
 }
 
 // --- Groq --------------------------------------------------------------------
@@ -1128,7 +1220,76 @@ fn nvidia(
     cancel: &Cancel,
     on_text: &mut dyn FnMut(&str) -> bool,
 ) -> Result<(), ProviderError> {
-    proxied_openai(http, request, cancel, on_text, NVIDIA_URL, "NVIDIA")
+    // A 404/410 says the model is not there (any more) on this account:
+    // NVIDIA retires free-endpoint models without notice and the catalog
+    // is a snapshot. Ask the account's own listing for a stand-in and ask
+    // that instead; anything else is the chain's business, as before.
+    // Mirrors src/lib/ai/nvidia.ts.
+    match proxied_openai(http, request, cancel, on_text, NVIDIA_URL, "NVIDIA") {
+        Err(error) if matches!(error.status, Some(404) | Some(410)) && !error.aborted => {
+            match pick_nvidia_model(
+                &nvidia_listed(http, request, cancel),
+                &clean_model(&request.model),
+            ) {
+                Some(model) => {
+                    let mut retry = request.clone();
+                    retry.model = model;
+                    proxied_openai(http, &retry, cancel, on_text, NVIDIA_URL, "NVIDIA")
+                }
+                None => Err(error),
+            }
+        }
+        other => other,
+    }
+}
+
+/// The model ids NVIDIA's listing shows this account (the read its key
+/// test makes).
+fn nvidia_listed(http: &dyn Http, request: &AnswerRequest, cancel: &Cancel) -> Vec<String> {
+    let body = match get_listing(
+        http,
+        crate::keys::NVIDIA_MODELS_URL,
+        vec![header(
+            "Authorization",
+            &format!("Bearer {}", request.key()),
+        )],
+        cancel,
+    ) {
+        Some(body) => body,
+        None => return Vec::new(),
+    };
+    match json::parse(&body) {
+        Ok(value) => value
+            .get("data")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.get("id").and_then(Value::as_str))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// A stand-in when the chosen model answers 404/410: a catalog model this
+/// account lists (the confirmed-callable ones) first, then the first
+/// listed chat model that is not an embedding/rerank model.
+fn pick_nvidia_model(listed: &[String], failed: &str) -> Option<String> {
+    for model in Provider::Nvidia.models() {
+        if model.id != failed && listed.iter().any(|id| id.as_str() == model.id) {
+            return Some(model.id.to_string());
+        }
+    }
+    listed
+        .iter()
+        .find(|id| {
+            let lower = id.to_lowercase();
+            id.as_str() != failed && !lower.contains("embed") && !lower.contains("rerank")
+        })
+        .cloned()
 }
 
 /// The address the Electron app's Requesty proxy posts to.

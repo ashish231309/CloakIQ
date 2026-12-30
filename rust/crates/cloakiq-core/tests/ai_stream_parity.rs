@@ -14,6 +14,7 @@ use cloakiq_core::ai::{self, ApiKeys, Attempt, FallbackEvent, Health, ModelSpeed
 use cloakiq_core::catalog::Provider;
 use cloakiq_core::chain::{stream_with_fallback, ChainError, ChainRequest};
 use cloakiq_core::json::{self, Value};
+use cloakiq_core::keys::{GEMINI_MODELS_URL, NVIDIA_MODELS_URL};
 use cloakiq_core::provider::{
     self, AnswerRequest, Cancel, Http, HttpRequest, Message, ReasoningEffort, Response, Role,
     TransportError,
@@ -23,6 +24,13 @@ const FIXTURE: &str = include_str!("fixtures/ai-stream-parity.jsonl");
 
 /// The instant the fixture was written at: 3 December 2026, 10:30 UTC.
 const NOW: f64 = 1_796_293_800_000.0;
+
+/// The models listings both apps are handed when a 404/410 answer asks for
+/// another model — answered out of band in the generator's stubs and in
+/// `Replay` below, so the recorded queue is untouched. Byte-identical on
+/// both sides.
+const NVIDIA_LISTING: &str = "{\"object\":\"list\",\"data\":[{\"id\":\"google/gemma-4-31b-it\"},{\"id\":\"z-ai/glm-5.3-flash\"},{\"id\":\"nvidia/nemotron-3.5-lightning-30b-a3b\"},{\"id\":\"nvidia/nv-embed-v1\"}]}";
+const GEMINI_LISTING: &str = "{\"models\":[{\"name\":\"models/gemini-3.6-flash\"},{\"name\":\"models/gemini-3.8-flash\"},{\"name\":\"models/embedding-001\"},{\"name\":\"models/gemini-3.1-flash-lite\"}]}";
 
 /// The least number of scenarios the fixture must hold, and the least
 /// number for each provider, so a truncated file cannot pass.
@@ -152,6 +160,26 @@ struct Replay {
 impl Http for Replay {
     fn send(&self, request: &HttpRequest) -> Result<Box<dyn Response>, TransportError> {
         self.requests.borrow_mut().push(request.clone());
+        // The models listings a 404/410 answer asks for come from the fixed
+        // listings above, not from the recorded queue.
+        if request.url == NVIDIA_MODELS_URL {
+            return Ok(Box::new(Recorded {
+                status: 200,
+                status_text: "OK".to_string(),
+                pieces: vec![NVIDIA_LISTING.as_bytes().to_vec()],
+                fail_after: None,
+                thrown: None,
+            }));
+        }
+        if request.url == GEMINI_MODELS_URL {
+            return Ok(Box::new(Recorded {
+                status: 200,
+                status_text: "OK".to_string(),
+                pieces: vec![GEMINI_LISTING.as_bytes().to_vec()],
+                fail_after: None,
+                thrown: None,
+            }));
+        }
         let spec = self
             .responses
             .borrow_mut()
@@ -248,6 +276,13 @@ fn header<'a>(request: &'a HttpRequest, name: &str) -> &'a str {
 /// body. The two proxied providers are shown with the key the proxy is
 /// given, the way the fixture records them.
 fn shown_request(request: &HttpRequest) -> String {
+    if request.url == NVIDIA_MODELS_URL {
+        return format!(
+            "nvidia-list {} {}",
+            request.method,
+            header(request, "Authorization")
+        );
+    }
     let via = if request.url == provider::NVIDIA_URL
         || request.url == provider::REQUESTY_URL
         || request.url == provider::COHERE_URL
@@ -306,6 +341,13 @@ fn expected_request(record: &Value) -> String {
                 "{via} Bearer {key} application/json {}",
                 record.str_at("body")
             )
+        }
+        "nvidia-list" => {
+            let key = record
+                .get("key")
+                .and_then(Value::as_str)
+                .unwrap_or("undefined");
+            format!("nvidia-list {} Bearer {}", record.str_at("method"), key)
         }
         "anthropic" => {
             let key = record

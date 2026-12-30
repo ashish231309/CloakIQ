@@ -136,6 +136,13 @@ function fakeResponse(spec) {
   };
 }
 
+// The models listings a 404/410 answer asks for (gemini.ts/nvidia.ts try
+// another model from the key's own listing). Answered out of band here and
+// in the Rust replay, byte-identical on both sides.
+const NVIDIA_LISTING = JSON.stringify({ object: "list", data: [{ id: "google/gemma-4-31b-it" }, { id: "z-ai/glm-5.3-flash" }, { id: "nvidia/nemotron-3.5-lightning-30b-a3b" }, { id: "nvidia/nv-embed-v1" }] });
+const GEMINI_LISTING = JSON.stringify({ models: [{ name: "models/gemini-3.6-flash" }, { name: "models/gemini-3.8-flash" }, { name: "models/embedding-001" }, { name: "models/gemini-3.1-flash-lite" }] });
+const GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models";
+
 globalThis.fetch = async (url, init) => {
   requests.push({
     via: "fetch",
@@ -144,6 +151,7 @@ globalThis.fetch = async (url, init) => {
     headers: init.headers,
     body: init.body,
   });
+  if (url === GEMINI_MODELS_URL) return fakeResponse({ status: 200, body: GEMINI_LISTING });
   const spec = queue.shift();
   if (!spec) throw new Error(`the fixture has no response left for ${url}`);
   // With "failAfter" the request succeeds and the body fails later.
@@ -161,7 +169,7 @@ function proxy(name) {
   };
 }
 globalThis.window = {
-  cloakiq: { nvidiaApiCall: proxy("nvidia"), anthropicApiCall: proxy("anthropic"), requestyApiCall: proxy("requesty"), cohereApiCall: proxy("cohere"), huggingfaceApiCall: proxy("huggingface") },
+  cloakiq: { nvidiaApiCall: proxy("nvidia"), anthropicApiCall: proxy("anthropic"), requestyApiCall: proxy("requesty"), cohereApiCall: proxy("cohere"), huggingfaceApiCall: proxy("huggingface"), nvidiaTestKey: async (apiKey) => { requests.push({ via: "nvidia-list", method: "GET", key: apiKey }); return { ok: true, status: 200, data: NVIDIA_LISTING }; } },
 };
 
 // --- Scenarios ---------------------------------------------------------------
@@ -418,7 +426,15 @@ for (const p of ALL) {
       keys,
       // Gemini steps its generation config down twice on a 400 before
       // giving up (see gemini.ts), so its refusal is queued three times.
-      responses: p === "gemini" && status === 400 ? [spec, spec, spec] : [spec],
+      // Gemini and NVIDIA also retry a 404 once against a model from the
+      // key's listing (see gemini.ts/nvidia.ts), so their 404 is queued
+      // twice: the retry's refusal is what they finally throw.
+      responses:
+        p === "gemini" && status === 400
+          ? [spec, spec, spec]
+          : (p === "gemini" || p === "nvidia") && status === 404
+            ? [spec, spec]
+            : [spec],
     });
   }
 
@@ -559,6 +575,26 @@ for (const p of ALL) {
     responses: [ok(body, streaming ? { cuts: oddCuts(body) } : {})],
   });
 }
+
+// A model that is gone (retired, or never on this account) is replaced
+// from the account's own listing instead of failing the answer.
+await run({
+  name: "nvidia asks the listing for another model after a 410",
+  primary: "nvidia",
+  model: MODELS.nvidia,
+  keys: { nvidia: "k-nvidia" },
+  responses: [fail(410, '{"error":{"message":"model retired"}}'), ok(NON_STREAM_BODIES.nvidia)],
+});
+await run({
+  name: "gemini asks the listing for another model after a 404",
+  primary: "gemini",
+  model: MODELS.gemini,
+  keys: { gemini: "k-gemini" },
+  responses: [
+    fail(404, '{"error":{"message":"model not found"}}', "Not Found"),
+    ok(sse([geminiChunk("Hel"), geminiChunk("lo")])),
+  ],
+});
 
 // --- Gemini ------------------------------------------------------------------
 await run({
@@ -905,7 +941,9 @@ await run({
   primary: "gemini",
   model: MODELS.gemini,
   keys: ALL_KEYS,
-  responses: [refusal("gemini", 404, '{"error":{"message":"model not found"}}', "Not Found"), answer("groq", "from groq")],
+  // Gemini first asks its listing for another model (the second refusal);
+  // only when that also fails does the chain move on.
+  responses: [refusal("gemini", 404, '{"error":{"message":"model not found"}}', "Not Found"), refusal("gemini", 404, '{"error":{"message":"model not found"}}', "Not Found"), answer("groq", "from groq")],
 });
 await run({
   name: "the chosen provider answers first even when another is faster",

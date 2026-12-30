@@ -73,6 +73,15 @@
 
 ### Fixed
 
+- **A fresh Gemini key is no longer called invalid.** Trying a Gemini key
+  asked a model that never existed — `gemini-3.5-flash` was the fallback
+  in both apps (and the Electron app's built-in default) — so Google
+  answered 404 for a model that isn't there and the app reported the key
+  itself as invalid, however new it was; every other provider's test asks
+  something real, which is why only Gemini failed. The key is now tried
+  against the models listing, which needs no particular model to exist,
+  the fallback is gone in both apps, and the Electron app migrates a saved
+  `gemini-3.5-flash` to `gemini-3.6-flash` with its other dead models.
 - **The window no longer comes up black.** After the capture exclusion
   went on, or after Hide and Show, Windows could be left showing a blank
   frame for the window even though the app was drawing. The frame change

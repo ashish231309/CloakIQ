@@ -30,8 +30,9 @@ pub const ANTHROPIC_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Where the speech key is tried.
 pub const DEEPGRAM_URL: &str = "https://api.deepgram.com/v1/listen?model=nova-2";
-/// Where a Gemini key is tried; the model and what to do with it follow.
-pub const GEMINI_MODELS_URL: &str = "https://generativelanguage.googleapis.com/v1beta/models/";
+/// Where a Gemini key is tried: the models listing itself, which needs
+/// no particular model to exist.
+pub const GEMINI_MODELS_URL: &str = "https://generativelanguage.googleapis.com/v1beta/models";
 pub const GROQ_URL: &str = "https://api.groq.com/openai/v1/chat/completions";
 pub const OPENROUTER_KEY_URL: &str = "https://openrouter.ai/api/v1/auth/key";
 pub const NVIDIA_MODELS_URL: &str = "https://integrate.api.nvidia.com/v1/models";
@@ -40,8 +41,9 @@ pub const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1/messages";
 pub const GROK_URL: &str = "https://api.x.ai/v1/chat/completions";
 
 /// The model each provider is asked when the user has not chosen one.
-const DEFAULT_MODELS: [(&str, &str); 5] = [
-    ("gemini", "gemini-3.5-flash"),
+/// Gemini is not in it: its key is tried with a models listing, which
+/// needs no model at all.
+const DEFAULT_MODELS: [(&str, &str); 4] = [
     ("groq", "openai/gpt-oss-120b"),
     ("openai", "gpt-4o"),
     ("anthropic", "claude-haiku-4-5-20251001"),
@@ -289,19 +291,15 @@ fn request(target: KeyTarget, key: &str, model: Option<&str>, cancel: &Cancel) -
             body: SILENT_WAV.to_vec(),
             cancel: cancel.clone(),
         },
+        // A listing, not a one-word answer: whether the key is accepted
+        // must not hinge on any one model existing. This used to ask a
+        // fallback model, "gemini-3.5-flash", which never existed, so
+        // every key came back invalid (404) however new it was.
         KeyTarget::Ai(Provider::Gemini) => HttpRequest {
-            method: "POST",
-            url: format!("{GEMINI_MODELS_URL}{}:generateContent", chosen("gemini")),
-            headers: vec![json_type(), header("x-goog-api-key", key)],
-            body: json::object(vec![(
-                "contents",
-                json::array(vec![json::object(vec![(
-                    "parts",
-                    json::array(vec![json::object(vec![("text", Value::from("hi"))])]),
-                )])]),
-            )])
-            .to_json()
-            .into_bytes(),
+            method: "GET",
+            url: GEMINI_MODELS_URL.to_string(),
+            headers: vec![header("x-goog-api-key", key)],
+            body: Vec::new(),
             cancel: cancel.clone(),
         },
         KeyTarget::Ai(Provider::Groq) => chat(GROQ_URL, "groq"),
@@ -603,13 +601,10 @@ mod tests {
             ),
             (
                 KeyTarget::Ai(Provider::Gemini),
-                "POST",
-                "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent",
-                vec![
-                    ("Content-Type", "application/json"),
-                    ("x-goog-api-key", "k-1"),
-                ],
-                br#"{"contents":[{"parts":[{"text":"hi"}]}]}"#.to_vec(),
+                "GET",
+                "https://generativelanguage.googleapis.com/v1beta/models",
+                vec![("x-goog-api-key", "k-1")],
+                Vec::new(),
             ),
             (
                 KeyTarget::Ai(Provider::OpenRouter),
@@ -728,13 +723,14 @@ mod tests {
         test_api_key(&fake, "gemini", "k", Some("gemini-9-pro"));
         assert_eq!(
             fake.only_request().url,
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-9-pro:generateContent"
+            "https://generativelanguage.googleapis.com/v1beta/models"
         );
         // No model chosen is the default, and so is an empty one.
         assert_eq!(asked("groq", None), asked("groq", Some("")));
         assert_eq!(asked("gemini", None), asked("gemini", Some("")));
-        // The two that do not answer a question have no model in what they are sent.
-        for id in ["openrouter", "nvidia"] {
+        // The ones that do not answer a question have no model in what they
+        // are sent — gemini included: its models listing needs none.
+        for id in ["openrouter", "nvidia", "gemini"] {
             assert_eq!(asked(id, Some("my-model")), asked(id, None), "{id}");
         }
     }
@@ -1021,12 +1017,11 @@ mod tests {
         assert_eq!(GROK_URL, "https://api.x.ai/v1/chat/completions");
         assert_eq!(
             GEMINI_MODELS_URL,
-            "https://generativelanguage.googleapis.com/v1beta/models/"
+            "https://generativelanguage.googleapis.com/v1beta/models"
         );
         assert_eq!(
             DEFAULT_MODELS,
             [
-                ("gemini", "gemini-3.5-flash"),
                 ("groq", "openai/gpt-oss-120b"),
                 ("openai", "gpt-4o"),
                 ("anthropic", "claude-haiku-4-5-20251001"),

@@ -1248,6 +1248,21 @@ release*.
   by both workflows beside the zip) installs per-user with a Start-menu
   shortcut, the app's icon and a real uninstaller entry, so the Rust app
   shows up in Installed apps like the Electron one does.
+- **Gemini keys always came back invalid.** Both apps tried a key by
+  asking one model — the fallback in both, and the Electron store's
+  default — named `gemini-3.5-flash`, which never existed (the model lists
+  already said so). Google's 404 for the missing model was displayed as
+  "Invalid Gemini Key", so a brand-new key failed while every other
+  provider's test, which asks something real, passed. The Gemini test now
+  lists models instead of asking one — the listing needs no model at all —
+  in the TypeScript and mirrored in Rust (`keys.rs`: `DEFAULT_MODELS`
+  loses its Gemini entry, `GEMINI_MODELS_URL` loses the trailing slash it
+  shared with the model name), the keys parity fixture regenerated from
+  the page, and `electron/ipc.ts` defaults to and migrates to
+  `gemini-3.6-flash`, with `gemini-3.5-flash` joining its dead-model list.
+  Gates: rustfmt, workspace tests (536), clippy `-D warnings`; `npm test`
+  (192), typecheck, fixtures current.
+
 
 The release itself — tagging `v4.1.0` and publishing the draft release
 text — is left to the maintainer: everything the tag needs is built and

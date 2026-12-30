@@ -133,10 +133,15 @@ export async function testApiKey(
         : { status: "invalid", message: `Invalid Key (HTTP ${res.status})` };
     }
     if (providerId === "gemini") {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${selectedModel || "gemini-3.5-flash"}:generateContent`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify({ contents: [{ parts: [{ text: "hi" }] }] }),
+      // A listing, not a one-word answer: whether the key is accepted must
+      // not hinge on any one model existing. This used to ask the fallback
+      // model "gemini-3.5-flash", which never existed, so every key came
+      // back "Invalid Gemini Key" (404) however new it was. The models
+      // listing costs nothing and answers for the key alone. (The
+      // selectedModel argument is not needed for it.)
+      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
+        method: "GET",
+        headers: { "x-goog-api-key": key },
         signal: AbortSignal.timeout(10000),
       });
       if (res.ok) return { status: "valid", message: "Gemini Key Valid! 🔵" };

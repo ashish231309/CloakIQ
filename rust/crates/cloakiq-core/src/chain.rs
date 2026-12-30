@@ -92,11 +92,21 @@ pub fn stream_with_fallback(
 
     let mut failures: Vec<Failure> = Vec::new();
     for (index, name) in candidates.iter().copied().enumerate() {
-        // The chosen provider keeps the user's model; anyone standing in
-        // for it answers with its own. Checked by name, not by position: a
-        // rerouted screenshot can put the chosen provider further back.
+        // The chosen provider keeps the user's model (see
+        // `ai::primary_model` for the one case it does not: a model the
+        // catalog no longer lists); anyone standing in for it answers with
+        // its own. Checked by name, not by position: a rerouted screenshot
+        // can put the chosen provider further back.
         let model = if name == request.primary {
-            request.answer.model.clone()
+            ai::primary_model(
+                name,
+                &request.answer.model,
+                request.speed,
+                request.speed_at,
+                has_image,
+                request.now,
+            )
+            .to_string()
         } else {
             ai::stand_in_model(
                 name,

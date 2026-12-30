@@ -2,18 +2,23 @@ import type { AIProvider, AIRequestOptions } from "./types";
 import { ApiError, toTransportError, extractApiErrorMessage } from "./types";
 
 export const NVIDIA_MODELS = [
-  // All 3 of this list's previous IDs had reached end of life and were pulled from
-  // NVIDIA's catalog entirely: nemotron-super-49b-v1.5 and llama-3.3-70b-instruct both
-  // EOL'd 2026-08-26, mixtral-8x7b-instruct-v0.1 EOL'd 2026-07-27 — confirmed directly
-  // against the live endpoint (POST .../v1/chat/completions returns HTTP 410 "has
-  // reached its end of life" for each), not just the catalog's product pages, since
-  // those kept showing the old IDs as if nothing had changed. Every NVIDIA call had
-  // been failing for every user since the first of those EOL dates. Replaced with 3
-  // IDs individually confirmed live the same way (a bad key gets HTTP 403 "Authorization
-  // failed", not 410/404 — proof the model itself resolves) as of 2026-10-17.
-  { id: "nvidia/llama-3.1-nemotron-70b-instruct", name: "Llama 3.1 Nemotron 70B Instruct" },
-  { id: "mistralai/mixtral-8x22b-v0.1", name: "Mixtral 8x22B" },
-  { id: "deepseek-ai/deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash" },
+  // Every ID from the previous list failed at chat time while passing the
+  // key test: /v1/models lists models that then refuse chat completions
+  // ("Function not found for account", checked live 2026-10-24), so a green
+  // key test says nothing about any model answering.
+  // nvidia/llama-3.1-nemotron-70b-instruct (was the default): listed, chat
+  // 404. mistralai/mixtral-8x22b-v0.1: listed, never confirmed callable
+  // (its -instruct- sibling answers 410 end-of-life). deepseek-ai/
+  // deepseek-v4.1-flash: listed, no answer within 150 s in the same probe.
+  // Before those, three more IDs had EOL'd outright (410):
+  // nemotron-super-49b-v1.5 and llama-3.3-70b-instruct on 2026-08-26,
+  // mixtral-8x7b-instruct-v0.1 on 2026-07-27.
+  // The three below each answered a live chat request (HTTP 200) in that
+  // 2026-10-24 probe. NIM still stalls intermittently on free keys; the
+  // proxy's 30 s timeout plus provider fallback cover a stall.
+  { id: "openai/gpt-oss-20b", name: "GPT-OSS 20B" },
+  { id: "z-ai/glm-5.3-flash", name: "GLM 5.3 Flash" },
+  { id: "nvidia/nemotron-3.5-lightning-30b-a3b", name: "Nemotron 3.5 Lightning 30B" },
 ];
 
 export class NvidiaProvider implements AIProvider {

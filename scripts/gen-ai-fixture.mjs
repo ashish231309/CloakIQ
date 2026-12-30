@@ -119,10 +119,13 @@ const ALL = ["groq", "gemini", "openrouter", "nvidia", "openai", "anthropic", "g
 // Filled in by the catalog loop: the providers that cannot look at a screenshot.
 const blind = new Set();
 const modelsOf = (p) => providers[p].listModels();
-const named = new Map([
-  ...OPENROUTER_FREE_MODELS.map((m) => [m.id, m]),
-  ...NVIDIA_MODELS.map((m) => [m.id, m]),
-]);
+// Labels are scoped per provider: the same model id can be listed by two
+// providers (openai/gpt-oss-20b is on both Groq and NVIDIA), and one
+// provider's label must not become the other's name in the catalog.
+const namedByProvider = {
+  openrouter: new Map(OPENROUTER_FREE_MODELS.map((m) => [m.id, m])),
+  nvidia: new Map(NVIDIA_MODELS.map((m) => [m.id, m])),
+};
 
 const records = [];
 const emit = (record) => records.push(record);
@@ -131,8 +134,8 @@ const emit = (record) => records.push(record);
 for (const p of ALL) {
   const models = modelsOf(p).map((id) => ({
     id,
-    name: named.get(id)?.name ?? id,
-    desc: named.get(id)?.desc ?? "",
+    name: namedByProvider[p]?.get(id)?.name ?? id,
+    desc: namedByProvider[p]?.get(id)?.desc ?? "",
     q: MODEL_QUALITY[p]?.[id] ?? 2,
   }));
   // A provider that cannot see is moved behind one that can when a request

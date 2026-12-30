@@ -9,8 +9,19 @@ import { ApiError, toTransportError } from "./types";
 // Sorted Arrays / Minimum Window Substring (all passed, run against real tests).
 // This app wants short, glanceable answers fast, so thinking is switched off.
 // Pro models can't turn thinking off, so they keep their default.
-function thinkingConfigFor(model: string): { thinkingBudget: number } | undefined {
-  return /pro/i.test(model) ? undefined : { thinkingBudget: 0 };
+function thinkingConfigFor(model: string): Record<string, unknown> | undefined {
+  if (/pro/i.test(model)) return undefined;
+  // Gemini 3.x replaced the token budget with a level. "minimal" is the
+  // floor on 3.6 Flash and 3.1 Flash-Lite (both confirmed live); 3.8 Flash
+  // rejects "minimal" outright ("Thinking level MINIMAL is not supported
+  // for this model") and takes "low". Gemini 2.x still takes the budget,
+  // where 0 switches thinking off.
+  if (/^gemini-[3-9]/i.test(model)) {
+    return /^gemini-3\.8-flash$/i.test(model)
+      ? { thinkingLevel: "low" }
+      : { thinkingLevel: "minimal" };
+  }
+  return { thinkingBudget: 0 };
 }
 
 export class GeminiProvider implements AIProvider {
@@ -111,14 +122,19 @@ export class GeminiProvider implements AIProvider {
 
     let response = await send();
 
-    // A model variant that rejects thinkingConfig must not break the answer:
-    // drop it and retry once with Gemini's defaults.
+    // A model variant that rejects the thinking config — or, on the newest
+    // models, the deprecated sampling parameters — must not break the
+    // answer: step down and retry. Google's 400 for a refused
+    // thinkingBudget does not name the field ("Request contains an invalid
+    // argument"), so this keys on the status alone; a 400 from something
+    // else simply fails again below after one extra round-trip.
     if (response.status === 400 && thinking) {
-      const detail = await response.clone().text().catch(() => "");
-      if (/thinking/i.test(detail)) {
-        delete generationConfig.thinkingConfig;
-        response = await send();
-      }
+      delete generationConfig.thinkingConfig;
+      response = await send();
+    }
+    if (response.status === 400) {
+      for (const key of ["temperature", "topP", "topK"]) delete generationConfig[key];
+      response = await send();
     }
 
     if (!response.ok) {
@@ -144,6 +160,23 @@ export class GeminiProvider implements AIProvider {
       throw new ApiError(`Gemini API error: ${rawMessage}`, response.status, "gemini");
     }
 
+    // One SSE line → the answer text in it. A chunk can carry several
+    // parts; thought parts are the model's reasoning, never the answer,
+    // and are skipped — taking only parts[0] (as this used to) could
+    // yield a thought as if it were the reply.
+    const textsOf = (line: string): string[] => {
+      try {
+        const data = JSON.parse(line.slice(6));
+        const parts = data.candidates?.[0]?.content?.parts;
+        if (!Array.isArray(parts)) return [];
+        return parts
+          .filter((part) => part && !part.thought && typeof part.text === "string" && part.text.length > 0)
+          .map((part) => part.text as string);
+      } catch {
+        return [];
+      }
+    };
+
     const reader = response.body!.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -158,26 +191,14 @@ export class GeminiProvider implements AIProvider {
 
       for (const line of lines) {
         if (line.startsWith("data: ")) {
-          try {
-            const data = JSON.parse(line.slice(6));
-            const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (text) yield text;
-          } catch {
-            /* skip malformed chunks */
-          }
+          for (const text of textsOf(line)) yield text;
         }
       }
     }
 
     // Process remaining buffer
     if (buffer.startsWith("data: ")) {
-      try {
-        const data = JSON.parse(buffer.slice(6));
-        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (text) yield text;
-      } catch {
-        /* skip */
-      }
+      for (const text of textsOf(buffer)) yield text;
     }
   }
 }

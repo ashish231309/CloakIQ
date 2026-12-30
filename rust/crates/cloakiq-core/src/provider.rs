@@ -644,6 +644,32 @@ fn openai_line(line: &str, on_text: &mut dyn FnMut(&str) -> bool) -> bool {
 
 /// One `data:` line of a Gemini stream: the text of the first part of the
 /// first candidate.
+/// How thinking is turned down, per model family. Gemini 2.x takes a token
+/// budget (0 = off). Gemini 3.x dropped the budget for a level: "minimal"
+/// is the floor on 3.6 Flash and 3.1 Flash-Lite (both confirmed live), but
+/// 3.8 Flash rejects "minimal" outright ("Thinking level MINIMAL is not
+/// supported for this model") and takes "low". Pro models keep their
+/// default. Mirrors `thinkingConfigFor` in src/lib/ai/gemini.ts.
+fn gemini_thinking(model: &str) -> Option<Value> {
+    if contains_ignore_case(model, "pro") {
+        return None;
+    }
+    let lower = model.to_ascii_lowercase();
+    let generation_three_plus = lower
+        .strip_prefix("gemini-")
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(|digit| ('3'..='9').contains(&digit));
+    if generation_three_plus {
+        let level = if lower == "gemini-3.8-flash" {
+            "low"
+        } else {
+            "minimal"
+        };
+        return Some(json::object(vec![("thinkingLevel", Value::from(level))]));
+    }
+    Some(json::object(vec![("thinkingBudget", Value::from(0))]))
+}
+
 fn gemini_line(line: &str, on_text: &mut dyn FnMut(&str) -> bool) -> bool {
     match line.strip_prefix("data: ") {
         Some(payload) => gemini_payload(payload, on_text),
@@ -651,24 +677,40 @@ fn gemini_line(line: &str, on_text: &mut dyn FnMut(&str) -> bool) -> bool {
     }
 }
 
-/// The JSON of one `data:` line of a Gemini stream.
+/// The JSON of one `data:` line of a Gemini stream. A chunk can carry
+/// several parts; thought parts are the model's reasoning, never the
+/// answer, and are skipped — taking only the first part (as this used to)
+/// could yield a thought as if it were the reply. Mirrors `textsOf` in
+/// src/lib/ai/gemini.ts.
 fn gemini_payload(payload: &str, on_text: &mut dyn FnMut(&str) -> bool) -> bool {
     let Ok(data) = json::parse(payload) else {
         return true;
     };
-    let text = data
+    let parts = data
         .get("candidates")
         .and_then(Value::as_array)
         .and_then(|candidates| candidates.first())
         .and_then(|candidate| candidate.get("content"))
         .and_then(|content| content.get("parts"))
-        .and_then(Value::as_array)
-        .and_then(|parts| parts.first())
-        .and_then(|part| part.get("text"));
-    match text {
-        Some(text) if truthy(text) => on_text(&display(text)),
-        _ => true,
+        .and_then(Value::as_array);
+    let Some(parts) = parts else {
+        return true;
+    };
+    let mut keep_going = true;
+    for part in parts {
+        if part.get("thought").is_some_and(truthy) {
+            continue;
+        }
+        if let Some(Value::String(text)) = part.get("text") {
+            if !text.is_empty() {
+                keep_going = on_text(text);
+                if !keep_going {
+                    break;
+                }
+            }
+        }
     }
+    keep_going
 }
 
 /// The rest of an OpenAI-style stream: an error status, or the lines.
@@ -779,24 +821,23 @@ fn gemini(
     ]));
 
     // Gemini 3 Flash models think by default, which costs seconds before
-    // the first word; thinking is switched off. Pro models cannot turn it
-    // off and keep their default.
-    let thinking = !contains_ignore_case(&model, "pro");
-    let body = |with_thinking: bool| {
-        let mut config = vec![
-            (
-                "maxOutputTokens",
-                Value::from(request.max_tokens.unwrap_or(4096)),
-            ),
-            ("temperature", Value::from(0.4)),
-            ("topP", Value::from(0.95)),
-            ("topK", Value::from(40)),
-        ];
+    // the first word; thinking is turned down as far as the model allows.
+    // Pro models cannot turn it down and keep their default.
+    let thinking = gemini_thinking(&model);
+    let body = |with_thinking: bool, with_sampling: bool| {
+        let mut config = vec![(
+            "maxOutputTokens",
+            Value::from(request.max_tokens.unwrap_or(4096)),
+        )];
+        if with_sampling {
+            config.push(("temperature", Value::from(0.4)));
+            config.push(("topP", Value::from(0.95)));
+            config.push(("topK", Value::from(40)));
+        }
         if with_thinking {
-            config.push((
-                "thinkingConfig",
-                json::object(vec![("thinkingBudget", Value::from(0))]),
-            ));
+            if let Some(thinking) = &thinking {
+                config.push(("thinkingConfig", thinking.clone()));
+            }
         }
         json::object(vec![
             ("contents", Value::Array(contents.clone())),
@@ -805,7 +846,7 @@ fn gemini(
         .to_json()
         .into_bytes()
     };
-    let send_once = |with_thinking: bool| {
+    let send_once = |with_thinking: bool, with_sampling: bool| {
         send(
             http,
             &url,
@@ -813,20 +854,25 @@ fn gemini(
                 header("Content-Type", "application/json"),
                 header("x-goog-api-key", request.key()),
             ],
-            body(with_thinking),
+            body(with_thinking, with_sampling),
             cancel,
             "Gemini",
         )
     };
 
-    let mut response = send_once(thinking)?;
-    // A model variant that rejects thinkingConfig must not break the
-    // answer: drop it and ask once more with Gemini's defaults.
-    if response.status() == 400 && thinking {
-        let detail = read_all(response.as_mut()).unwrap_or_default();
-        if contains_ignore_case(&detail, "thinking") {
-            response = send_once(false)?;
-        }
+    let mut response = send_once(true, true)?;
+    // A model variant that rejects the thinking config — or, on the newest
+    // models, the deprecated sampling parameters — must not break the
+    // answer: step down and ask again. Google's 400 for a refused
+    // thinkingBudget does not name the field ("Request contains an invalid
+    // argument"), so this keys on the status alone; a 400 from something
+    // else simply fails again below after one extra round-trip.
+    // Mirrors the ladder in src/lib/ai/gemini.ts.
+    if response.status() == 400 && thinking.is_some() {
+        response = send_once(false, true)?;
+    }
+    if response.status() == 400 {
+        response = send_once(false, false)?;
     }
 
     let status = response.status();

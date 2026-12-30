@@ -45,7 +45,10 @@ class StubProvider implements AIProvider {
   }
 
   listModels(): string[] {
-    return this.opts.models ?? [`${this.name}-first`];
+    // "chosen-model" is listed (last, so stand-ins still use the first
+    // model): the primary keeps its chosen model only while the provider
+    // lists it — see primaryModel in src/lib/ai/index.ts.
+    return this.opts.models ?? [`${this.name}-first`, "chosen-model"];
   }
 
   async *streamSolution(options: AIRequestOptions): AsyncGenerator<string> {
@@ -438,6 +441,17 @@ test("19. the chosen provider keeps its model; a stand-in uses its own first mod
     assert.equal(groq.calls[0].model, "chosen-model");
     assert.equal(gemini.calls[0].model, "gemini-3.6-flash");
     assert.equal(gemini.calls[0].apiKey, "k2");
+  } finally {
+    restore();
+  }
+});
+
+test("19b. a chosen model the provider no longer lists is replaced by its stand-in model", async () => {
+  const gemini = new StubProvider("gemini", { models: ["gemini-3.6-flash", "gemini-3.8-flash"] });
+  install({ gemini });
+  try {
+    await collect("gemini", request({ model: "gemini-retired" }), { gemini: "k2" }, true);
+    assert.equal(gemini.calls[0].model, "gemini-3.6-flash");
   } finally {
     restore();
   }

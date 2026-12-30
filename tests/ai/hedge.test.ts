@@ -34,7 +34,9 @@ class TimedStub implements AIProvider {
   }
 
   listModels(): string[] {
-    return [`${this.name}-first`];
+    // "chosen-model" listed last so the primary keeps it (see
+    // primaryModel in src/lib/ai/index.ts) while stand-ins use the first.
+    return [`${this.name}-first`, "chosen-model"];
   }
 
   async *streamSolution(options: AIRequestOptions): AsyncGenerator<string> {

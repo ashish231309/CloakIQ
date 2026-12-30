@@ -14,7 +14,9 @@ class Stub implements AIProvider {
   name: string;
   models: string[];
   calls = 0;
-  constructor(name: string, models = [`${name}-first`, `${name}-second`]) {
+  // "chosen-model" listed last: the primary keeps it (see primaryModel in
+    // src/lib/ai/index.ts) while stand-ins still use the first two models.
+    constructor(name: string, models = [`${name}-first`, `${name}-second`, "chosen-model"]) {
     this.name = name;
     this.models = models;
   }

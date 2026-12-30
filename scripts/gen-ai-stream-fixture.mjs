@@ -315,7 +315,7 @@ const MODELS = {
   groq: "openai/gpt-oss-120b",
   gemini: "gemini-3.6-flash",
   openrouter: "openrouter/auto",
-  nvidia: "nvidia/llama-3.1-nemotron-70b-instruct",
+  nvidia: "openai/gpt-oss-20b",
   openai: "gpt-5.6-sol",
   anthropic: "claude-sonnet-5",
   grok: "grok-4.6",
@@ -402,12 +402,15 @@ for (const p of ALL) {
         [204, ""],
       ];
   for (const [status, refusal, statusText] of refusals) {
+    const spec = fail(status, refusal, statusText);
     await run({
       name: `${p} refuses with ${status}: ${refusal.slice(0, 40)}`,
       primary: p,
       model,
       keys,
-      responses: [fail(status, refusal, statusText)],
+      // Gemini steps its generation config down twice on a 400 before
+      // giving up (see gemini.ts), so its refusal is queued three times.
+      responses: p === "gemini" && status === 400 ? [spec, spec, spec] : [spec],
     });
   }
 
@@ -561,48 +564,47 @@ await run({
   ],
 });
 await run({
-  name: "gemini does not retry a 400 about something else",
+  // Google's 400 for a refused thinkingBudget is a bare "Request contains
+  // an invalid argument" — it never names the field, which is why the
+  // step-down keys on the status alone now.
+  name: "gemini retries a 400 that does not mention thinking",
   primary: "gemini",
   model: "gemini-3.6-flash",
   keys: { gemini: "k-gemini" },
   responses: [
-    fail(400, '{"error":{"message":"the prompt is too long"}}', "Bad Request"),
-    ok(sse([geminiChunk("never asked")])),
+    fail(400, '{"error":{"message":"Request contains an invalid argument."}}', "Bad Request"),
+    ok(sse([geminiChunk("retried")])),
   ],
 });
 await run({
-  name: "gemini retries once only",
+  name: "gemini drops the sampling parameters when the stepped-down request is still refused",
+  primary: "gemini",
+  model: "gemini-3.6-flash",
+  keys: { gemini: "k-gemini" },
+  responses: [
+    fail(400, '{"error":{"message":"Request contains an invalid argument."}}', "Bad Request"),
+    fail(400, '{"error":{"message":"Request contains an invalid argument."}}', "Bad Request"),
+    ok(sse([geminiChunk("retried")])),
+  ],
+});
+await run({
+  name: "gemini gives up after stepping down twice",
   primary: "gemini",
   model: "gemini-3.6-flash",
   keys: { gemini: "k-gemini" },
   responses: [
     fail(400, '{"error":{"message":"Thinking budget is invalid"}}', "Bad Request"),
     fail(400, '{"error":{"message":"thinkingConfig is still wrong"}}', "Bad Request"),
+    fail(400, '{"error":{"message":"final refusal"}}', "Bad Request"),
   ],
 });
 await run({
-  name: "gemini reads a 400 that is not JSON before deciding",
-  primary: "gemini",
-  model: "gemini-3.6-flash",
-  keys: { gemini: "k-gemini" },
-  responses: [fail(400, "THINKING is not allowed", "Bad Request"), ok(sse([geminiChunk("retried")]))],
-});
-await run({
-  name: "gemini keeps thinking off for a pro model out of the catalog",
+  name: "a chosen model the catalog no longer lists is replaced by the stand-in model",
   primary: "gemini",
   model: "gemini-3.1-pro-preview",
   keys: { gemini: "k-gemini" },
-  responses: [fail(400, '{"error":{"message":"thinkingConfig is not supported"}}', "Bad Request")],
+  responses: [ok(sse([geminiChunk("from the stand-in")]))],
 });
-for (const [index, model] of ["gemini-3.1-pro-preview", "GEMINI-PRO", "gemini-3.6-PRO-flash", "gemini-3.6-fla pro sh"].entries()) {
-  await run({
-    name: `gemini is asked about a model with "pro" in its name (${index})`,
-    primary: "gemini",
-    model,
-    keys: { gemini: "k-gemini" },
-    responses: [ok(sse([geminiChunk("ok")]))],
-  });
-}
 for (const [index, message] of [
   "Resource has been exhausted (e.g. check quota). Quota exceeded for quota metric per day",
   "You exceeded your per-day quota",
@@ -922,8 +924,8 @@ await run({
   model: MODELS.openai,
   keys: ALL_KEYS,
   image: "iVBORw0KGgo=",
-  speed: { "groq:openai/gpt-oss-120b": 100, "nvidia:nvidia/llama-3.1-nemotron-70b-instruct": 50 },
-  at: { "groq:openai/gpt-oss-120b": NOW - 1000, "nvidia:nvidia/llama-3.1-nemotron-70b-instruct": NOW - 1000 },
+  speed: { "groq:openai/gpt-oss-120b": 100, "nvidia:openai/gpt-oss-20b": 50 },
+  at: { "groq:openai/gpt-oss-120b": NOW - 1000, "nvidia:openai/gpt-oss-20b": NOW - 1000 },
   responses: [refusal("openai", 500), answer("gemini", "from gemini")],
 });
 await run({

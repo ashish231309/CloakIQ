@@ -73,6 +73,20 @@
 
 ### Fixed
 
+- **Gemini and NVIDIA answer again when their key is the chosen one.**
+  Testing a key proved only that the key exists; answering with it went
+  through two more faults. NVIDIA's three listed models all refuse chat
+  completions today — one answers 404 "Function not found for account"
+  despite sitting in the models list the key test reads, one never
+  answers at all — replaced with three models each confirmed answering
+  live. Gemini 3.x models refuse the app's thinking-off request with a
+  bare 400 that never names the offending field, so the old retry (which
+  waited for the word "thinking") never fired; the config is now chosen
+  per model family — 3.6 Flash and 3.1 Flash-Lite take the minimal
+  thinking level, 3.8 Flash takes low — and steps down twice on any 400
+  before giving up. And the answer path no longer asks a provider for a
+  model its catalog no longer lists: a retired model saved in settings
+  used to fail every answer until re-picked by hand.
 - **A fresh Gemini key is no longer called invalid.** Trying a Gemini key
   asked a model that never existed — `gemini-3.5-flash` was the fallback
   in both apps (and the Electron app's built-in default) — so Google

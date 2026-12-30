@@ -1263,6 +1263,30 @@ release*.
   Gates: rustfmt, workspace tests (536), clippy `-D warnings`; `npm test`
   (192), typecheck, fixtures current.
 
+- **Gemini and NVIDIA keys tested fine but could not answer.** With the
+  key test repaired, activating either provider still failed over to
+  another provider. Three faults in the answering path: NVIDIA's whole
+  list is callable in name only — a live probe on 2026-10-24 shows its
+  /v1/models entries answering chat 404 "Function not found for account"
+  or not answering at all, while the key test (a models listing) passes —
+  so the list is now three IDs that each answered live
+  (`openai/gpt-oss-20b`, `z-ai/glm-5.3-flash`,
+  `nvidia/nemotron-3.5-lightning-30b-a3b`), mirrored in the Rust catalog.
+  Gemini 3.x rejects `thinkingBudget: 0` with a generic 400 that never
+  says "thinking", so the retry keyed on that word never fired; the
+  thinking config is now per family (`minimal` for 3.6 Flash and 3.1
+  Flash-Lite, `low` for 3.8 Flash, which rejects `minimal`) with a
+  status-keyed step-down (drop thinking, then drop the sampling
+  parameters), and SSE parsing takes every text part while skipping
+  thought parts instead of only `parts[0]`. And the chosen provider was
+  asked for `settings.activeModel` verbatim, so a retired model saved by
+  an older version failed every answer; `primaryModel` (Rust:
+  `primary_model`) substitutes the stand-in model when the catalog no
+  longer lists the chosen one. Fixtures regenerated — the AI generator's
+  label map is now scoped per provider, since `openai/gpt-oss-20b` sits
+  on both Groq and NVIDIA. Gates: rustfmt, workspace tests (536),
+  clippy `-D warnings`; `npm test` (193), typecheck, fixtures current.
+
 
 The release itself — tagging `v4.1.0` and publishing the draft release
 text — is left to the maintainer: everything the tag needs is built and

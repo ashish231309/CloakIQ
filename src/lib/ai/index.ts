@@ -174,6 +174,26 @@ export function standInModel(
  * measured ones and keeps the default order. Speed never overrides health,
  * vision or the user's own choice of provider.
  */
+/**
+ * The model the chosen provider answers with: the user's chosen model when
+ * the provider still lists it, its stand-in model when it does not. A saved
+ * setting can name a model the catalog has since retired — the store's
+ * migrations only know the dead IDs they name — and asking anyway would
+ * fail every answer (and mark the provider unhealthy for ten minutes) until
+ * the user happened to re-pick the model in settings. So the answer path
+ * refuses to ask a provider for a model it no longer lists.
+ */
+export function primaryModel(
+  name: ProviderName,
+  chosen: string,
+  modelSpeed?: ModelSpeed,
+  modelSpeedAt?: Record<string, number>,
+  hasImage = false,
+): string {
+  const models = getProvider(name).listModels();
+  return models.includes(chosen) ? chosen : standInModel(name, modelSpeed, modelSpeedAt, hasImage);
+}
+
 export function candidateOrder(
   primaryName: ProviderName,
   options: AIRequestOptions,
@@ -219,7 +239,9 @@ export function candidateOrder(
   // when nothing else answers.
   if (candidates.length > 1) {
     const fingerprint = (name: ProviderName) => {
-      const model = name === primaryName ? options.model : standIn(name);
+      const model = name === primaryName
+        ? primaryModel(name, options.model, modelSpeed, modelSpeedAt, hasImage)
+        : standIn(name);
       return failureFingerprint(apiKeys[name] ?? "", model);
     };
     const healthy = candidates.filter((name) => !isUnhealthy(name, fingerprint(name)));
@@ -257,13 +279,17 @@ export async function* streamWithFallback(
   for (let i = 0; i < candidates.length; i++) {
     const name = candidates[i];
     const provider = getProvider(name);
-    // The primary keeps the user's chosen model; anyone else standing in for
-    // it has no "chosen" model for this session, so it answers with its own
+    // The primary keeps the user's chosen model (see primaryModel for the
+    // one case it does not: a model the catalog no longer lists); anyone
+    // else standing in for it has no "chosen" model for this session, so it
+    // answers with its own
     // fastest recently measured standard-quality model, or its first listed
     // model when there is none (see standInModel). Checked by NAME, not index
     // 0, since a vision reroute can push the true primary to a later position.
     const isPrimary = name === primaryName;
-    const model = isPrimary ? options.model : standInModel(name, modelSpeed, modelSpeedAt, hasImage);
+    const model = isPrimary
+      ? primaryModel(name, options.model, modelSpeed, modelSpeedAt, hasImage)
+      : standInModel(name, modelSpeed, modelSpeedAt, hasImage);
     let yieldedAny = false;
     onAttempt?.({ provider: name, model, attempt: i });
     try {
@@ -353,7 +379,7 @@ export async function* streamWithHedge(
   const canTake = (name: ProviderName) => !options.base64Image || !VISION_INCAPABLE.has(name);
   const hedgeName: ProviderName = order.slice(1).find(canTake) ?? order[0] ?? primaryName;
   const hedgeModel = hedgeName === primaryName
-    ? options.model
+    ? primaryModel(hedgeName, options.model, cfg.modelSpeed, cfg.modelSpeedAt, !!options.base64Image)
     : standInModel(hedgeName, cfg.modelSpeed, cfg.modelSpeedAt, !!options.base64Image);
 
   const ctrlA = new AbortController();
@@ -374,7 +400,11 @@ export async function* streamWithHedge(
   let firstError: unknown = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   // The latest attempt of racer A, so the winner report knows what A was on.
-  let attemptA: AttemptInfo = { provider: primaryName, model: options.model, attempt: 0 };
+  let attemptA: AttemptInfo = {
+    provider: primaryName,
+    model: primaryModel(primaryName, options.model, cfg.modelSpeed, cfg.modelSpeedAt, !!options.base64Image),
+    attempt: 0,
+  };
 
   const stopTimer = () => {
     if (timer) { clearTimeout(timer); timer = null; }

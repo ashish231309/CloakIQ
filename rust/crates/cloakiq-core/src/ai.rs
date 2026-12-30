@@ -505,6 +505,29 @@ pub fn stand_in_model(
         .map_or(first, |model| model.id)
 }
 
+/// The model the chosen provider answers with: the user's chosen model when
+/// the provider still lists it, its stand-in model when it does not. A saved
+/// setting can name a model the catalog has since retired — the store's
+/// migrations only know the dead IDs they name — and asking anyway would
+/// fail every answer (and mark the provider unhealthy for ten minutes)
+/// until the user happened to re-pick the model in settings. So the answer
+/// path refuses to ask a provider for a model it no longer lists.
+///
+/// Mirrors `primaryModel` in `src/lib/ai/index.ts`.
+pub fn primary_model(
+    name: Provider,
+    chosen: &str,
+    speed: Option<&ModelSpeed>,
+    speed_at: Option<&ModelSpeedAt>,
+    has_image: bool,
+    now: f64,
+) -> &'static str {
+    match name.models().iter().find(|model| model.id == chosen) {
+        Some(model) => model.id,
+        None => stand_in_model(name, speed, speed_at, has_image, now),
+    }
+}
+
 /// The order providers are tried in for one request: the chosen provider
 /// first, then — if auto-switch is on — every other configured provider,
 /// with a screenshot-capable provider always ahead of a blind one and a
@@ -572,7 +595,14 @@ pub fn candidate_order(request: &OrderRequest<'_>, health: &mut Health) -> Vec<P
     if candidates.len() > 1 {
         let fingerprint = |name: Provider| {
             let model = if name == request.primary {
-                request.model
+                primary_model(
+                    name,
+                    request.model,
+                    request.speed,
+                    request.speed_at,
+                    has_image,
+                    request.now,
+                )
             } else {
                 stand_in(name)
             };

@@ -1,5 +1,6 @@
 import type { AIProvider, AIRequestOptions } from "./types";
 import { ApiError, toTransportError, extractApiErrorMessage } from "./types";
+import { stripThink } from "./thinkFilter";
 
 export const NVIDIA_MODELS = [
   // Every ID from the previous list failed at chat time while passing the
@@ -99,7 +100,8 @@ export class NvidiaProvider implements AIProvider {
 
       const response = JSON.parse(result.data);
       const content = response.choices?.[0]?.message?.content;
-      if (content) return content;
+      const clean = content ? stripThink(typeof content === "string" ? content : String(content)) : "";
+      if (clean) return clean;
       throw new Error("No content in NVIDIA response");
     };
 

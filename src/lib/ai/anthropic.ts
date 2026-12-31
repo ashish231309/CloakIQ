@@ -1,5 +1,6 @@
 import type { AIProvider, AIRequestOptions } from "./types";
 import { ApiError, toTransportError, extractApiErrorMessage } from "./types";
+import { stripThink } from "./thinkFilter";
 
 export class AnthropicProvider implements AIProvider {
   name = "anthropic";
@@ -92,7 +93,15 @@ export class AnthropicProvider implements AIProvider {
       }
 
       const response = JSON.parse(result.data);
-      const content = response.content?.[0]?.text;
+      // Every text block, in order: a thinking block may come first, and
+      // reading only block [0] would take the model's working for the
+      // reply (or nothing at all). Thinking blocks are skipped here.
+      const blocks = Array.isArray(response.content) ? response.content : [];
+      const joined = blocks
+        .filter((b: any) => b?.type === "text" && typeof b.text === "string")
+        .map((b: any) => b.text)
+        .join("");
+      const content = joined ? stripThink(joined) : "";
       
       if (content) {
         yield content;

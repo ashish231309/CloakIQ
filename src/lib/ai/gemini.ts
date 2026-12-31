@@ -1,5 +1,6 @@
 import type { AIProvider, AIRequestOptions } from "./types";
 import { ApiError, toTransportError } from "./types";
+import { ThinkFilter } from "./thinkFilter";
 
 // Gemini 3.x Flash models "think" by default: hundreds of hidden tokens are
 // generated before the first visible word. Measured on this app's own prompts
@@ -215,6 +216,7 @@ export class GeminiProvider implements AIProvider {
         }
       };
 
+      const think = new ThinkFilter();
       const reader = response.body!.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
@@ -229,15 +231,24 @@ export class GeminiProvider implements AIProvider {
 
         for (const line of lines) {
           if (line.startsWith("data: ")) {
-            for (const text of textsOf(line)) yield text;
+            for (const text of textsOf(line)) {
+              const clean = think.push(text);
+              if (clean) yield clean;
+            }
           }
         }
       }
 
       // Process remaining buffer
       if (buffer.startsWith("data: ")) {
-        for (const text of textsOf(buffer)) yield text;
+        for (const text of textsOf(buffer)) {
+          const clean = think.push(text);
+          if (clean) yield clean;
+        }
       }
+
+      const tail = think.flush();
+      if (tail) yield tail;
     };
 
     try {

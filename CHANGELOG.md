@@ -105,6 +105,17 @@
 
 ### Fixed
 
+- **A reasoning model's working no longer reaches the answer panel.**
+  Models that think out loud (Nemotron, DeepSeek, GLM and Qwen thinking
+  modes, reached through Requesty, the Hugging Face router and similar
+  gateways) put their chain-of-thought in the answer text itself,
+  `<think>…</think>` and all — and it was shown verbatim as if it were
+  the reply. Every provider now passes its text through a think filter
+  (stateful, so a tag split across stream chunks is still caught) before
+  anything is shown, in both apps. Anthropic also had a latent version
+  of the same bug: only the first content block was read, so an answer
+  opening with a thinking block came back empty; all text blocks are
+  read now, in order.
 - **Requesty, Cohere and Hugging Face keys test and answer in the Electron
   app now.** Their main-process proxies had been registered inside the
   Anthropic handler's response callback, so they only existed after an

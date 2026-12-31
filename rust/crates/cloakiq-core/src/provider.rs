@@ -374,6 +374,116 @@ fn clean_model(model: &str) -> String {
     model.chars().filter(|c| !text::is_space(*c)).collect()
 }
 
+/// Reasoning models served through OpenAI-shaped gateways often put their
+/// chain-of-thought in the answer text itself (`<think>…</think>`), which
+/// is the model's working, never the reply. Every provider passes its text
+/// through this filter first. Stateful across chunks (a tag can be split
+/// anywhere); a possible tag at the buffer's tail is held back until more
+/// text or `flush()` decides it. Mirrors src/lib/ai/thinkFilter.ts.
+struct ThinkFilter {
+    buf: String,
+    in_think: bool,
+}
+
+const THINK_TAGS: [&str; 5] = ["think", "thinking", "reasoning", "thought", "antml:thinking"];
+
+fn is_name_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b':' || b == b'-' || b == b'_'
+}
+
+fn is_space_byte(b: u8) -> bool {
+    b == b' ' || b == b'\t' || b == b'\n' || b == b'\r'
+}
+
+impl ThinkFilter {
+    fn new() -> ThinkFilter {
+        ThinkFilter {
+            buf: String::new(),
+            in_think: false,
+        }
+    }
+
+    fn push(&mut self, text: &str) -> String {
+        let mut buf = std::mem::take(&mut self.buf);
+        buf.push_str(text);
+        let mut out = String::new();
+        loop {
+            let bytes = buf.as_bytes();
+            let Some(lt) = bytes.iter().position(|b| *b == b'<') else {
+                if !self.in_think {
+                    out.push_str(&buf);
+                }
+                buf.clear();
+                break;
+            };
+            let mut j = lt + 1;
+            let mut closing = false;
+            if j < bytes.len() && bytes[j] == b'/' {
+                closing = true;
+                j += 1;
+            }
+            let mut k = j;
+            while k < bytes.len() && is_name_byte(bytes[k]) {
+                k += 1;
+            }
+            if k >= bytes.len() {
+                // The buffer ends inside a possible tag: emit or discard
+                // the prefix and hold the rest for the next piece.
+                if !self.in_think {
+                    out.push_str(&buf[..lt]);
+                }
+                buf.drain(..lt);
+                break;
+            }
+            let name = buf[j..k].to_ascii_lowercase();
+            let after = bytes[k];
+            if THINK_TAGS.contains(&name.as_str())
+                && (after == b'>' || after == b'/' || is_space_byte(after))
+            {
+                let Some(gt) = bytes[k..].iter().position(|b| *b == b'>') else {
+                    if !self.in_think {
+                        out.push_str(&buf[..lt]);
+                    }
+                    buf.drain(..lt);
+                    break;
+                };
+                let gt = k + gt;
+                if !self.in_think {
+                    out.push_str(&buf[..lt]);
+                }
+                buf.drain(..=gt);
+                self.in_think = !closing;
+                continue;
+            }
+            // Not a think tag: ordinary text.
+            if !self.in_think {
+                out.push_str(&buf[..=lt]);
+            }
+            buf.drain(..=lt);
+        }
+        self.buf = buf;
+        out
+    }
+
+    fn flush(&mut self) -> String {
+        if self.in_think {
+            self.buf.clear();
+            self.in_think = false;
+            return String::new();
+        }
+        std::mem::take(&mut self.buf)
+    }
+}
+
+/// A whole answer through the filter at once (whole-body providers).
+fn strip_think(text: &str) -> String {
+    let mut filter = ThinkFilter::new();
+    let mut out = filter.push(text);
+    out.push_str(&filter.flush());
+    out
+}
+
+
 /// The image data of a screenshot sent the way Gemini and Anthropic take
 /// it: the piece between the first and the second comma, or the whole
 /// string when there is no comma. A piece with nothing in it is no image.
@@ -733,11 +843,24 @@ fn finish_openai(
             aborted: false,
         });
     }
-    let stopped = stream_lines(response.as_mut(), &mut Lines::new(), &mut |line| {
-        openai_line(line, on_text)
-    })
-    .map_err(read_error)?;
+    let mut filter = ThinkFilter::new();
+    let stopped = {
+        let mut filtered = |text: &str| {
+            let clean = filter.push(text);
+            clean.is_empty() || on_text(&clean)
+        };
+        match stream_lines(response.as_mut(), &mut Lines::new(), &mut |line| {
+            openai_line(line, &mut filtered)
+        }) {
+            Ok(stopped) => stopped,
+            Err(error) => return Err(read_error(error)),
+        }
+    };
     if stopped {
+        return Err(ProviderError::aborted());
+    }
+    let tail = filter.flush();
+    if !tail.is_empty() && !on_text(&tail) {
         return Err(ProviderError::aborted());
     }
     Ok(())
@@ -928,18 +1051,35 @@ fn gemini_attempt(
     }
 
     let mut lines = Lines::new();
-    let stopped = stream_lines(response.as_mut(), &mut lines, &mut |line| {
-        gemini_line(line, on_text)
-    })
-    .map_err(read_error)?;
+    let mut filter = ThinkFilter::new();
+    let stopped = {
+        let mut filtered = |text: &str| {
+            let clean = filter.push(text);
+            clean.is_empty() || on_text(&clean)
+        };
+        match stream_lines(response.as_mut(), &mut lines, &mut |line| {
+            gemini_line(line, &mut filtered)
+        }) {
+            Ok(stopped) => stopped,
+            Err(error) => return Err(read_error(error)),
+        }
+    };
     if stopped {
         return Err(ProviderError::aborted());
     }
     // The last line may have no line break after it.
     if let Some(payload) = lines.rest().strip_prefix("data: ") {
-        if !gemini_payload(payload, on_text) {
+        let mut filtered = |text: &str| {
+            let clean = filter.push(text);
+            clean.is_empty() || on_text(&clean)
+        };
+        if !gemini_payload(payload, &mut filtered) {
             return Err(ProviderError::aborted());
         }
+    }
+    let tail = filter.flush();
+    if !tail.is_empty() && !on_text(&tail) {
+        return Err(ProviderError::aborted());
     }
     Ok(())
 }
@@ -1399,7 +1539,12 @@ fn proxied_openai(
         .and_then(|message| message.get("content"));
     match content {
         Some(content) if truthy(content) => {
-            if on_text(&display(content)) {
+            let clean = strip_think(&display(content));
+            if clean.is_empty() {
+                Err(ProviderError::plain(&format!(
+                    "No content in {label} response"
+                )))
+            } else if on_text(&clean) {
                 Ok(())
             } else {
                 Err(ProviderError::aborted())
@@ -1476,20 +1621,27 @@ fn anthropic(
             "Cannot read properties of null (reading 'content')",
         ));
     }
-    let content = value
+    // Every text block, in order: a thinking block may come first, and
+    // reading only block [0] would take the model's working for the reply
+    // (or nothing at all). Thinking blocks are skipped here.
+    let joined: String = value
         .get("content")
         .and_then(Value::as_array)
-        .and_then(|blocks| blocks.first())
-        .and_then(|block| block.get("text"));
-    match content {
-        Some(content) if truthy(content) => {
-            if on_text(&display(content)) {
-                Ok(())
-            } else {
-                Err(ProviderError::aborted())
-            }
-        }
-        _ => Err(ProviderError::plain("No content in Anthropic response")),
+        .map(|blocks| {
+            blocks
+                .iter()
+                .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+                .filter_map(|block| block.get("text").and_then(Value::as_str))
+                .collect()
+        })
+        .unwrap_or_default();
+    let clean = strip_think(&joined);
+    if clean.is_empty() {
+        Err(ProviderError::plain("No content in Anthropic response"))
+    } else if on_text(&clean) {
+        Ok(())
+    } else {
+        Err(ProviderError::aborted())
     }
 }
 
@@ -1657,5 +1809,22 @@ mod tests {
         assert_eq!(clean_model("  gemini / 3.6\tflash "), "gemini/3.6flash");
         assert!(contains_ignore_case("gemini-3.1-PRO", "pro"));
         assert!(!contains_ignore_case("gemini-3.6-flash", "pro"));
+    }
+
+    #[test]
+    fn think_blocks_are_stripped_from_answers() {
+        // Mirrors tests/ai/thinkFilter.test.ts (stripThink).
+        assert_eq!(strip_think("plain <div>text</div>"), "plain <div>text</div>");
+        assert_eq!(strip_think("<think>secret</think>answer"), "answer");
+        assert_eq!(strip_think("pre <THINK>mid</think> post"), "pre  post");
+        assert_eq!(strip_think("<think>never closed"), "");
+        assert_eq!(strip_think("<antml:thinking>x</antml:thinking>y"), "y");
+        assert_eq!(strip_think("a</think>b"), "ab");
+        // A tag split across stream chunks is still caught.
+        let mut filter = ThinkFilter::new();
+        assert_eq!(filter.push("<thi"), "");
+        assert_eq!(filter.push("nk>secret</thi"), "");
+        assert_eq!(filter.push("nk>answer"), "answer");
+        assert_eq!(filter.flush(), "");
     }
 }

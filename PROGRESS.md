@@ -1360,6 +1360,27 @@ release*.
   release flow in `build.yml` is unchanged.
 
 
+- **Reasoning text no longer leaks into answers.** The newly added
+  gateway providers (Requesty, Hugging Face, and anything else serving a
+  thinking model in OpenAI shape) merge the model's chain-of-thought into
+  the reply text as `<think>…</think>` blocks — Nemotron/DeepSeek/GLM/Qwen
+  thinking modes do this — and every provider yielded it verbatim. New
+  `src/lib/ai/thinkFilter.ts` (`ThinkFilter`/`stripThink`): stateful across
+  stream chunks (a tag can be split anywhere), handles
+  `think`/`thinking`/`reasoning`/`thought`/`antml:thinking`, case-insensitive,
+  attributes allowed; an unclosed block is discarded whole at stream end.
+  Wired into all ten providers (streaming: groq, openrouter, openai, grok,
+  gemini; whole-body: nvidia, requesty, cohere, huggingface) and mirrored
+  exactly in Rust (`ThinkFilter` in `provider.rs`, applied in
+  `finish_openai`, `gemini_attempt`, `proxied_openai`, `anthropic`). The
+  Anthropic reader also changes from "first block only" to "every text
+  block, in order" — an answer opening with a thinking block previously
+  read as empty and errored. Unit tests on both sides
+  (`tests/ai/thinkFilter.test.ts`, `think_blocks_are_stripped_from_answers`);
+  stream parity fixture regenerated (600 scenarios; the two anthropic
+  block scenarios changed: thinking-then-text now answers, a typeless
+  numeric block now errors in both apps alike).
+
 The release itself — tagging `v4.1.0` and publishing the draft release
 text — is left to the maintainer: everything the tag needs is built and
 green.

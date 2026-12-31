@@ -1,5 +1,6 @@
 import type { AIProvider, AIRequestOptions } from "./types";
 import { ApiError, toTransportError, extractApiErrorMessage } from "./types";
+import { stripThink } from "./thinkFilter";
 
 // Cohere's trial key is free and needs no card: 1,000 API calls a month
 // per account and 20 chat requests a minute per model (checked December
@@ -59,8 +60,9 @@ export class CohereProvider implements AIProvider {
       const response = JSON.parse(result.data);
       const content = response.choices?.[0]?.message?.content;
 
-      if (content) {
-        yield content;
+      const clean = content ? stripThink(typeof content === "string" ? content : String(content)) : "";
+      if (clean) {
+        yield clean;
       } else {
         throw new Error("No content in Cohere response");
       }

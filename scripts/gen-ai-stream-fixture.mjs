@@ -856,7 +856,7 @@ await run({
   responses: [ok(NON_STREAM_BODIES.anthropic)],
 });
 await run({
-  name: "anthropic reads the first block of its answer",
+  name: "anthropic skips its thinking block and reads the text",
   primary: "anthropic",
   model: MODELS.anthropic,
   keys: { anthropic: "k-anthropic" },

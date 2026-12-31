@@ -1,5 +1,6 @@
 import type { AIProvider, AIRequestOptions } from "./types";
 import { ApiError, toTransportError } from "./types";
+import { ThinkFilter } from "./thinkFilter";
 
 // Re-checked against OpenRouter's own live catalog (openrouter.ai/api/v1/models, which
 // needs no key to list) on 2026-10-17: 2 of the previous 6 entries here
@@ -119,6 +120,7 @@ export class OpenRouterProvider implements AIProvider {
       );
     }
 
+    const think = new ThinkFilter();
     const reader = response.body!.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -136,12 +138,18 @@ export class OpenRouterProvider implements AIProvider {
           try {
             const data = JSON.parse(line.slice(6));
             const text = data.choices?.[0]?.delta?.content;
-            if (text) yield text;
+            if (text) {
+              const clean = think.push(text);
+              if (clean) yield clean;
+            }
           } catch {
             /* skip malformed chunks */
           }
         }
       }
     }
+
+    const tail = think.flush();
+    if (tail) yield tail;
   }
 }

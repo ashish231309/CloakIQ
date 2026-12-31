@@ -27,14 +27,14 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, Vec
 
 use cloakiq_audio::pump;
 use cloakiq_audio::socket::Connector;
-use cloakiq_core::VERSION;
 use cloakiq_core::catalog::Provider;
 use cloakiq_core::export::{self, LocalTime, TranscriptExport};
 use cloakiq_core::keys::KeyTarget;
 use cloakiq_core::languages::{self, LANGUAGES};
 use cloakiq_core::provider::Http;
-use cloakiq_core::shortcuts::{Action, Fixed, Shortcuts, format_accelerator};
+use cloakiq_core::shortcuts::{format_accelerator, Action, Fixed, Shortcuts};
 use cloakiq_core::store::{Mode, Protector, Settings, Solution, WindowSize};
+use cloakiq_core::VERSION;
 use cloakiq_flow::format;
 use cloakiq_flow::state::{
     self, DetectorEntry, ImportStep, NotesStatus, PageTurn, ResumeImport, Screen, State, Tab,

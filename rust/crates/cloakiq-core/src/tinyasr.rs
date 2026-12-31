@@ -880,9 +880,9 @@ impl Huffman {
             return Err("The downloaded model file is damaged.".to_string());
         }
         let mut left: i32 = 1;
-        for len in 1..16 {
+        for count in counts.iter().skip(1) {
             left <<= 1;
-            left -= i32::from(counts[len]);
+            left -= i32::from(*count);
             if left < 0 {
                 return Err("The downloaded model file is damaged.".to_string());
             }
@@ -1195,8 +1195,8 @@ mod tests {
         let out = translator.events(&[Event::Commit(vec![word("Hello,"), word("world.")])]);
         assert_eq!(out.len(), 1);
         let data = json::parse(&out[0]).unwrap();
-        assert_eq!(data.bool_at("is_final", false), true);
-        assert_eq!(data.bool_at("speech_final", false), true);
+        assert!(data.bool_at("is_final", false));
+        assert!(data.bool_at("speech_final", false));
         let transcript = data.at("channel").at("alternatives").as_array().unwrap()[0]
             .at("transcript")
             .as_str()
@@ -1222,7 +1222,7 @@ mod tests {
         assert_eq!(out[0], "{\"type\":\"SpeechStarted\"}");
         assert_eq!(out.len(), 3);
         let second = json::parse(&out[2]).unwrap();
-        assert_eq!(second.bool_at("is_final", true), false);
+        assert!(!second.bool_at("is_final", true));
         // A reset (new session or language) forgets the restart.
         translator.reset();
         let out = translator.events(&[Event::Partial {

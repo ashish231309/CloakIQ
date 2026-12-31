@@ -733,6 +733,7 @@ name = "cloakiq-audio"
 version = "4.1.0"
 dependencies = [
  "cloakiq-core",
+ "tinyasr",
 ]
 
 [[package]]
@@ -757,6 +758,15 @@ dependencies = [
  "cloakiq-audio",
  "cloakiq-core",
  "cloakiq-win",
+]
+
+[[package]]
+name = "cloakiq-tinyasr-helper"
+version = "4.1.0"
+dependencies = [
+ "cloakiq-audio",
+ "cloakiq-core",
+ "tinyasr",
 ]
 
 [[package]]
@@ -4474,6 +4484,10 @@ dependencies = [
  "pkg-config",
  "tracing",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

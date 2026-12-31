@@ -585,11 +585,7 @@ impl Settings {
                 "transcriptionEngine",
                 &defaults.transcription_engine,
             ),
-            tinyasr_language: string_or(
-                value,
-                "tinyasrLanguage",
-                &defaults.tinyasr_language,
-            ),
+            tinyasr_language: string_or(value, "tinyasrLanguage", &defaults.tinyasr_language),
             opacity: opt_number(value, "opacity")
                 .unwrap_or(1.0)
                 .clamp(MIN_OPACITY, 1.0),
@@ -656,10 +652,7 @@ impl Settings {
                 "transcriptionEngine",
                 self.transcription_engine.clone().into(),
             ),
-            (
-                "tinyasrLanguage",
-                self.tinyasr_language.clone().into(),
-            ),
+            ("tinyasrLanguage", self.tinyasr_language.clone().into()),
             ("opacity", self.opacity.into()),
             ("autoAI", self.auto_ai.into()),
             ("autoScroll", self.auto_scroll.into()),

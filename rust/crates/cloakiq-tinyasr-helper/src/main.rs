@@ -139,7 +139,8 @@ fn main() {
             break;
         }
         let samples: Vec<f32> = buf
-            .chunks_exact(2)
+            .chunks(2)
+            .filter(|pair| pair.len() == 2)
             .map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.0)
             .collect();
         if !emit(&mut out, &mut translator, session.push(&samples)) {

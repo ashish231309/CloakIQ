@@ -385,7 +385,13 @@ struct ThinkFilter {
     in_think: bool,
 }
 
-const THINK_TAGS: [&str; 5] = ["think", "thinking", "reasoning", "thought", "antml:thinking"];
+const THINK_TAGS: [&str; 5] = [
+    "think",
+    "thinking",
+    "reasoning",
+    "thought",
+    "antml:thinking",
+];
 
 fn is_name_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b':' || b == b'-' || b == b'_'
@@ -482,7 +488,6 @@ fn strip_think(text: &str) -> String {
     out.push_str(&filter.flush());
     out
 }
-
 
 /// The image data of a screenshot sent the way Gemini and Anthropic take
 /// it: the piece between the first and the second comma, or the whole
@@ -1814,7 +1819,10 @@ mod tests {
     #[test]
     fn think_blocks_are_stripped_from_answers() {
         // Mirrors tests/ai/thinkFilter.test.ts (stripThink).
-        assert_eq!(strip_think("plain <div>text</div>"), "plain <div>text</div>");
+        assert_eq!(
+            strip_think("plain <div>text</div>"),
+            "plain <div>text</div>"
+        );
         assert_eq!(strip_think("<think>secret</think>answer"), "answer");
         assert_eq!(strip_think("pre <THINK>mid</think> post"), "pre  post");
         assert_eq!(strip_think("<think>never closed"), "");

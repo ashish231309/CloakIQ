@@ -1384,3 +1384,23 @@ release*.
 The release itself — tagging `v4.1.0` and publishing the draft release
 text — is left to the maintainer: everything the tag needs is built and
 green.
+
+
+## TinyASR on-device transcription (Rust app)
+
+- `cloakiq-core::tinyasr`: language→pack mapping for 70 languages,
+  model paths/status/deletion under the shared data dir, a Hugging
+  Face downloader over the existing `Http` trait (gunzip with CRC
+  check, atomic `.part` write, cancel), and a translator turning
+  recognizer events into the Deepgram-shaped JSON the transcript
+  pipeline already consumes.
+- `cloakiq-audio`: `Speech::start_tinyasr` runs the vendored TinyASR
+  (Apache-2.0, pinned) in-process on the 16 kHz capture stream;
+  silence warnings and finalize behave as on the Deepgram path.
+- `cloakiq-flow`: engine choice, download state with progress,
+  model deletion, and engine-aware `speech_ready` / language routing.
+- `cloakiq-app` UI: "Listening" card in setup and Settings — engine
+  picker, download button with progress, delete-model button.
+- `cloakiq-tinyasr-helper`: the same recognizer as a pipe-driven
+  sidecar for the Electron app (length-prefixed s16le in,
+  Deepgram-shaped JSON lines out).

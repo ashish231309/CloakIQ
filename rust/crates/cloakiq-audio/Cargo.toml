@@ -8,3 +8,6 @@ publish.workspace = true
 
 [dependencies]
 cloakiq-core = { path = "../cloakiq-core" }
+# On-device speech recognition (vendored, Apache-2.0; see
+# rust/vendor/tinyasr). Zero dependencies of its own.
+tinyasr = { path = "../../vendor/tinyasr" }

@@ -30,6 +30,7 @@ use cloakiq_core::store::{
 use crate::platform::Platform;
 use crate::state::{
     new_id, now_ms, Call, KeyTestState, Notes, NotesStatus, PageTurn, Screen, State, Tab,
+    TinyAsrDownload,
 };
 
 /// A lock that is taken even when the thread that held it panicked: one
@@ -82,6 +83,8 @@ pub(crate) struct Inner {
     pub(crate) meetings_stop: Arc<AtomicBool>,
     pub(crate) meetings_started: AtomicBool,
     pub(crate) store_path: PathBuf,
+    /// Stops the TinyASR model download in flight, if any.
+    pub(crate) tinyasr_cancel: Mutex<Option<Cancel>>,
 }
 
 impl App {
@@ -105,6 +108,7 @@ impl App {
                 meetings_stop: Arc::new(AtomicBool::new(false)),
                 meetings_started: AtomicBool::new(false),
                 store_path,
+                tinyasr_cancel: Mutex::new(None),
             }),
         };
         app.load();
@@ -272,12 +276,136 @@ impl App {
     /// reopened with it; nothing already transcribed is lost.
     pub fn set_language(&self, code: &str) {
         let code = code.trim();
+        if self.lock().settings.transcription_engine == "tinyasr" {
+            // The on-device recognizer takes one language from the
+            // downloaded pack; a running session is reopened with it.
+            let language = cloakiq_core::tinyasr::session_language(code);
+            self.lock().settings.tinyasr_language = code.to_string();
+            if let Some(speech) = lock(&self.inner.speech).as_ref() {
+                speech.set_language(Some(language));
+            }
+            self.save();
+            return;
+        }
         let language = (!code.is_empty()).then(|| code.to_string());
         self.lock().settings.deepgram_language = code.to_string();
         if let Some(speech) = lock(&self.inner.speech).as_ref() {
             speech.set_language(language);
         }
         self.save();
+    }
+
+    /// Where the downloaded TinyASR models live.
+    pub fn tinyasr_dir(&self) -> PathBuf {
+        cloakiq_core::tinyasr::tinyasr_dir(
+            &self.inner.platform.app_data().join(store::APP_DIRECTORY),
+        )
+    }
+
+    /// The model pack the chosen TinyASR language needs.
+    pub fn tinyasr_pack(&self) -> String {
+        let language =
+            cloakiq_core::tinyasr::session_language(&self.lock().settings.tinyasr_language);
+        cloakiq_core::tinyasr::pack_for_language(&language)
+            .unwrap_or("en-es-it-pt")
+            .to_string()
+    }
+
+    /// Whether listening can start right now: a Deepgram key for the
+    /// cloud engine, or the TinyASR model for the chosen language
+    /// downloaded for the on-device one.
+    pub fn speech_ready(&self) -> bool {
+        let engine = self.lock().settings.transcription_engine.trim().to_string();
+        if engine == "tinyasr" {
+            cloakiq_core::tinyasr::is_ready(&self.tinyasr_dir(), &self.tinyasr_pack())
+        } else {
+            !self.lock().settings.deepgram_api_key.trim().is_empty()
+        }
+    }
+
+    /// Whether the chosen TinyASR language has a pack at all (some
+    /// Deepgram codes, like Nepali, have none).
+    pub fn tinyasr_language_known(&self) -> bool {
+        let language =
+            cloakiq_core::tinyasr::session_language(&self.lock().settings.tinyasr_language);
+        cloakiq_core::tinyasr::pack_for_language(&language).is_some()
+    }
+
+    /// Chooses the speech engine (`"deepgram"` or `"tinyasr"`). The
+    /// engines use different transports, so switching while listening
+    /// stops the stream; the choice is saved either way.
+    pub fn set_speech_engine(&self, engine: &str) {
+        let engine = engine.trim();
+        if engine != "deepgram" && engine != "tinyasr" {
+            return;
+        }
+        {
+            let mut st = self.lock();
+            if st.settings.transcription_engine == engine {
+                return;
+            }
+            st.settings.transcription_engine = engine.to_string();
+        }
+        if lock(&self.inner.speech).is_some() {
+            self.stop_live();
+        }
+        self.save();
+    }
+
+    /// Downloads the TinyASR model for the chosen language (and the
+    /// voice-activity file, once), reporting progress in the state.
+    /// A download already running is left alone.
+    pub fn download_tinyasr_model(&self) {
+        {
+            let st = self.lock();
+            if st.tinyasr_download.as_ref().is_some_and(|d| !d.done) {
+                return;
+            }
+        }
+        let dir = self.tinyasr_dir();
+        let pack = self.tinyasr_pack();
+        let cancel = Cancel::new();
+        *lock(&self.inner.tinyasr_cancel) = Some(cancel.clone());
+        self.lock().tinyasr_download = Some(TinyAsrDownload::default());
+        let app = self.clone();
+        spawn("cloakiq-tinyasr-download", move || {
+            let http = app.inner.platform.http();
+            let outcome = cloakiq_core::tinyasr::download_model(
+                &*http,
+                &dir,
+                &pack,
+                &cancel,
+                &mut |received| {
+                    if let Ok(mut state) = app.inner.state.lock() {
+                        if let Some(download) = &mut state.tinyasr_download {
+                            download.received = received;
+                        }
+                    }
+                },
+            );
+            let (done, error) = match outcome {
+                Ok(()) => (true, None),
+                Err(message) => (false, Some(message)),
+            };
+            {
+                let mut state = lock(&app.inner.state);
+                if let Some(download) = &mut state.tinyasr_download {
+                    download.done = done;
+                    download.error = error;
+                }
+            }
+            *lock(&app.inner.tinyasr_cancel) = None;
+        });
+    }
+
+    /// Deletes every downloaded TinyASR model, freeing the space. A
+    /// download in flight is stopped first.
+    pub fn delete_tinyasr_model(&self) {
+        if let Some(cancel) = lock(&self.inner.tinyasr_cancel).take() {
+            cancel.cancel();
+        }
+        self.lock().tinyasr_download = None;
+        let _ = cloakiq_core::tinyasr::delete_models(&self.tinyasr_dir());
     }
 
     /// Binds an action to another key and registers the new bindings at

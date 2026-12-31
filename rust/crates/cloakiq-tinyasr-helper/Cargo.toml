@@ -1,0 +1,12 @@
+[package]
+name = "cloakiq-tinyasr-helper"
+description = "The on-device TinyASR recognizer the Electron app keeps in a sidecar process."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cloakiq-audio = { path = "../cloakiq-audio" }
+cloakiq-core = { path = "../cloakiq-core" }
+tinyasr = { path = "../../vendor/tinyasr" }

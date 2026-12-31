@@ -28,6 +28,7 @@ pub mod resume;
 pub mod shortcuts;
 pub mod store;
 pub mod text;
+pub mod tinyasr;
 pub mod turn;
 pub mod unicode;
 pub mod unicode_data;

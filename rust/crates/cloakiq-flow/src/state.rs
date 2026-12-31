@@ -255,6 +255,18 @@ pub struct KeyTestState {
     pub message: String,
 }
 
+/// The TinyASR model download in flight, as the setup and settings
+/// screens show it: how much has come down, and how it ended.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TinyAsrDownload {
+    /// Gzipped bytes received in the file currently fetched.
+    pub received: u64,
+    /// The download thread finished (successfully or not).
+    pub done: bool,
+    /// Why it stopped, when it did not finish cleanly.
+    pub error: Option<String>,
+}
+
 /// How the notes of the last call are doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NotesStatus {
@@ -354,6 +366,8 @@ pub struct State {
     /// The shortcuts another program holds.
     pub hotkey_conflicts: Vec<String>,
     pub key_tests: BTreeMap<String, KeyTestState>,
+    /// The TinyASR model download in flight, if any.
+    pub tinyasr_download: Option<TinyAsrDownload>,
     pub notes: Notes,
     pub detector_log: Vec<DetectorEntry>,
     /// Where the transcript was saved, or why it was not.
@@ -416,6 +430,7 @@ impl Default for State {
             meeting_ended: false,
             hotkey_conflicts: Vec::new(),
             key_tests: BTreeMap::new(),
+            tinyasr_download: None,
             notes: Notes::default(),
             detector_log: Vec::new(),
             export_path: None,
@@ -483,8 +498,15 @@ impl State {
     }
 
     /// The speech engine has a key.
-    pub fn speech_ready(&self) -> bool {
-        !self.settings.deepgram_api_key.trim().is_empty()
+    /// Whether listening can start: a Deepgram key for the cloud
+    /// engine, or the downloaded model (`tinyasr_ready`) for the
+    /// on-device one.
+    pub fn speech_ready(&self, tinyasr_ready: bool) -> bool {
+        if self.settings.transcription_engine == "tinyasr" {
+            tinyasr_ready
+        } else {
+            !self.settings.deepgram_api_key.trim().is_empty()
+        }
     }
 
     /// The page on screen.

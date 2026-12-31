@@ -179,6 +179,13 @@ export global Ui {
     in-out property <string> model-label: "";
     in-out property <string> language-name: "English";
     in-out property <string> language-short: "EN";
+    // The speech engine: "deepgram" (online) or "tinyasr" (on-device).
+    in-out property <string> transcription-engine: "deepgram";
+    // The TinyASR model for the chosen language is downloaded.
+    in-out property <bool> tinyasr-ready: false;
+    in-out property <bool> tinyasr-downloading: false;
+    in-out property <string> tinyasr-status: "";
+    in-out property <string> tinyasr-download-status: "";
 
     // Settings.
     in-out property <bool> auto-ai: true;
@@ -255,6 +262,8 @@ export global Ui {
     callback shortcuts-reset();
     callback import-electron();
     callback audio-test();
+    callback download-tinyasr();
+    callback delete-tinyasr();
     callback toggle-live();
     callback screen-analysis();
     callback manual-send();

@@ -510,6 +510,9 @@ pub struct Settings {
     pub auto_switch_provider: bool,
     pub mic_device_id: String,
     pub transcription_engine: String,
+    /// The TinyASR language code (blank = English). Only used when the
+    /// engine is TinyASR; Deepgram keeps its own `deepgram_language`.
+    pub tinyasr_language: String,
     pub opacity: f64,
     pub auto_ai: bool,
     pub auto_scroll: bool,
@@ -541,6 +544,7 @@ impl Default for Settings {
             auto_switch_provider: true,
             mic_device_id: "default".to_string(),
             transcription_engine: "deepgram".to_string(),
+            tinyasr_language: String::new(),
             opacity: 1.0,
             auto_ai: true,
             auto_scroll: true,
@@ -580,6 +584,11 @@ impl Settings {
                 value,
                 "transcriptionEngine",
                 &defaults.transcription_engine,
+            ),
+            tinyasr_language: string_or(
+                value,
+                "tinyasrLanguage",
+                &defaults.tinyasr_language,
             ),
             opacity: opt_number(value, "opacity")
                 .unwrap_or(1.0)
@@ -646,6 +655,10 @@ impl Settings {
             (
                 "transcriptionEngine",
                 self.transcription_engine.clone().into(),
+            ),
+            (
+                "tinyasrLanguage",
+                self.tinyasr_language.clone().into(),
             ),
             ("opacity", self.opacity.into()),
             ("autoAI", self.auto_ai.into()),

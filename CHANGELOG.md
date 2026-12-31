@@ -4,6 +4,16 @@
 
 ### Added
 
+- **Speech recognition can now run entirely on your computer.** In
+  setup and in Settings, "Listening" offers two engines: Deepgram
+  (online, as before) or TinyASR, a free on-device recognizer. Choosing
+  TinyASR downloads its model for your language automatically —
+  about 32 MB, once — and from then on your voice never leaves the
+  machine and no API key or internet connection is needed to listen.
+  Settings also gains a "Delete the model" button to free the space
+  when you go back to Deepgram. (Electron app: the same choice is
+  coming via a small sidecar process; the Rust app has it now.)
+
 - **Branch builds are also on the Releases page now.** Every successful
   branch build mirrors its installers onto a rolling `CloakIQ dev build`
   prerelease, because workflow-artifact downloads hop to Azure blob

@@ -27,17 +27,18 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, Vec
 
 use cloakiq_audio::pump;
 use cloakiq_audio::socket::Connector;
+use cloakiq_core::VERSION;
 use cloakiq_core::catalog::Provider;
 use cloakiq_core::export::{self, LocalTime, TranscriptExport};
 use cloakiq_core::keys::KeyTarget;
 use cloakiq_core::languages::{self, LANGUAGES};
 use cloakiq_core::provider::Http;
-use cloakiq_core::shortcuts::{format_accelerator, Action, Fixed, Shortcuts};
+use cloakiq_core::shortcuts::{Action, Fixed, Shortcuts, format_accelerator};
 use cloakiq_core::store::{Mode, Protector, Settings, Solution, WindowSize};
-use cloakiq_core::VERSION;
 use cloakiq_flow::format;
 use cloakiq_flow::state::{
     self, DetectorEntry, ImportStep, NotesStatus, PageTurn, ResumeImport, Screen, State, Tab,
+    TinyAsrDownload,
 };
 use cloakiq_flow::{App, Platform};
 use cloakiq_win::audio::Loopback;
@@ -640,6 +641,8 @@ enum Choice {
     Language(&'static str),
     Provider(&'static str),
     Model(&'static str),
+    /// The speech engine: "deepgram" or "tinyasr".
+    Engine(&'static str),
     Font(u32),
     /// A row of the file list: a file to read, or a folder to open.
     File {
@@ -819,6 +822,13 @@ fn choice_label(choice: &Choice, st: &State) -> SharedString {
                 Provider::from_name(&st.settings.active_provider).unwrap_or(Provider::Groq);
             model_label(provider, id, &st.settings).into()
         }
+        Choice::Engine(code) => {
+            if *code == "tinyasr" {
+                "TinyASR (this computer)".into()
+            } else {
+                "Deepgram (online)".into()
+            }
+        }
         Choice::Font(size) => format!("{size} px").into(),
         Choice::File { name, dir } => if *dir {
             format!("{name}/")
@@ -828,6 +838,64 @@ fn choice_label(choice: &Choice, st: &State) -> SharedString {
         .into(),
         Choice::Place { name, .. } => name.clone().into(),
     }
+}
+
+/// Whether listening can start: a Deepgram key for the cloud engine,
+/// or the downloaded model for the chosen language on-device.
+fn speech_ready(settings: &Settings, dir: &std::path::Path) -> bool {
+    if settings.transcription_engine.trim() == "tinyasr" {
+        let language = cloakiq_core::tinyasr::session_language(&settings.tinyasr_language);
+        cloakiq_core::tinyasr::pack_for_language(&language)
+            .is_some_and(|pack| cloakiq_core::tinyasr::is_ready(dir, pack))
+    } else {
+        !settings.deepgram_api_key.trim().is_empty()
+    }
+}
+
+/// The TinyASR card's words: whether the model for the chosen
+/// language is here, how big the models are, and how a download is
+/// going. (ready, status, downloading, download status)
+fn tinyasr_status(
+    dir: &std::path::Path,
+    settings: &Settings,
+    download: Option<&TinyAsrDownload>,
+) -> (bool, String, bool, String) {
+    use cloakiq_core::tinyasr;
+    let language = tinyasr::session_language(&settings.tinyasr_language);
+    let pack = tinyasr::pack_for_language(&language);
+    let ready = pack.is_some_and(|pack| tinyasr::is_ready(dir, pack));
+    let downloading = download.is_some_and(|download| !download.done);
+    let status = if ready {
+        let label = tinyasr::pack_label(pack.expect("a ready model has a pack"));
+        format!(
+            "The {label} model is downloaded ({} MB) and recognizes speech on this computer.",
+            tinyasr::model_bytes(dir) / 1_000_000
+        )
+    } else if let Some(pack) = pack {
+        let label = tinyasr::pack_label(pack);
+        match tinyasr::downloaded_packs(dir).first() {
+            Some(other) => format!(
+                "A {} model is downloaded, but this language uses the {label} pack.",
+                tinyasr::pack_label(other)
+            ),
+            None => format!("No model downloaded yet. The {label} pack is free, about 32 MB."),
+        }
+    } else {
+        "TinyASR has no model for this language. Deepgram covers it.".to_string()
+    };
+    let download_status = match download {
+        Some(download) if downloading => format!(
+            "Downloading… {:.1} MB received",
+            download.received as f64 / 1_000_000.0
+        ),
+        Some(download) => match &download.error {
+            Some(error) => format!("Download failed: {error}"),
+            None if ready => "Download complete.".to_string(),
+            None => String::new(),
+        },
+        None => String::new(),
+    };
+    (ready, status, downloading, download_status)
 }
 
 /// The rows of the history list.
@@ -1034,6 +1102,11 @@ struct View {
     store_error: String,
     providers_ready: i32,
     speech_ready: bool,
+    transcription_engine: String,
+    tinyasr_ready: bool,
+    tinyasr_status: String,
+    tinyasr_downloading: bool,
+    tinyasr_download_status: String,
     notes_status: &'static str,
     notes_text: String,
     notes_error: String,
@@ -1110,7 +1183,12 @@ struct View {
 }
 
 impl View {
-    fn of(st: &State, bridge: &mut Bridge, clock: &dyn export::Clock) -> View {
+    fn of(
+        st: &State,
+        bridge: &mut Bridge,
+        clock: &dyn export::Clock,
+        tinyasr_dir: &std::path::Path,
+    ) -> View {
         let Bridge {
             form,
             sheet,
@@ -1128,6 +1206,15 @@ impl View {
         let force = std::mem::take(force);
         let settings = &st.settings;
         let now = state::now_ms();
+        let (tinyasr_ready, tinyasr_status, tinyasr_downloading, tinyasr_download_status) =
+            tinyasr_status(tinyasr_dir, settings, st.tinyasr_download.as_ref());
+        // The language the pickers name is the one the engine in use
+        // listens for.
+        let shown_language = if settings.transcription_engine.trim() == "tinyasr" {
+            &settings.tinyasr_language
+        } else {
+            &settings.deepgram_language
+        };
 
         let mut digest = Digest::new();
         digest.number(st.history.len() as u64);
@@ -1448,7 +1535,12 @@ impl View {
             },
             store_error: st.store_error.clone().unwrap_or_default(),
             providers_ready: st.configured_providers() as i32,
-            speech_ready: st.speech_ready(),
+            speech_ready: speech_ready(settings, tinyasr_dir),
+            transcription_engine: settings.transcription_engine.clone(),
+            tinyasr_ready,
+            tinyasr_status,
+            tinyasr_downloading,
+            tinyasr_download_status,
             notes_status: match st.notes.status {
                 NotesStatus::Idle => "idle",
                 NotesStatus::Generating => "generating",
@@ -1471,8 +1563,8 @@ impl View {
             rebuild_keys,
             provider_label: provider.label().to_string(),
             model_label: model_label(provider, &settings.active_model, settings),
-            language_name: languages::language_name(&settings.deepgram_language).to_string(),
-            language_short: languages::language_short(&settings.deepgram_language),
+            language_name: languages::language_name(shown_language).to_string(),
+            language_short: languages::language_short(shown_language),
             auto_ai: settings.auto_ai,
             auto_switch: settings.auto_switch_provider,
             hedge: settings.hedge_answers,
@@ -1568,6 +1660,11 @@ impl Bridge {
         ui.set_store_error(view.store_error.into());
         ui.set_providers_ready(view.providers_ready);
         ui.set_speech_ready(view.speech_ready);
+        ui.set_transcription_engine(view.transcription_engine.into());
+        ui.set_tinyasr_ready(view.tinyasr_ready);
+        ui.set_tinyasr_status(view.tinyasr_status.into());
+        ui.set_tinyasr_downloading(view.tinyasr_downloading);
+        ui.set_tinyasr_download_status(view.tinyasr_download_status.into());
         ui.set_notes_status(view.notes_status.into());
         ui.set_notes_text(view.notes_text.into());
         ui.set_notes_error(view.notes_error.into());
@@ -1682,10 +1779,11 @@ impl Bridge {
 /// Brings the interface up to date with the app.
 fn sync(app: &App, platform: &Windows, bridge: &Rc<RefCell<Bridge>>, window: &MainWindow) {
     let clock = |ts: f64| platform.local_time(ts);
+    let tinyasr_dir = app.tinyasr_dir();
     let view = {
         let st = app.lock();
         let mut bridge = bridge.borrow_mut();
-        View::of(&st, &mut bridge, &clock)
+        View::of(&st, &mut bridge, &clock, &tinyasr_dir)
     };
     bridge.borrow_mut().apply(&window.global::<Ui>(), view);
 }
@@ -2045,9 +2143,13 @@ fn open_sheet(app: &App, bridge: &Rc<RefCell<Bridge>>, kind: &str) {
                 current: LANGUAGES
                     .iter()
                     .position(|language| {
-                        language
-                            .code
-                            .eq_ignore_ascii_case(&settings.deepgram_language)
+                        language.code.eq_ignore_ascii_case(
+                            if settings.transcription_engine.trim() == "tinyasr" {
+                                &settings.tinyasr_language
+                            } else {
+                                &settings.deepgram_language
+                            },
+                        )
                     })
                     .unwrap_or(0),
                 dir: None,
@@ -2101,6 +2203,18 @@ fn open_sheet(app: &App, bridge: &Rc<RefCell<Bridge>>, kind: &str) {
                     pick: None,
                 }
             }
+            "engine" => Sheet {
+                kind: "engine",
+                title: "Listening".to_string(),
+                choices: vec![Choice::Engine("deepgram"), Choice::Engine("tinyasr")],
+                current: if settings.transcription_engine.trim() == "tinyasr" {
+                    1
+                } else {
+                    0
+                },
+                dir: None,
+                pick: None,
+            },
             _ => return,
         }
     };
@@ -2190,6 +2304,14 @@ fn choose(app: &App, bridge: &Rc<RefCell<Bridge>>, index: i32) {
     }
     match choice {
         Choice::Language(code) => app.set_language(code),
+        Choice::Engine(code) => {
+            app.set_speech_engine(code);
+            // Choosing the local model sets it up: the download starts
+            // itself, so listening only waits on it.
+            if code == "tinyasr" && app.tinyasr_language_known() && !app.speech_ready() {
+                app.download_tinyasr_model();
+            }
+        }
         // A provider that is not the one in use brings its own first model;
         // `set_active` puts a model that is not the provider's right.
         Choice::Provider(name) => app.set_active(name, ""),
@@ -2283,6 +2405,8 @@ fn wire(window: &MainWindow, app: &App, bridge: &Rc<RefCell<Bridge>>) {
         on_close_sheet() => |ctx| ctx.bridge.borrow_mut().sheet = None,
         on_sheet_chosen(index: i32) => |ctx, index| choose(&ctx.app, &ctx.bridge, index),
         on_toggle_setting(name: SharedString) => |ctx, name| toggle(&ctx.app, name.as_str()),
+        on_download_tinyasr() => |ctx| ctx.app.download_tinyasr_model(),
+        on_delete_tinyasr() => |ctx| ctx.app.delete_tinyasr_model(),
         on_opacity_changed(percent: i32) => |ctx, percent| {
             let opacity = f64::from(percent.clamp(20, 100)) / 100.0;
             ctx.app.update_settings(|settings| {

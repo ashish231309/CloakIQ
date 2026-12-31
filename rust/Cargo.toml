@@ -6,6 +6,7 @@ members = [
     "crates/cloakiq-cli",
     "crates/cloakiq-core",
     "crates/cloakiq-flow",
+    "crates/cloakiq-tinyasr-helper",
     "crates/cloakiq-win",
 ]
 

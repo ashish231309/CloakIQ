@@ -15,6 +15,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use cloakiq_core::pcm;
+use std::path::PathBuf;
 
 use crate::socket::{Connector, Message, Socket, SocketError};
 use crate::transcript::{Heard, Transcript};
@@ -111,6 +112,34 @@ pub struct Speech {
     thread: Option<JoinHandle<()>>,
 }
 
+/// Turns the recognizer's events into `cloakiq-core`'s, word for word.
+/// The Electron helper process shares this conversion, so both
+/// engines' messages go through the one translator in the core.
+pub fn tinyasr_events(events: Vec<tinyasr::Event>) -> Vec<cloakiq_core::tinyasr::Event> {
+    use cloakiq_core::tinyasr::{Event as CoreEvent, Word as CoreWord};
+    fn one(word: tinyasr::Word) -> CoreWord {
+        CoreWord {
+            text: word.text,
+            join: word.join,
+        }
+    }
+    fn list(words: Vec<tinyasr::Word>) -> Vec<CoreWord> {
+        words.into_iter().map(one).collect()
+    }
+    events
+        .into_iter()
+        .map(|event| match event {
+            tinyasr::Event::Commit(words) => CoreEvent::Commit(list(words)),
+            tinyasr::Event::Replace(words) => CoreEvent::Replace(list(words)),
+            tinyasr::Event::Partial { open, tail } => CoreEvent::Partial {
+                open: list(open),
+                tail: list(tail),
+            },
+            tinyasr::Event::Eou { at, p } => CoreEvent::Eou { at, p },
+        })
+        .collect()
+}
+
 impl Speech {
     /// Starts a session. `connector` opens the sockets; `api_key` is the
     /// Deepgram key, which the session refuses to start without.
@@ -152,6 +181,57 @@ impl Speech {
         let thread = thread::Builder::new()
             .name("cloakiq-speech".to_string())
             .spawn(move || session.run(audio_rx, command_rx, flag))
+            .map_err(|error| format!("the speech stream could not be started: {error}"))?;
+        Ok(Speech {
+            shared,
+            audio,
+            commands,
+            stop,
+            thread: Some(thread),
+        })
+    }
+
+    /// Starts an on-device TinyASR session from downloaded model files:
+    /// `asr` is the pack's `.tzf`, `vad` the Silero voice-activity file,
+    /// `language` the one language to recognise in. Refuses, like
+    /// [`Speech::start`], before anything is spawned when the files are
+    /// not there; a model that cannot be loaded stops the session with
+    /// the reason in its shared state.
+    pub fn start_tinyasr(
+        asr: PathBuf,
+        vad: PathBuf,
+        language: String,
+        options: Options,
+    ) -> Result<Speech, String> {
+        if !asr.is_file() || !vad.is_file() {
+            return Err(
+                "TinyASR model files are missing \u{2014} download the speech model in Settings."
+                    .to_string(),
+            );
+        }
+        let shared = Arc::new(Mutex::new(Shared {
+            running: true,
+            ..Shared::default()
+        }));
+        let (audio, audio_rx) = mpsc::channel();
+        let (commands, command_rx) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let thread_shared = Arc::clone(&shared);
+        let thread = thread::Builder::new()
+            .name("cloakiq-speech".to_string())
+            .spawn(move || {
+                run_tinyasr(
+                    thread_shared,
+                    audio_rx,
+                    command_rx,
+                    flag,
+                    asr,
+                    vad,
+                    language,
+                    options,
+                )
+            })
             .map_err(|error| format!("the speech stream could not be started: {error}"))?;
         Ok(Speech {
             shared,
@@ -206,6 +286,191 @@ impl Speech {
 impl Drop for Speech {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+fn tinyasr_log(shared: &Arc<Mutex<Shared>>, message: impl Into<String>) {
+    let message = message.into();
+    if let Ok(mut state) = shared.lock() {
+        state.log.push(message);
+        if state.log.len() > LOG_LIMIT {
+            let excess = state.log.len() - LOG_LIMIT;
+            state.log.drain(..excess);
+        }
+    }
+}
+
+fn feed_tinyasr(
+    shared: &Arc<Mutex<Shared>>,
+    translator: &mut cloakiq_core::tinyasr::Translator,
+    events: Vec<tinyasr::Event>,
+) {
+    for message in translator.events(&tinyasr_events(events)) {
+        if let Ok(mut state) = shared.lock() {
+            state.transcript.feed(&message, now_ms());
+        }
+    }
+}
+
+/// The on-device conversation: captured frames in, the recognizer's
+/// events translated to Deepgram-shaped messages and folded into the
+/// same transcript the socket session fills. No socket to keep alive
+/// or reopen \u{2014} a language change starts a new recognizer session on
+/// the same models, and `finalize` asks the recognizer for its last
+/// words and then starts a fresh one, exactly as the Finalize message
+/// does over the wire.
+#[allow(clippy::too_many_arguments)]
+fn run_tinyasr(
+    shared: Arc<Mutex<Shared>>,
+    audio_rx: Receiver<Vec<i16>>,
+    command_rx: Receiver<Command>,
+    stop: Arc<AtomicBool>,
+    asr: PathBuf,
+    vad: PathBuf,
+    language: String,
+    options: Options,
+) {
+    let stopped = |shared: &Arc<Mutex<Shared>>, reason: String| {
+        tinyasr_log(shared, format!("[ERROR] {reason}"));
+        if let Ok(mut state) = shared.lock() {
+            state.running = false;
+            state.connected = false;
+            state.stopped = Some(reason);
+        }
+    };
+    let mut models = match tinyasr::Models::load_file(&asr, &vad) {
+        Ok(models) => models,
+        Err(reason) => {
+            stopped(
+                &shared,
+                format!("TinyASR could not load its model: {reason}"),
+            );
+            return;
+        }
+    };
+    // The bigger steps of a pass split over the fast cores; the beam
+    // search of a live session stays on this thread either way.
+    let threads = thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(4);
+    models.set_threads(threads);
+    let mut session = match tinyasr::Session::new(&models, &language, tinyasr::Options::default()) {
+        Ok(session) => session,
+        Err(reason) => {
+            stopped(&shared, reason);
+            return;
+        }
+    };
+    let mut translator = cloakiq_core::tinyasr::Translator::new();
+    tinyasr_log(&shared, "TinyASR listening \u{2714} (on-device)");
+    if let Ok(mut state) = shared.lock() {
+        state.connected = true;
+    }
+    let started = Instant::now();
+    let mut heard = false;
+    let mut warned = false;
+    let mut current_language = language;
+    'outer: loop {
+        // Commands first: a finalize or a language change should not
+        // wait behind a flood of audio frames.
+        loop {
+            match command_rx.try_recv() {
+                Ok(Command::Finalize(reply)) => {
+                    feed_tinyasr(&shared, &mut translator, session.finish());
+                    let text = {
+                        let state = shared.lock().expect("the state");
+                        let finished = state.transcript.final_text().to_string();
+                        if finished.is_empty() {
+                            state.transcript.visible()
+                        } else {
+                            finished
+                        }
+                    };
+                    let _ = reply.send(text);
+                    // finish() ended this recognizer session; the next
+                    // words start a new one.
+                    match tinyasr::Session::new(
+                        &models,
+                        &current_language,
+                        tinyasr::Options::default(),
+                    ) {
+                        Ok(next) => {
+                            session = next;
+                            translator.reset();
+                        }
+                        Err(reason) => {
+                            stopped(&shared, reason);
+                            break 'outer;
+                        }
+                    }
+                }
+                Ok(Command::Language(language)) => {
+                    let next_language = cloakiq_core::tinyasr::session_language(
+                        language.as_deref().unwrap_or_default(),
+                    );
+                    match tinyasr::Session::new(
+                        &models,
+                        &next_language,
+                        tinyasr::Options::default(),
+                    ) {
+                        Ok(next) => {
+                            session = next;
+                            current_language = next_language.clone();
+                            translator.reset();
+                            tinyasr_log(
+                                &shared,
+                                format!(
+                                    "Language changed to {next_language} \u{2014} TinyASR reopened"
+                                ),
+                            );
+                        }
+                        Err(reason) => {
+                            tinyasr_log(
+                                &shared,
+                                format!(
+                                    "[WARNING] TinyASR has no language {next_language} in this model. {reason}"
+                                ),
+                            );
+                        }
+                    }
+                }
+                Ok(Command::Stop) => break 'outer,
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+            }
+        }
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
+        match audio_rx.recv_timeout(options.poll) {
+            Ok(frame) => {
+                if !heard && frame_has_signal(&frame) {
+                    heard = true;
+                }
+                let floats: Vec<f32> = frame.iter().map(|s| f32::from(*s) / 32768.0).collect();
+                feed_tinyasr(&shared, &mut translator, session.push(&floats));
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                if !heard && !warned && started.elapsed() >= options.silence_warning {
+                    warned = true;
+                    let message = format!(
+                        "No system audio detected for {}. If you're using headphones/a headset, open Windows Sound Settings and make sure it's set as your DEFAULT output device (not just default communication device) \u{2014} then press Start again.",
+                        seconds(options.silence_warning)
+                    );
+                    tinyasr_log(&shared, format!("[WARNING] {message}"));
+                    if let Ok(mut state) = shared.lock() {
+                        state.warning = Some(message);
+                    }
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    feed_tinyasr(&shared, &mut translator, session.finish());
+    tinyasr_log(&shared, "Stopped.");
+    if let Ok(mut state) = shared.lock() {
+        state.connected = false;
+        state.running = false;
     }
 }
 
@@ -1213,5 +1478,51 @@ mod tests {
         // The owner is gone, so it is not retried.
         thread::sleep(Duration::from_millis(20));
         assert_eq!(urls.lock().expect("the addresses").len(), 1);
+    }
+
+    #[test]
+    fn tinyasr_refuses_to_start_without_model_files() {
+        let dir =
+            std::env::temp_dir().join(format!("cloakiq-tinyasr-missing-{}", std::process::id()));
+        match Speech::start_tinyasr(
+            dir.join("nope.tzf"),
+            dir.join("silero_vad.onnx"),
+            "en".to_string(),
+            quick(),
+        ) {
+            Ok(_) => panic!("a session without model files must not start"),
+            Err(message) => assert_eq!(
+                message,
+                "TinyASR model files are missing \u{2014} download the speech model in Settings."
+            ),
+        }
+    }
+
+    #[test]
+    fn tinyasr_stops_with_the_reason_when_the_model_is_damaged() {
+        let dir =
+            std::env::temp_dir().join(format!("cloakiq-tinyasr-damaged-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("the scratch directory");
+        let asr = dir.join("pack.tzf");
+        let vad = dir.join("silero_vad.onnx");
+        std::fs::write(&asr, b"not a model").expect("the recognizer file");
+        std::fs::write(&vad, b"not vad either").expect("the vad file");
+        let speech =
+            Speech::start_tinyasr(asr, vad, "en".to_string(), quick()).expect("the session starts");
+        let shared = speech.shared();
+        wait_for(&shared, "the session to stop", |state| {
+            state.stopped.is_some()
+        });
+        let state = shared.lock().expect("the state").clone();
+        assert!(!state.running);
+        assert!(!state.connected);
+        let reason = state.stopped.unwrap_or_default();
+        assert!(
+            reason.contains("TinyASR could not load its model"),
+            "{reason}"
+        );
+        speech.stop();
+        speech.join();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

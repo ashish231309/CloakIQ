@@ -184,7 +184,7 @@ component HomeScreen inherits VerticalLayout {
                     height: 84px;
                     SectionTitle { text: "Audio"; }
                     Text {
-                        text: Ui.speech-ready ? "Deepgram is ready" : "Add a Deepgram key";
+                        text: Ui.speech-ready ? (Ui.transcription-engine == "tinyasr" ? "TinyASR is ready" : "Deepgram is ready") : (Ui.transcription-engine == "tinyasr" ? "Download the TinyASR model" : "Add a Deepgram key");
                         font-size: 13px;
                         font-weight: 600;
                         color: Ui.speech-ready ? Theme.good : Theme.warn;
@@ -249,6 +249,44 @@ component ChoiceRow inherits HorizontalLayout {
         text: root.value;
         max-width: 240px;
         clicked => { root.chosen(); }
+    }
+}
+
+/// The on-device listening option: pick TinyASR over Deepgram,
+/// download its model (once), and delete it again to free the space.
+component TinyAsrCard inherits VerticalLayout {
+    spacing: 8px;
+    Card {
+        ChoiceRow {
+            label: "Listening";
+            value: Ui.transcription-engine == "tinyasr" ? "TinyASR (this computer)" : "Deepgram (online)";
+            chosen => { Ui.open-sheet("engine"); }
+        }
+        Text {
+            text: Ui.tinyasr-status;
+            font-size: 11px;
+            color: Theme.text-dim;
+            wrap: TextWrap.word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Pill {
+                text: Ui.tinyasr-ready ? "Model downloaded" : (Ui.tinyasr-downloading ? "Downloading…" : "Download the model (about 32 MB)");
+                disabled: Ui.tinyasr-ready || Ui.tinyasr-downloading;
+                clicked => { Ui.download-tinyasr(); }
+            }
+            if Ui.tinyasr-ready : Pill {
+                text: "Delete the model";
+                clicked => { Ui.delete-tinyasr(); }
+            }
+        }
+        Text {
+            text: Ui.tinyasr-download-status;
+            font-size: 11px;
+            color: Theme.text-faint;
+            wrap: TextWrap.word-wrap;
+            visible: Ui.tinyasr-download-status != "";
+        }
     }
 }
 
@@ -333,6 +371,8 @@ component SettingsPanel inherits VerticalLayout {
                     }
                 }
             }
+            SectionTitle { text: "Listening"; }
+            TinyAsrCard { }
             SectionTitle { text: "Answers"; }
             Card {
                 ToggleRow {
@@ -693,6 +733,8 @@ component ApiSetupScreen inherits VerticalLayout {
                     value: row.key;
                 }
             }
+            SectionTitle { text: "Listening"; }
+            TinyAsrCard { }
             SectionTitle { text: "Who answers"; }
             Card {
                 ChoiceRow {

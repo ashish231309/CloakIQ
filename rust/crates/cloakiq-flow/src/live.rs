@@ -54,33 +54,66 @@ impl App {
     /// the meeting ends.
     pub fn start_live(&self, by_meeting: bool) {
         self.stop_live();
-        let (key, language) = {
+        let (engine, key, language, tinyasr_language) = {
             let st = self.lock();
             (
+                st.settings.transcription_engine.trim().to_string(),
                 st.settings.deepgram_api_key.trim().to_string(),
                 st.settings.deepgram_language.trim().to_string(),
+                st.settings.tinyasr_language.trim().to_string(),
             )
         };
-        if key.is_empty() {
-            self.lock().error = Some(String::from(
-                "Deepgram API key missing — add it in Settings.",
-            ));
-            return;
-        }
-        let config = StreamConfig {
-            sample_rate: pcm::SAMPLE_RATE,
-            language: (!language.is_empty()).then_some(language),
-        };
-        let speech = match Speech::start(
-            self.inner.platform.connector(),
-            config,
-            &key,
-            Options::default(),
-        ) {
-            Ok(speech) => speech,
-            Err(message) => {
-                self.lock().error = Some(message);
+        let speech = if engine == "tinyasr" {
+            // On-device: the pack for the chosen language must already
+            // be downloaded (setup and Settings offer the download).
+            let language = cloakiq_core::tinyasr::session_language(&tinyasr_language);
+            let Some(pack) = cloakiq_core::tinyasr::pack_for_language(&language) else {
+                self.lock().error = Some(format!(
+                    "TinyASR has no {language} model \u{2014} choose another language in Settings, or use Deepgram for it."
+                ));
                 return;
+            };
+            let dir = self.tinyasr_dir();
+            if !cloakiq_core::tinyasr::is_ready(&dir, pack) {
+                self.lock().error = Some(String::from(
+                    "TinyASR model not downloaded \u{2014} download it in Settings (free, about 32 MB).",
+                ));
+                return;
+            }
+            match Speech::start_tinyasr(
+                cloakiq_core::tinyasr::pack_path(&dir, pack),
+                cloakiq_core::tinyasr::vad_path(&dir),
+                language,
+                Options::default(),
+            ) {
+                Ok(speech) => speech,
+                Err(message) => {
+                    self.lock().error = Some(message);
+                    return;
+                }
+            }
+        } else {
+            if key.is_empty() {
+                self.lock().error = Some(String::from(
+                    "Deepgram API key missing \u{2014} add it in Settings.",
+                ));
+                return;
+            }
+            let config = StreamConfig {
+                sample_rate: pcm::SAMPLE_RATE,
+                language: (!language.is_empty()).then_some(language),
+            };
+            match Speech::start(
+                self.inner.platform.connector(),
+                config,
+                &key,
+                Options::default(),
+            ) {
+                Ok(speech) => speech,
+                Err(message) => {
+                    self.lock().error = Some(message);
+                    return;
+                }
             }
         };
         let audio = speech.audio();

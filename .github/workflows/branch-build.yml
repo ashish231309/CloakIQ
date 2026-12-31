@@ -1,15 +1,15 @@
 name: Branch build
 
-# Builds the Windows installer for a branch that is not main, without merging
-# and without publishing a release. It runs on every push to the working
-# branch below and can be started by hand on any branch
-# (Actions → Branch build → Run workflow).
+# Builds the Windows installers for a branch that is not main, without
+# merging. It runs on every push to the working branch below and can be
+# started by hand on any branch (Actions → Branch build → Run workflow).
 #
-# Both artifacts are uploaded as workflow artifacts:
-# cloakiq-windows-installer → CloakIQ-<version>-setup.exe, and
-# cloakiq-windows-installer-rust → CloakIQ-<version>-rust-setup.exe (the
-# Rust installer) and CloakIQ-<version>-rust-win-x64.zip with cloakiq-app.exe
-# and cloakiq.exe. Nothing is tagged, released or pushed.
+# Both builds are uploaded as workflow artifacts
+# (cloakiq-windows-installer, cloakiq-windows-installer-rust) and then
+# mirrored onto the rolling `dev` prerelease (Releases → CloakIQ dev build),
+# because artifact downloads redirect to Azure blob storage, which some
+# networks cannot reach — release assets come from GitHub's own CDN and
+# the link is stable across builds. No version tag is ever moved.
 
 on:
   push:
@@ -252,3 +252,45 @@ jobs:
           name: cloakiq-windows-installer-rust
           path: dist-rust/*
           if-no-files-found: error
+
+  # The same installers, on the rolling `dev` prerelease: workflow-artifact
+  # downloads hop to Azure blob storage, which is unreachable from some
+  # networks (the download just fails in the browser), while release assets
+  # are served from GitHub's CDN with a stable URL. The tag never moves;
+  # assets are replaced in place and the notes name the commit they came
+  # from.
+  publish-dev:
+    name: "Publish dev prerelease"
+    needs: [installer, rust-installer]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-dev
+      cancel-in-progress: false
+    steps:
+      - name: Download the installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: cloakiq-windows-installer*
+          path: publish
+          merge-multiple: true
+
+      - name: Publish to the dev prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mapfile -t FILES < <(find publish -type f | sort)
+          printf 'Publishing:\n'
+          printf '  %s\n' "${FILES[@]}"
+          NOTES="Rolling prerelease of the latest branch build — the same installers attached to each run as workflow artifacts. Asset links stay the same across builds; the files are replaced in place.
+
+          Commit: $GITHUB_SHA
+          Run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          if gh release view dev --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload dev "${FILES[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit dev --repo "$GITHUB_REPOSITORY" --prerelease --title "CloakIQ dev build (latest)" --notes "$NOTES"
+          else
+            gh release create dev "${FILES[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "CloakIQ dev build (latest)" --notes "$NOTES"
+          fi

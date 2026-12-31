@@ -4,6 +4,13 @@
 
 ### Added
 
+- **Branch builds are also on the Releases page now.** Every successful
+  branch build mirrors its installers onto a rolling `CloakIQ dev build`
+  prerelease, because workflow-artifact downloads hop to Azure blob
+  storage (unreachable from some networks, where the download simply
+  fails) while release assets come from GitHub's own CDN at a stable
+  link. The artifacts are still uploaded per run, unchanged.
+
 - **A native Windows app, built in Rust.** CloakIQ now ships as a second
   desktop app beside the Electron one: the same interview aid with every
   feature — the question detector, live answers, notes and transcript

@@ -1344,6 +1344,21 @@ release*.
   refusal). Gates: `npm test` (+2 guard tests), typecheck, fixtures
   current; rustfmt, workspace tests (536), clippy.
 
+- **Workflow artifacts would not download — branch builds now also publish
+  to a rolling `dev` prerelease.** The artifacts themselves were healthy
+  (API: both present, correct sizes, unexpired, created with the run), but
+  GitHub serves artifact downloads as a redirect to Azure blob storage
+  (`productionresultssa*.blob.core.windows.net`), and that hop fails from
+  the maintainer's network — the sandbox's egress hits the same wall
+  (allowlisted hosts only), which is also why the files cannot be fetched
+  here and re-uploaded by hand. `branch-build.yml` gains a `publish-dev`
+  job (needs both installer jobs, `contents: write`, serialized by its own
+  concurrency group) that downloads both artifacts in-runner and mirrors
+  them onto a rolling prerelease tagged `dev` — assets replaced in place
+  (`gh release upload --clobber`), notes naming the commit and run. Release
+  assets download from GitHub's CDN instead, at a stable URL. The tagged
+  release flow in `build.yml` is unchanged.
+
 
 The release itself — tagging `v4.1.0` and publishing the draft release
 text — is left to the maintainer: everything the tag needs is built and

@@ -81,6 +81,14 @@ jobs:
 
       - run: npm run build
 
+      - name: Build the TinyASR helper
+        shell: pwsh
+        run: |
+          rustup show
+          cargo build --release -p cloakiq-tinyasr-helper --manifest-path rust/Cargo.toml
+          New-Item -ItemType Directory -Force resources/tinyasr | Out-Null
+          Copy-Item rust/target/release/cloakiq-tinyasr-helper.exe resources/tinyasr/
+
       - name: Package the Windows installer
         run: npx electron-builder --config electron-builder.yml --win --x64 --publish never
 

@@ -149,7 +149,11 @@ export interface Settings {
   // can be turned off in Settings to always stick to the chosen provider.
   autoSwitchProvider?: boolean;
   micDeviceId?: string;
-  transcriptionEngine: "deepgram";
+  transcriptionEngine: "deepgram" | "tinyasr";
+  // The TinyASR session language (its own code, blank = English) —
+  // separate from deepgramLanguage because the two engines name
+  // languages differently ("multi" is Deepgram-only).
+  tinyasrLanguage?: string;
   opacity?: number;
   autoAI?: boolean;
   autoScroll?: boolean;
@@ -269,6 +273,7 @@ export const useStore = create<CloakStore>((set) => ({
     autoSwitchProvider: true,
     micDeviceId: "default",
     transcriptionEngine: "deepgram",
+    tinyasrLanguage: "",
     opacity: 1,
     autoAI: true,
     autoScroll: true,

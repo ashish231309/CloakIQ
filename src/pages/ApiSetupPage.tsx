@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { motion } from "framer-motion";
 import { useStore } from "../store/useStore";
+import TinyAsrPanel, { type SpeechEngine } from "../components/TinyAsrPanel";
 import type { ProviderName } from "../lib/ai";
 import { MODEL_QUALITY } from "../lib/ai/catalog";
 import { NVIDIA_MODELS } from "../lib/ai/nvidia";
@@ -307,11 +308,16 @@ export const ApiSetupPage: React.FC = () => {
   // The timing runs still in flight, so Save can wait for them.
   const timingRuns = useRef<Record<string, Promise<void>>>({});
   const [saving, setSaving] = useState(false);
+  // The listening engine chosen here: Deepgram (a key) or TinyASR
+  // (the free on-device model, downloaded by the panel when chosen).
+  const [engine, setEngine] = useState<SpeechEngine>(settings.transcriptionEngine ?? "deepgram");
+  const [tinyReady, setTinyReady] = useState(false);
 
   const hasDeepgram = !!deepgram.trim();
   const filledAI    = AI_PROVIDERS.filter(p => aiKeys[p.id]?.trim());
   const hasAnyAI    = filledAI.length > 0;
-  const canProceed  = hasDeepgram && hasAnyAI;
+  const speechDone  = engine === "tinyasr" ? tinyReady : hasDeepgram;
+  const canProceed  = speechDone && hasAnyAI;
 
   useEffect(() => {
     if (filledAI.length > 0 && !aiKeys[activeProv]?.trim()) setActiveProv(filledAI[0].id);
@@ -377,7 +383,7 @@ export const ApiSetupPage: React.FC = () => {
 
     st.updateSettings({
       deepgramApiKey: trimmedDeepgram,
-      transcriptionEngine: "deepgram",
+      transcriptionEngine: engine,
       apiKeys: updatedApiKeys,
       activeProvider: activeProv as any,
       activeModel: model,
@@ -443,12 +449,12 @@ export const ApiSetupPage: React.FC = () => {
             <div className="flex items-center gap-2 flex-1">
               <div
                 className="w-6 h-6 rounded-full flex items-center justify-center text-[9px] font-black shrink-0"
-                style={{ background: hasDeepgram ? "#16a34a" : PANEL_BG, border: hasDeepgram ? "none" : `1px solid ${BORDER}`, color: hasDeepgram ? "#fff" : SUBTLE }}
-              >{hasDeepgram ? "✓" : "1"}</div>
-              <span className="text-[9px] font-bold" style={{ color: hasDeepgram ? "#16a34a" : SUBTLE }}>Deepgram</span>
+                style={{ background: speechDone ? "#16a34a" : PANEL_BG, border: speechDone ? "none" : `1px solid ${BORDER}`, color: speechDone ? "#fff" : SUBTLE }}
+              >{speechDone ? "✓" : "1"}</div>
+              <span className="text-[9px] font-bold" style={{ color: speechDone ? "#16a34a" : SUBTLE }}>Listening</span>
             </div>
             <div className="flex-1 h-px rounded-full" style={{ background: BORDER }}>
-              <div className="h-full rounded-full transition-all" style={{ width: hasDeepgram && hasAnyAI ? "100%" : "0%", background: "#16a34a" }} />
+              <div className="h-full rounded-full transition-all" style={{ width: speechDone && hasAnyAI ? "100%" : "0%", background: "#16a34a" }} />
             </div>
             <div className="flex items-center gap-2 flex-1 justify-end">
               <span className="text-[9px] font-bold" style={{ color: hasAnyAI ? "#16a34a" : SUBTLE }}>AI Provider</span>
@@ -469,12 +475,27 @@ export const ApiSetupPage: React.FC = () => {
         {/* 55vh minus the note line above, so the card keeps its height */}
         <div className="px-3.5 pt-3 pb-2 flex flex-col gap-3 max-h-[calc(55vh-32px)] overflow-y-auto" style={{ scrollbarWidth: "none" }}>
 
+          {/* ── Listening: Deepgram, or TinyASR on this computer ── */}
+          <div className="flex flex-col gap-1.5">
+            <label className="text-[8px] font-black uppercase tracking-[0.12em] flex items-center gap-1.5" style={{ color: SUBTLE }}>
+              🎙️ Listening
+            </label>
+            <TinyAsrPanel
+              engine={engine}
+              onEngineChange={setEngine}
+              language={settings.tinyasrLanguage ?? ""}
+              onReadyChange={setTinyReady}
+            />
+          </div>
+
+          <div className="h-px" style={{ background: BORDER }} />
+
           {/* ── Deepgram ── */}
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <label className="text-[8px] font-black uppercase tracking-[0.12em] flex items-center gap-1.5" style={{ color: SUBTLE }}>
                 🎙️ Deepgram
-                <span className="px-1.5 py-0.5 rounded-full text-[7px] font-black" style={{ background: "#fef2f2", color: "#dc2626" }}>REQUIRED</span>
+                {engine === "deepgram" && <span className="px-1.5 py-0.5 rounded-full text-[7px] font-black" style={{ background: "#fef2f2", color: "#dc2626" }}>REQUIRED</span>}
               </label>
               <button onClick={() => window.cloakiq.openExternal("https://console.deepgram.com/signup")} className="text-[8.5px] font-bold" style={{ color: INK }}>Get Free Key ↗</button>
             </div>

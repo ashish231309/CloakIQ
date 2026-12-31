@@ -1404,3 +1404,9 @@ green.
 - `cloakiq-tinyasr-helper`: the same recognizer as a pipe-driven
   sidecar for the Electron app (length-prefixed s16le in,
   Deepgram-shaped JSON lines out).
+- Electron mirror: `electron/tinyasr.ts` downloads the same packs to
+  the same folder and drives `cloakiq-tinyasr-helper` over pipes
+  (length-prefixed s16le in, Deepgram-shaped JSON lines out);
+  `useInterviewAudio` branches between socket and sidecar behind one
+  message handler; setup and Settings share `TinyAsrPanel` (engine
+  choice, auto-download on choosing TinyASR, delete-model).

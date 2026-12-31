@@ -12,6 +12,13 @@ files:
   - "!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}"
 asarUnpack:
   - resources/**
+# The TinyASR sidecar (built by CI into resources/tinyasr/; see
+# electron/tinyasr.ts for how the main process finds it).
+extraResources:
+  - from: resources/tinyasr
+    to: tinyasr
+    filter:
+      - "**/*"
 win:
   executableName: CloakIQ
   icon: icon.ico

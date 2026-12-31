@@ -67,6 +67,33 @@ interface Window {
     cohereApiCall: (apiKey: string, body: any) => Promise<{ ok: boolean; status: number; data: string }>;
     huggingfaceApiCall: (apiKey: string, body: any) => Promise<{ ok: boolean; status: number; data: string }>;
     huggingfaceTestKey: (apiKey: string) => Promise<{ ok: boolean; status: number; data: string }>;
+    // TinyASR on-device transcription (see electron/tinyasr.ts and
+    // src/lib/tinyasr.ts for the status/download shapes).
+    tinyasrStatus: (language: string) => Promise<{
+      language: string;
+      pack: string | null;
+      label: string | null;
+      known: boolean;
+      ready: boolean;
+      bytes: number;
+      packs: Array<{ pack: string; label: string; bytes: number }>;
+    }>;
+    tinyasrDownload: (language: string) => Promise<{
+      received: number;
+      done: boolean;
+      active: boolean;
+      error: string | null;
+    }>;
+    tinyasrDelete: () => Promise<void>;
+    tinyasrStart: (opts: { language: string }) => Promise<{ ok: boolean; error?: string }>;
+    tinyasrPush: (data: Uint8Array) => void;
+    tinyasrFinalize: () => void;
+    tinyasrStop: () => void;
+    onTinyasrMessage: (cb: (line: string) => void) => () => void;
+    onTinyasrClosed: (cb: () => void) => () => void;
+    onTinyasrDownload: (
+      cb: (state: { received: number; done: boolean; active: boolean; error: string | null }) => void,
+    ) => () => void;
     getShortcuts: () => Promise<Record<string, string>>;
     updateShortcuts: (bindings: Record<string, string>) => Promise<{ ok: boolean; failed: string[] }>;
     resetShortcuts: () => Promise<{ ok: boolean; failed: string[] }>;

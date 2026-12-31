@@ -5,6 +5,7 @@ import { AI_PROVIDERS, testApiKey, type AIProviderConfig } from "../pages/ApiSet
 import { REMAPPABLE_SHORTCUTS, formatAccelerator, keyEventToAccelerator } from "../lib/shortcuts";
 import { isProviderDisabled, withoutDisabled } from "../lib/providerState";
 import { AudioDiagnostics } from "./AudioDiagnostics";
+import TinyAsrPanel from "./TinyAsrPanel";
 import { CloakLogo } from "./CloakLogo";
 import { SpeedLog } from "./SpeedLog";
 import { getModelSpeed, groupModelsByTier, hasMeasurements, pickFastestGood, rankMeasuredModels, speedBand, speedLabel } from "../lib/ai/speed";
@@ -906,6 +907,17 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                   🔒 Keys stay on this device and are only ever sent to the provider they belong to.
                 </p>
 
+                {/* Listening: Deepgram (online) or TinyASR (on-device) */}
+                <div className="flex flex-col gap-2">
+                  <SectionLabel>🎙️ Listening</SectionLabel>
+                  <TinyAsrPanel
+                    engine={settings.transcriptionEngine ?? "deepgram"}
+                    onEngineChange={(e) => { updateSettings({ transcriptionEngine: e }); persist(); }}
+                    language={settings.tinyasrLanguage ?? ""}
+                    onLanguageChange={(code) => { updateSettings({ tinyasrLanguage: code }); persist(); }}
+                  />
+                </div>
+
                 {/* Deepgram */}
                 <div className="flex flex-col gap-2">
                   <SectionLabel right={<button onClick={() => window.cloakiq.openExternal("https://console.deepgram.com/signup")} className="text-[9.5px] font-bold hover:underline" style={{ color: ACCENT }}>Get key ↗</button>}>
@@ -946,7 +958,7 @@ export const HomeSettingsPanel: React.FC<HomeSettingsPanelProps> = ({ onClose, t
                     </motion.button>
                   </div>
                   <ResultLine test={testStatus.deepgram || { status: "idle" }} />
-                  {!deepgram.trim() && <p className="text-[9.5px] font-semibold px-0.5" style={{ color: AMBER }}>Required — live transcription can't start without it.</p>}
+                  {!deepgram.trim() && settings.transcriptionEngine !== "tinyasr" && <p className="text-[9.5px] font-semibold px-0.5" style={{ color: AMBER }}>Required — live transcription can't start without it.</p>}
                   {/* Interviewer mixing Hindi/another language with English? Deepgram's
                       default only transcribes English well; this opts into another
                       language or code-switching ("multi") without changing the default. */}

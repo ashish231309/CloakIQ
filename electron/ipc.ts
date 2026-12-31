@@ -7,6 +7,15 @@ import { updateHotkeys, DEFAULT_SHORTCUTS, type ShortcutBindings } from "./hotke
 import Store from "electron-store";
 import https from "https";
 import http from "http";
+import {
+  deleteTinyasrModels,
+  finalizeTinyasr,
+  pushTinyasrAudio,
+  startTinyasr,
+  startTinyasrDownload,
+  stopTinyasr,
+  tinyasrStatus,
+} from "./tinyasr";
 
 const store = new Store({
   name: "cloakiq-data",
@@ -95,6 +104,30 @@ export function registerIpcHandlers(): void {
   const DEAD_GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-3.5-flash"];
   // Groq shuts these two down 08/16/26 (console.groq.com/docs/deprecations).
   const DEAD_GROQ_MODELS = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"];
+  // TinyASR on-device transcription: the model download and the
+  // sidecar the audio hook pushes frames to (see electron/tinyasr.ts).
+  ipcMain.handle("cloakiq:tinyasr-status", (_event, language: string) =>
+    tinyasrStatus(typeof language === "string" ? language : ""),
+  );
+  ipcMain.handle("cloakiq:tinyasr-download", (_event, language: string) =>
+    startTinyasrDownload(typeof language === "string" ? language : ""),
+  );
+  ipcMain.handle("cloakiq:tinyasr-delete", () => {
+    deleteTinyasrModels();
+  });
+  ipcMain.handle("cloakiq:tinyasr-start", (_event, opts: { language?: string }) =>
+    startTinyasr(typeof opts?.language === "string" ? opts.language : ""),
+  );
+  ipcMain.on("cloakiq:tinyasr-push", (_event, data: Uint8Array) => {
+    pushTinyasrAudio(data);
+  });
+  ipcMain.on("cloakiq:tinyasr-finalize", () => {
+    finalizeTinyasr();
+  });
+  ipcMain.on("cloakiq:tinyasr-stop", () => {
+    stopTinyasr();
+  });
+
   ipcMain.handle("cloakiq:get-settings", () => {
     const settings = store.get("settings") as any;
     if (settings?.activeProvider === "gemini" && DEAD_GEMINI_MODELS.includes(settings.activeModel)) {

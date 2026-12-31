@@ -630,9 +630,11 @@ export const Home: React.FC = () => {
       return;
     }
     if (!audio.isModelReady) {
-      setError(audio.downloadProgress !== null
-        ? `Transcription engine downloading (${audio.downloadProgress}%). Please wait...`
-        : "Deepgram API key missing — add it in Settings.");
+      setError(useStore.getState().settings.transcriptionEngine === "tinyasr"
+        ? "TinyASR model not downloaded — download it in Settings (free, about 32 MB)."
+        : audio.downloadProgress !== null
+          ? `Transcription engine downloading (${audio.downloadProgress}%). Please wait...`
+          : "Deepgram API key missing — add it in Settings.");
       return;
     }
     // Answers already on screen stay where they are; the user may still be reading.
@@ -1524,7 +1526,7 @@ export const Home: React.FC = () => {
                   partial={audio.livePartial}
                   isLiveActive={liveActive}
                   reconnecting={audio.reconnecting}
-                  language={settings.deepgramLanguage ?? ""}
+                  language={(settings.transcriptionEngine === "tinyasr" ? settings.tinyasrLanguage : settings.deepgramLanguage) ?? ""}
                   mode={sessionMode(interviewSession)}
                   layout={transcriptLayout}
                   onSend={() => { void handleManualSend(); }}
@@ -1594,11 +1596,16 @@ export const Home: React.FC = () => {
               onToggleAutoAI={() => setAutoAI(v => !v)}
               opacity={settings.opacity ?? 1}
               onOpacityChange={handleOpacity}
-              language={settings.deepgramLanguage ?? ""}
+              language={(settings.transcriptionEngine === "tinyasr" ? settings.tinyasrLanguage : settings.deepgramLanguage) ?? ""}
               onLanguageChange={(code) => {
                 // The hook reopens the stream with the new language; the
-                // choice is saved so the next session starts with it.
-                updateSettings({ deepgramLanguage: code });
+                // choice is saved so the next session starts with it. The
+                // two engines keep separate language codes.
+                if (useStore.getState().settings.transcriptionEngine === "tinyasr") {
+                  updateSettings({ tinyasrLanguage: code });
+                } else {
+                  updateSettings({ deepgramLanguage: code });
+                }
                 window.cloakiq.saveSettings(useStore.getState().settings);
               }}
               mode={sessionMode(interviewSession)}

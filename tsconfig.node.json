@@ -16,5 +16,5 @@
     "isolatedModules": true,
     "types": ["electron-vite/node"]
   },
-  "include": ["electron/**/*.ts", "electron.vite.config.ts"]
+  "include": ["electron/**/*.ts", "electron.vite.config.ts", "src/lib/tinyasr.ts"]
 }

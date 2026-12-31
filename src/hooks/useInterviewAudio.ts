@@ -146,6 +146,23 @@ export function useInterviewAudio() {
   // new socket is opened with.
   const deepgramLanguageRef = useRef(deepgramLanguage);
   deepgramLanguageRef.current = deepgramLanguage;
+  const transcriptionEngine = useStore((s) => s.settings.transcriptionEngine ?? "deepgram");
+  const tinyasrLanguage = useStore((s) => s.settings.tinyasrLanguage ?? "");
+  // Read at connect time, like the Deepgram language above, so a
+  // switch mid-call is the one the reopened transport uses.
+  const engineRef = useRef(transcriptionEngine);
+  engineRef.current = transcriptionEngine;
+  const tinyasrLanguageRef = useRef(tinyasrLanguage);
+  tinyasrLanguageRef.current = tinyasrLanguage;
+  // The TinyASR sidecar takes audio once it reports ready; before
+  // that, frames wait in the same buffer the socket path uses while
+  // connecting.
+  const tinyOpenRef = useRef(false);
+  const tinySubsRef = useRef<{ offMessage: () => void; offClosed: () => void } | null>(null);
+  // The shared recognizer-message reader (assigned below, where the
+  // handler body lives): Deepgram over its socket and TinyASR lines
+  // from the sidecar both land here.
+  const handleEngineJsonRef = useRef<(raw: string) => void>(() => {});
   // Capture at 16 kHz in 10 ms frames. Falls back to the old path
   // automatically when the browser refuses a 16 kHz AudioContext.
   const audio16k = useStore((s) => s.settings.audio16k ?? true);
@@ -181,6 +198,24 @@ export function useInterviewAudio() {
   }, []);
 
   useEffect(() => {
+    if (transcriptionEngine === "tinyasr") {
+      // Ready means the model for the chosen language is downloaded;
+      // rechecked when a download finishes (the broadcast below).
+      let alive = true;
+      const check = async () => {
+        try {
+          const status = await window.cloakiq.tinyasrStatus(tinyasrLanguage);
+          if (alive) setIsModelReady(status.ready);
+        } catch {
+          if (alive) setIsModelReady(false);
+        }
+      };
+      void check();
+      const off = window.cloakiq.onTinyasrDownload((state) => {
+        if (state.done && !state.error) void check();
+      });
+      return () => { alive = false; off(); };
+    }
     if (!deepgramApiKey) {
       setIsModelReady(false);
       addLog("[ERROR] Deepgram API Key missing. Add it in Settings.");
@@ -188,7 +223,65 @@ export function useInterviewAudio() {
       setIsModelReady(true);
       addLog("Deepgram ready ⚡");
     }
-  }, [deepgramApiKey, addLog]);
+  }, [transcriptionEngine, tinyasrLanguage, deepgramApiKey, addLog]);
+
+  handleEngineJsonRef.current = (raw: string) => {
+          if (!isMountedRef.current) return;
+          try {
+            const data = JSON.parse(raw);
+            if (data.type === "UtteranceEnd") {
+              // The engine's own end-of-speech signal — used to be ignored.
+              setEndOfSpeech((n) => n + 1);
+              return;
+            }
+            if (data.type === "SpeechStarted") {
+              // Voice activity: someone has started talking again. No words
+              // yet — that is the point, it arrives before the transcript.
+              setSpeechStarted((n) => n + 1);
+              return;
+            }
+            if (data.type === "SpeechEnded") return;
+            const alt = data.channel?.alternatives?.[0];
+            const rawTranscript = alt?.transcript;
+            if (!rawTranscript?.trim()) return;
+            const transcript = sanitizeText(rawTranscript);
+            if (!transcript) return;
+            const acc = dgAccumulatedRef.current;
+            if (data.is_final) {
+              const newAcc = acc + (acc ? " " : "") + transcript;
+              dgAccumulatedRef.current = newAcc;
+              // The engine's own confidence in these words, averaged over the
+              // utterance so far. The question detector uses it to ask for a
+              // clearer question when the words themselves are in doubt.
+              const words: Array<{ confidence?: number }> = Array.isArray(alt?.words) ? alt.words : [];
+              for (const w of words) {
+                if (typeof w?.confidence === "number") {
+                  dgConfidenceRef.current.sum += w.confidence;
+                  dgConfidenceRef.current.count += 1;
+                }
+              }
+              const { sum, count } = dgConfidenceRef.current;
+              setSpeechMeta({ confidence: count ? sum / count : null, words: count });
+              if (transcript.trim()) {
+                const segment = { at: Date.now(), text: transcript.trim() };
+                setTranscript((prev) => [...prev, segment].slice(-TRANSCRIPT_LIMIT));
+              }
+              dgPartialRef.current = "";
+              setLiveFinal(newAcc);
+              setLivePartial("");
+              setLiveText(newAcc);
+              // The final result a Finalize message asked for.
+              finalizeWaiterRef.current?.();
+            } else {
+              dgPartialRef.current = transcript;
+              setLivePartial(transcript);
+              setLiveText(acc + (acc ? " " : "") + transcript);
+            }
+            // speech_final marks the end of an utterance as the engine sees it
+            // (it fires once endpointing has closed the final segment).
+            if (data.speech_final) setEndOfSpeech((n) => n + 1);
+          } catch { /* malformed JSON — ignore */ }
+  };
 
   const stopKeepalive = () => {
     if (keepaliveTimerRef.current) {
@@ -223,6 +316,14 @@ export function useInterviewAudio() {
       wsRef.current = null;
       closingRef.current = false;
     }
+    // Stop the TinyASR sidecar too (a no-op when Deepgram ran).
+    tinyOpenRef.current = false;
+    if (tinySubsRef.current) {
+      tinySubsRef.current.offMessage();
+      tinySubsRef.current.offClosed();
+      tinySubsRef.current = null;
+    }
+    try { window.cloakiq.tinyasrStop(); } catch { /* ignore */ }
     // Stop all media tracks
     streamsRef.current.forEach((s) => {
       try { s.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
@@ -247,7 +348,12 @@ export function useInterviewAudio() {
   // "Listening…" forever with no error, since only this hook's internal
   // (unrendered) log array recorded what happened.
   const startInterview = async (): Promise<boolean> => {
-    if (!isModelReady) { addLog("Cannot start: Deepgram key missing."); return false; }
+    if (!isModelReady) {
+      addLog(engineRef.current === "tinyasr"
+        ? "Cannot start: TinyASR model not downloaded — download it in Settings."
+        : "Cannot start: Deepgram key missing.");
+      return false;
+    }
     isRecordingRef.current = true;
     hasHeardAudioRef.current = false;
     setStatusWarning("");
@@ -313,6 +419,105 @@ export function useInterviewAudio() {
       workletUrlRef.current = workletUrl;
       await audioCtx.audioWorklet.addModule(workletUrl);
 
+      // Opens whichever transport the selected engine uses.
+      const connectTransport = () => {
+        if (engineRef.current === "tinyasr") void connectTinyasr();
+        else connectWebSocket();
+      };
+
+      // The on-device path: the sidecar reports Deepgram-shaped JSON
+      // lines, forwarded by the main process; audio goes back the
+      // same way until it reports ready.
+      const connectTinyasr = async () => {
+        if (!isMountedRef.current || !isRecordingRef.current) return;
+        const isRetry = reconnectAttemptsRef.current > 0;
+        if (audioCtx.sampleRate !== 16000) {
+          // The recognizer is a 16 kHz model; the fallback capture
+          // path (context rate) would feed it audio at the wrong rate.
+          addLog("[ERROR] TinyASR needs 16 kHz capture, which this device refused. Use Deepgram for listening, or restart the app.");
+          isRecordingRef.current = false;
+          if (isMountedRef.current) { setIsRecording(false); setReconnecting(false); }
+          performCleanup();
+          return;
+        }
+        tinyOpenRef.current = false;
+        const offMessage = window.cloakiq.onTinyasrMessage((line) => handleEngineJsonRef.current(line));
+        const offClosed = window.cloakiq.onTinyasrClosed(() => {
+          tinyOpenRef.current = false;
+          offMessage();
+          offClosed();
+          if (tinySubsRef.current?.offClosed === offClosed) tinySubsRef.current = null;
+          onTransportDrop();
+        });
+        tinySubsRef.current = { offMessage, offClosed };
+        const started = await window.cloakiq.tinyasrStart({ language: tinyasrLanguageRef.current });
+        if (!isMountedRef.current || !isRecordingRef.current) {
+          // Stopped while the sidecar was starting: leave it stopped.
+          offMessage();
+          offClosed();
+          if (tinySubsRef.current?.offClosed === offClosed) tinySubsRef.current = null;
+          try { window.cloakiq.tinyasrStop(); } catch { /* ignore */ }
+          return;
+        }
+        if (!started.ok) {
+          offMessage();
+          offClosed();
+          if (tinySubsRef.current?.offClosed === offClosed) tinySubsRef.current = null;
+          addLog(`[ERROR] ${started.error ?? "TinyASR could not start."}`);
+          isRecordingRef.current = false;
+          setIsRecording(false);
+          setReconnecting(false);
+          performCleanup();
+          return;
+        }
+        tinyOpenRef.current = true;
+        reconnectAttemptsRef.current = 0;
+        setReconnecting(false);
+        addLog(isRetry ? "TinyASR reconnected ✔ (on-device)" : "TinyASR listening ✔ (on-device)");
+        if (isRetry) {
+          // As on a socket retry: audio buffered for the dead
+          // transport would be transcribed twice by the new one.
+          dgAccumulatedRef.current = "";
+          dgPartialRef.current = "";
+          dgPendingRef.current = [];
+          setLiveText("");
+          setLiveFinal("");
+          setLivePartial("");
+          resetMeta();
+        }
+        for (const c of dgPendingRef.current) window.cloakiq.tinyasrPush(new Uint8Array(c));
+        dgPendingRef.current = [];
+      };
+
+      // A dropped transport (socket closed, sidecar exited): back
+      // off and reopen, up to the same attempt cap for both engines.
+      // Any close that is not the hook's own means the connection is
+      // gone — the server can close a stream cleanly too, for
+      // instance when it has been idle — so it is treated as a drop.
+      const onTransportDrop = () => {
+        if (!isMountedRef.current || !isRecordingRef.current || closingRef.current) return;
+        reconnectAttemptsRef.current += 1;
+        setReconnecting(true);
+        const tinyasr = engineRef.current === "tinyasr";
+        if (reconnectAttemptsRef.current > MAX_RECONNECT_ATTEMPTS) {
+          addLog(tinyasr
+            ? `[ERROR] TinyASR stopped after ${MAX_RECONNECT_ATTEMPTS} retries. Stopping — check the model in Settings and press Start again.`
+            : `[ERROR] Deepgram connection lost after ${MAX_RECONNECT_ATTEMPTS} retries. Stopping — check your network/API key and press Start again.`);
+          isRecordingRef.current = false;
+          if (isMountedRef.current) { setIsRecording(false); setReconnecting(false); }
+          return;
+        }
+        // Capped exponential backoff (3s, 6s, 12s... up to 30s) instead of a
+        // fixed 3s retry forever, which just hammered a dead connection.
+        const delay = Math.min(30000, 3000 * 2 ** (reconnectAttemptsRef.current - 1));
+        addLog(tinyasr
+          ? `TinyASR stopped unexpectedly. Restarting in ${Math.round(delay / 1000)}s (attempt ${reconnectAttemptsRef.current}/${MAX_RECONNECT_ATTEMPTS})...`
+          : `Deepgram WebSocket closed. Retrying in ${Math.round(delay / 1000)}s (attempt ${reconnectAttemptsRef.current}/${MAX_RECONNECT_ATTEMPTS})...`);
+        reconnectTimerRef.current = setTimeout(() => {
+          if (isMountedRef.current && isRecordingRef.current) connectTransport();
+        }, delay);
+      };
+
       const connectWebSocket = () => {
         if (!isMountedRef.current || !isRecordingRef.current) return;
         // A reconnect starts a fresh stream: any attempt number above zero is
@@ -371,63 +576,7 @@ export function useInterviewAudio() {
           }, 10000);
         };
 
-        ws.onmessage = (ev) => {
-          if (!isMountedRef.current) return;
-          try {
-            const data = JSON.parse(ev.data);
-            if (data.type === "UtteranceEnd") {
-              // The engine's own end-of-speech signal — used to be ignored.
-              setEndOfSpeech((n) => n + 1);
-              return;
-            }
-            if (data.type === "SpeechStarted") {
-              // Voice activity: someone has started talking again. No words
-              // yet — that is the point, it arrives before the transcript.
-              setSpeechStarted((n) => n + 1);
-              return;
-            }
-            if (data.type === "SpeechEnded") return;
-            const alt = data.channel?.alternatives?.[0];
-            const rawTranscript = alt?.transcript;
-            if (!rawTranscript?.trim()) return;
-            const transcript = sanitizeText(rawTranscript);
-            if (!transcript) return;
-            const acc = dgAccumulatedRef.current;
-            if (data.is_final) {
-              const newAcc = acc + (acc ? " " : "") + transcript;
-              dgAccumulatedRef.current = newAcc;
-              // The engine's own confidence in these words, averaged over the
-              // utterance so far. The question detector uses it to ask for a
-              // clearer question when the words themselves are in doubt.
-              const words: Array<{ confidence?: number }> = Array.isArray(alt?.words) ? alt.words : [];
-              for (const w of words) {
-                if (typeof w?.confidence === "number") {
-                  dgConfidenceRef.current.sum += w.confidence;
-                  dgConfidenceRef.current.count += 1;
-                }
-              }
-              const { sum, count } = dgConfidenceRef.current;
-              setSpeechMeta({ confidence: count ? sum / count : null, words: count });
-              if (transcript.trim()) {
-                const segment = { at: Date.now(), text: transcript.trim() };
-                setTranscript((prev) => [...prev, segment].slice(-TRANSCRIPT_LIMIT));
-              }
-              dgPartialRef.current = "";
-              setLiveFinal(newAcc);
-              setLivePartial("");
-              setLiveText(newAcc);
-              // The final result a Finalize message asked for.
-              finalizeWaiterRef.current?.();
-            } else {
-              dgPartialRef.current = transcript;
-              setLivePartial(transcript);
-              setLiveText(acc + (acc ? " " : "") + transcript);
-            }
-            // speech_final marks the end of an utterance as the engine sees it
-            // (it fires once endpointing has closed the final segment).
-            if (data.speech_final) setEndOfSpeech((n) => n + 1);
-          } catch { /* malformed JSON — ignore */ }
-        };
+        ws.onmessage = (ev) => handleEngineJsonRef.current(ev.data);
 
         ws.onerror = () => {
           if (isMountedRef.current && isRecordingRef.current) {
@@ -437,32 +586,12 @@ export function useInterviewAudio() {
 
         ws.onclose = () => {
           stopKeepalive();
-          // Any close that is not the hook's own means the connection is gone
-          // (the server can close a stream cleanly too, for instance when it
-          // has been idle), so it is treated as a drop and re-opened.
-          if (!isMountedRef.current || !isRecordingRef.current || closingRef.current) return;
-          reconnectAttemptsRef.current += 1;
-          setReconnecting(true);
-          if (reconnectAttemptsRef.current > MAX_RECONNECT_ATTEMPTS) {
-            addLog(`[ERROR] Deepgram connection lost after ${MAX_RECONNECT_ATTEMPTS} retries. Stopping — check your network/API key and press Start again.`);
-            isRecordingRef.current = false;
-            if (isMountedRef.current) { setIsRecording(false); setReconnecting(false); }
-            return;
-          }
-          // Capped exponential backoff (3s, 6s, 12s... up to 30s) instead of a
-          // fixed 3s retry forever, which just hammered a dead connection.
-          const delay = Math.min(30000, 3000 * 2 ** (reconnectAttemptsRef.current - 1));
-          addLog(`Deepgram WebSocket closed. Retrying in ${Math.round(delay / 1000)}s (attempt ${reconnectAttemptsRef.current}/${MAX_RECONNECT_ATTEMPTS})...`);
-          reconnectTimerRef.current = setTimeout(() => {
-            if (isMountedRef.current && isRecordingRef.current) {
-              connectWebSocket();
-            }
-          }, delay);
+          onTransportDrop();
         };
       };
 
-      connectWebSocket();
-      connectRef.current = connectWebSocket;
+      connectTransport();
+      connectRef.current = connectTransport;
 
       // If nothing above a near-silent noise floor has come through within
       // 12s of starting, the loopback capture is very likely tapping a
@@ -510,6 +639,17 @@ export function useInterviewAudio() {
           }
         }
 
+        if (engineRef.current === "tinyasr") {
+          // The sidecar takes the same s16le frames, over IPC; frames
+          // sent before it reports ready wait in the same buffer the
+          // socket path uses while connecting.
+          if (tinyOpenRef.current) {
+            window.cloakiq.tinyasrPush(new Uint8Array(buf));
+          } else {
+            dgPendingRef.current.push(buf);
+          }
+          return;
+        }
         const currentWs = wsRef.current;
         if (currentWs?.readyState === WebSocket.OPEN) {
           currentWs.send(buf);
@@ -558,12 +698,36 @@ export function useInterviewAudio() {
   // new one with the new language. Audio keeps flowing — chunks sent while the
   // new socket is connecting are buffered — and nothing already transcribed is
   // lost, because this is not a dropped connection.
-  const previousLanguageRef = useRef(deepgramLanguage);
+  const previousTransportRef = useRef({
+    engine: transcriptionEngine,
+    deepgram: deepgramLanguage,
+    tinyasr: tinyasrLanguage,
+  });
   useEffect(() => {
-    if (previousLanguageRef.current === deepgramLanguage) return;
-    previousLanguageRef.current = deepgramLanguage;
-    if (!isRecordingRef.current || !isMountedRef.current) return;
-    addLog(`Language changed to ${deepgramLanguage || "English"} — reopening the transcription stream`);
+    const prev = previousTransportRef.current;
+    const engineChanged = prev.engine !== transcriptionEngine;
+    const languageChanged = transcriptionEngine === "tinyasr"
+      ? prev.tinyasr !== tinyasrLanguage
+      : prev.deepgram !== deepgramLanguage;
+    previousTransportRef.current = {
+      engine: transcriptionEngine,
+      deepgram: deepgramLanguage,
+      tinyasr: tinyasrLanguage,
+    };
+    if ((!engineChanged && !languageChanged) || !isRecordingRef.current || !isMountedRef.current) return;
+    addLog(engineChanged
+      ? `Switched listening to ${transcriptionEngine === "tinyasr" ? "TinyASR" : "Deepgram"} — reopening the transcription stream`
+      : `Language changed to ${(transcriptionEngine === "tinyasr" ? tinyasrLanguage : deepgramLanguage) || "English"} — reopening the transcription stream`);
+    // Close whichever transport the previous settings opened.
+    if (prev.engine === "tinyasr") {
+      tinyOpenRef.current = false;
+      if (tinySubsRef.current) {
+        tinySubsRef.current.offMessage();
+        tinySubsRef.current.offClosed();
+        tinySubsRef.current = null;
+      }
+      try { window.cloakiq.tinyasrStop(); } catch { /* ignore */ }
+    }
     const ws = wsRef.current;
     if (ws) {
       closingRef.current = true;
@@ -582,7 +746,7 @@ export function useInterviewAudio() {
     reconnectAttemptsRef.current = 0;
     setReconnecting(false);
     connectRef.current?.();
-  }, [deepgramLanguage, addLog]);
+  }, [transcriptionEngine, deepgramLanguage, tinyasrLanguage, addLog]);
   // The transcript belongs to the session, not to one run of live
   // mode: stopping and starting again keeps it, a new session starts empty.
   const clearTranscript = useCallback(() => { setTranscript([]); }, []);
@@ -608,8 +772,10 @@ export function useInterviewAudio() {
       const partial = dgPartialRef.current;
       return partial ? `${acc}${acc ? " " : ""}${partial}` : acc;
     };
+    const tinyasr = engineRef.current === "tinyasr";
     const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return visible();
+    if (!tinyasr && (!ws || ws.readyState !== WebSocket.OPEN)) return visible();
+    if (tinyasr && !tinyOpenRef.current) return visible();
     return new Promise<string>((resolve) => {
       let settled = false;
       const done = (finalized: boolean) => {
@@ -622,8 +788,12 @@ export function useInterviewAudio() {
       const timer = setTimeout(() => done(false), 500);
       finalizeWaiterRef.current = () => done(true);
       try {
-        ws.send(JSON.stringify({ type: "Finalize" }));
-        ws.send(JSON.stringify({ type: "KeepAlive" }));
+        if (tinyasr) {
+          window.cloakiq.tinyasrFinalize();
+        } else if (ws) {
+          ws.send(JSON.stringify({ type: "Finalize" }));
+          ws.send(JSON.stringify({ type: "KeepAlive" }));
+        }
       } catch {
         done(false);
       }

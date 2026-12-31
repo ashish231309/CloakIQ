@@ -159,6 +159,33 @@ contextBridge.exposeInMainWorld("cloakiq", {
   huggingfaceTestKey: (apiKey: string): Promise<{ ok: boolean; status: number; data: string }> =>
     ipcRenderer.invoke("cloakiq:huggingface-test-key", { apiKey }),
 
+  // TinyASR on-device transcription (see electron/tinyasr.ts)
+  tinyasrStatus: (language: string): Promise<any> =>
+    ipcRenderer.invoke("cloakiq:tinyasr-status", language),
+  tinyasrDownload: (language: string): Promise<any> =>
+    ipcRenderer.invoke("cloakiq:tinyasr-download", language),
+  tinyasrDelete: (): Promise<void> => ipcRenderer.invoke("cloakiq:tinyasr-delete"),
+  tinyasrStart: (opts: { language: string }): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke("cloakiq:tinyasr-start", opts),
+  tinyasrPush: (data: Uint8Array): void => ipcRenderer.send("cloakiq:tinyasr-push", data),
+  tinyasrFinalize: (): void => ipcRenderer.send("cloakiq:tinyasr-finalize"),
+  tinyasrStop: (): void => ipcRenderer.send("cloakiq:tinyasr-stop"),
+  onTinyasrMessage: (cb: (line: string) => void): (() => void) => {
+    const listener = (_: any, line: string): void => cb(line);
+    ipcRenderer.on("cloakiq:tinyasr-message", listener);
+    return () => ipcRenderer.removeListener("cloakiq:tinyasr-message", listener);
+  },
+  onTinyasrClosed: (cb: () => void): (() => void) => {
+    const listener = (): void => cb();
+    ipcRenderer.on("cloakiq:tinyasr-closed", listener);
+    return () => ipcRenderer.removeListener("cloakiq:tinyasr-closed", listener);
+  },
+  onTinyasrDownload: (cb: (state: any) => void): (() => void) => {
+    const listener = (_: any, state: any): void => cb(state);
+    ipcRenderer.on("cloakiq:tinyasr-download", listener);
+    return () => ipcRenderer.removeListener("cloakiq:tinyasr-download", listener);
+  },
+
   // Keyboard shortcuts
   getShortcuts: (): Promise<Record<string, string>> => ipcRenderer.invoke("cloakiq:get-shortcuts"),
   updateShortcuts: (bindings: Record<string, string>): Promise<{ ok: boolean; failed: string[] }> =>

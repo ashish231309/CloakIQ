@@ -11,8 +11,10 @@
   about 32 MB, once — and from then on your voice never leaves the
   machine and no API key or internet connection is needed to listen.
   Settings also gains a "Delete the model" button to free the space
-  when you go back to Deepgram. (Electron app: the same choice is
-  coming via a small sidecar process; the Rust app has it now.)
+  when you go back to Deepgram. The Electron app has the same choice:
+  a small sidecar process runs the recognizer there while the
+  renderer hears the same results as from Deepgram, and both apps
+  share the one downloaded model.
 
 - **Branch builds are also on the Releases page now.** Every successful
   branch build mirrors its installers onto a rolling `CloakIQ dev build`

@@ -473,6 +473,35 @@ pub fn delete_models(dir: &Path) -> std::io::Result<u64> {
 /// (through a `.part` sibling, so an interrupted download never looks
 /// finished). `on_progress` gets the gzipped bytes received so far in
 /// this file.
+/// Turns a redirect's `Location` into the next address to try:
+/// absolute as-is, `//host` under the current scheme, `/path` on the
+/// current host, anything else beside the current address.
+fn resolve_redirect(current: &str, location: &str) -> String {
+    if location.starts_with("http://") || location.starts_with("https://") {
+        return location.to_string();
+    }
+    let Some(scheme_end) = current.find("://") else {
+        return location.to_string();
+    };
+    let scheme = &current[..scheme_end];
+    if let Some(rest) = location.strip_prefix("//") {
+        return format!("{scheme}://{rest}");
+    }
+    let after_host = scheme_end + 3;
+    let path_start = current[after_host..]
+        .find('/')
+        .map_or(current.len(), |index| after_host + index);
+    let origin = &current[..path_start];
+    if location.starts_with('/') {
+        return format!("{origin}{location}");
+    }
+    let path = current[path_start..].split(['?', '#']).next().unwrap_or("");
+    match path.rfind('/') {
+        Some(slash) => format!("{origin}{}{location}", &path[..=slash]),
+        None => format!("{origin}/{location}"),
+    }
+}
+
 fn fetch_model_file(
     http: &dyn Http,
     url: &str,
@@ -480,19 +509,41 @@ fn fetch_model_file(
     cancel: &Cancel,
     on_progress: &mut dyn FnMut(u64),
 ) -> Result<(), String> {
-    let request = HttpRequest {
-        method: "GET",
-        url: url.to_string(),
-        headers: vec![
-            ("Accept-Encoding".to_string(), "identity".to_string()),
-            ("User-Agent".to_string(), "CloakIQ".to_string()),
-        ],
-        body: Vec::new(),
-        cancel: cancel.clone(),
+    let mut hops = 0;
+    // The model host answers with a redirect to its file CDN — the
+    // transports only follow those within the same host, which this
+    // is not, so they are followed here, hop by hop, with the same
+    // plain headers (nothing sensitive is ever sent).
+    let mut current = url.to_string();
+    let mut response = loop {
+        let request = HttpRequest {
+            method: "GET",
+            url: current.clone(),
+            headers: vec![
+                ("Accept-Encoding".to_string(), "identity".to_string()),
+                ("User-Agent".to_string(), "CloakIQ".to_string()),
+            ],
+            body: Vec::new(),
+            cancel: cancel.clone(),
+        };
+        let sent = http.send(&request).map_err(|error| match error {
+            TransportError::Failed(message) | TransportError::Aborted(message) => message,
+        })?;
+        if !matches!(sent.status(), 301 | 302 | 303 | 307 | 308) {
+            break sent;
+        }
+        let Some(location) = sent.header("Location") else {
+            break sent;
+        };
+        if cancel.is_cancelled() {
+            return Err("Download stopped.".to_string());
+        }
+        hops += 1;
+        if hops > 5 {
+            return Err("The model server kept redirecting.".to_string());
+        }
+        current = resolve_redirect(&current, location.trim());
     };
-    let mut response = http.send(&request).map_err(|error| match error {
-        TransportError::Failed(message) | TransportError::Aborted(message) => message,
-    })?;
     if response.status() != 200 {
         return Err(format!(
             "The model server answered HTTP {}.",
@@ -1275,6 +1326,7 @@ mod tests {
     struct FakeResponse {
         body: Vec<u8>,
         status: u16,
+        headers: Vec<(String, String)>,
     }
 
     impl Response for FakeResponse {
@@ -1284,6 +1336,13 @@ mod tests {
 
         fn status_text(&self) -> &str {
             "Fake"
+        }
+
+        fn header(&self, name: &str) -> Option<String> {
+            self.headers
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.clone())
         }
 
         fn read(&mut self, on_chunk: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), TransportError> {
@@ -1299,15 +1358,28 @@ mod tests {
     struct FakeHttp {
         body: Vec<u8>,
         status: u16,
+        /// When set, addresses outside the CDN are answered with a
+        /// redirect here, like the real model host does.
+        location: Option<String>,
         urls: Mutex<Vec<String>>,
     }
 
     impl Http for FakeHttp {
         fn send(&self, request: &HttpRequest) -> Result<Box<dyn Response>, TransportError> {
             self.urls.lock().unwrap().push(request.url.clone());
+            if let Some(location) = &self.location {
+                if !request.url.contains("cdn.example") {
+                    return Ok(Box::new(FakeResponse {
+                        body: Vec::new(),
+                        status: 302,
+                        headers: vec![("Location".to_string(), location.clone())],
+                    }) as Box<dyn Response>);
+                }
+            }
             Ok(Box::new(FakeResponse {
                 body: self.body.clone(),
                 status: self.status,
+                headers: Vec::new(),
             }) as Box<dyn Response>)
         }
     }
@@ -1325,6 +1397,7 @@ mod tests {
         let http = FakeHttp {
             body: gz_hello(),
             status: 200,
+            location: None,
             urls: Mutex::new(Vec::new()),
         };
         let mut progress: Vec<u64> = Vec::new();
@@ -1363,10 +1436,57 @@ mod tests {
     }
 
     #[test]
+    fn a_redirected_download_still_lands() {
+        // The model host answers 302 to its CDN; the download must
+        // follow it (the transports only follow same-host redirects).
+        let dir = scratch_dir("redirect");
+        let http = FakeHttp {
+            body: gz_hello(),
+            status: 200,
+            location: Some("https://cdn.example/files/model.gz".to_string()),
+            urls: Mutex::new(Vec::new()),
+        };
+        download_model(&http, &dir, "hi-mr-ur", &Cancel::new(), &mut |_| {}).unwrap();
+        assert_eq!(
+            fs::read(pack_path(&dir, "hi-mr-ur")).unwrap(),
+            b"hello hello hello world!"
+        );
+        let urls = http.urls.lock().unwrap().clone();
+        assert_eq!(urls.len(), 4, "{urls:?}");
+        assert!(urls[0].ends_with("/silero_vad.onnx.gz"), "{}", urls[0]);
+        assert_eq!(urls[1], "https://cdn.example/files/model.gz");
+        assert!(urls[2].ends_with("/hi-mr-ur.tzf.gz"), "{}", urls[2]);
+        assert_eq!(urls[3], "https://cdn.example/files/model.gz");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn redirect_locations_resolve_against_the_current_address() {
+        let base = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/x.tzf.gz";
+        assert_eq!(
+            resolve_redirect(base, "https://cdn.example/a.gz"),
+            "https://cdn.example/a.gz"
+        );
+        assert_eq!(
+            resolve_redirect(base, "//cdn.example/a.gz"),
+            "https://cdn.example/a.gz"
+        );
+        assert_eq!(
+            resolve_redirect(base, "/other/a.gz"),
+            "https://huggingface.co/other/a.gz"
+        );
+        assert_eq!(
+            resolve_redirect(base, "a.gz"),
+            "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/a.gz"
+        );
+    }
+
+    #[test]
     fn a_failed_download_writes_nothing_usable() {
         let dir = scratch_dir("failed");
         let http = FakeHttp {
             body: Vec::new(),
+            location: None,
             status: 503,
             urls: Mutex::new(Vec::new()),
         };

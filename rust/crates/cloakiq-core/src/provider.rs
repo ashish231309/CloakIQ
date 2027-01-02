@@ -204,6 +204,13 @@ pub trait Response {
     fn status(&self) -> u16;
     /// The reason phrase that came with the status.
     fn status_text(&self) -> &str;
+    /// A response header's value, matched case-insensitively — the
+    /// `Location` a redirect answers with, for the callers that
+    /// follow one themselves. `None` when the transport did not
+    /// capture it (or has no such header).
+    fn header(&self, _name: &str) -> Option<String> {
+        None
+    }
     /// Reads the body, handing each piece to `on_chunk` as it arrives.
     /// Returning `false` from `on_chunk` ends the transfer.
     fn read(&mut self, on_chunk: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), TransportError>;

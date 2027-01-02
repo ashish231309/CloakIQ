@@ -131,28 +131,42 @@ async function fetchModelFile(
   const part = `${target}.part`;
   let received = 0;
   try {
-    const response = await new Promise<IncomingMessage>((resolve, reject) => {
-      const request = https.get(
-        url,
-        { headers: { "Accept-Encoding": "identity" }, signal },
-        resolve,
-      );
-      request.on("error", reject);
-    });
-    if (response.statusCode !== 200) {
-      response.resume();
-      throw new Error(`Download failed (HTTP ${response.statusCode ?? "?"}).`);
-    }
-    response.on("data", (chunk: Buffer) => {
-      received += chunk.length;
-      setDownloadState({
-        received: base + received,
-        done: false,
-        active: true,
-        error: null,
+    // The model host answers with a redirect to its file CDN, which
+    // https.get does not follow — follow it here, hop by hop, with
+    // the same plain headers (nothing sensitive is ever sent).
+    let current = url;
+    for (let hop = 0; ; hop++) {
+      const response = await new Promise<IncomingMessage>((resolve, reject) => {
+        const request = https.get(
+          current,
+          { headers: { "Accept-Encoding": "identity" }, signal },
+          resolve,
+        );
+        request.on("error", reject);
       });
-    });
-    await pipeline(response.pipe(createGunzip()), fs.createWriteStream(part));
+      const status = response.statusCode ?? 0;
+      if ([301, 302, 303, 307, 308].includes(status) && response.headers.location) {
+        response.resume();
+        if (hop >= 5) throw new Error("The model server kept redirecting.");
+        current = new URL(response.headers.location, current).toString();
+        continue;
+      }
+      if (status !== 200) {
+        response.resume();
+        throw new Error(`Download failed (HTTP ${status || "?"}).`);
+      }
+      response.on("data", (chunk: Buffer) => {
+        received += chunk.length;
+        setDownloadState({
+          received: base + received,
+          done: false,
+          active: true,
+          error: null,
+        });
+      });
+      await pipeline(response.pipe(createGunzip()), fs.createWriteStream(part));
+      break;
+    }
   } catch (err) {
     try {
       fs.unlinkSync(part);

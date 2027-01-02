@@ -47,6 +47,7 @@ const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
 const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
 const WINHTTP_QUERY_STATUS_CODE: u32 = 19;
 const WINHTTP_QUERY_STATUS_TEXT: u32 = 20;
+const WINHTTP_QUERY_RAW_HEADERS_CRLF: u32 = 22;
 /// The value is a number, not text.
 const WINHTTP_QUERY_FLAG_NUMBER: u32 = 0x2000_0000;
 
@@ -249,11 +250,13 @@ impl Http for WinHttp {
             Reply::Sent {
                 status,
                 status_text,
+                headers,
             } => Ok(Box::new(WinHttpResponse {
                 commands,
                 replies: replies_rx,
                 status,
                 status_text,
+                headers,
                 cancel,
                 deadline,
             })),
@@ -282,8 +285,13 @@ struct Plan {
 
 /// What the worker hands to the thread that is waiting.
 enum Reply {
-    /// The request is out and the status and reason have arrived.
-    Sent { status: u16, status_text: String },
+    /// The request is out and the status, reason and headers have
+    /// arrived.
+    Sent {
+        status: u16,
+        status_text: String,
+        headers: Vec<(String, String)>,
+    },
     /// The next piece of the answer.
     Data(Vec<u8>),
     /// The answer is complete.
@@ -362,10 +370,12 @@ fn work(session: &Mutex<Session>, plan: &Plan, commands: &Receiver<()>, replies:
     }
     let status = query_status(opened).unwrap_or(0);
     let status_text = query_text(opened).unwrap_or_default();
+    let headers = query_headers(opened);
     if replies
         .send(Reply::Sent {
             status,
             status_text,
+            headers,
         })
         .is_err()
     {
@@ -466,6 +476,7 @@ struct WinHttpResponse {
     replies: Receiver<Reply>,
     status: u16,
     status_text: String,
+    headers: Vec<(String, String)>,
     cancel: Cancel,
     deadline: Instant,
 }
@@ -477,6 +488,13 @@ impl Response for WinHttpResponse {
 
     fn status_text(&self) -> &str {
         &self.status_text
+    }
+
+    fn header(&self, name: &str) -> Option<String> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.clone())
     }
 
     fn read(&mut self, on_chunk: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), TransportError> {
@@ -678,6 +696,53 @@ fn query_text(handle: Handle) -> Option<String> {
         text.trim_matches(|unit: char| unit.is_whitespace() || unit == '\0')
             .to_string(),
     )
+}
+
+/// Every response header as (name, value) pairs — the raw block
+/// Windows keeps, split into its lines. The status line (no colon)
+/// is skipped; values keep their case, names match loosely.
+fn query_headers(handle: Handle) -> Vec<(String, String)> {
+    let mut size: u32 = 0;
+    // SAFETY: a null buffer asks for the size.
+    let ok = unsafe {
+        WinHttpQueryHeaders(
+            handle,
+            WINHTTP_QUERY_RAW_HEADERS_CRLF,
+            null(),
+            null_mut(),
+            &mut size,
+            null_mut(),
+        )
+    };
+    if ok == 0 && last_error() != ERROR_INSUFFICIENT_BUFFER {
+        return Vec::new();
+    }
+    let mut buffer = vec![0u16; size as usize / 2 + 1];
+    // SAFETY: the buffer holds at least `size` bytes.
+    let ok = unsafe {
+        WinHttpQueryHeaders(
+            handle,
+            WINHTTP_QUERY_RAW_HEADERS_CRLF,
+            null(),
+            buffer.as_mut_ptr() as *mut c_void,
+            &mut size,
+            null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Vec::new();
+    }
+    let len = (size as usize / 2).min(buffer.len());
+    let text: String = char::decode_utf16(buffer[..len].iter().copied())
+        .map(|unit| unit.unwrap_or('\u{FFFD}'))
+        .collect();
+    let mut headers = Vec::new();
+    for line in text.split("\r\n") {
+        if let Some((name, value)) = line.split_once(':') {
+            headers.push((name.trim().to_string(), value.trim().to_string()));
+        }
+    }
+    headers
 }
 
 #[cfg(test)]
